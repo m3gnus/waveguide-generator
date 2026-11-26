@@ -897,15 +897,15 @@ function CadDriveChannels() {
           {showsAssignment(channel) && channel.source_ids
             .filter((sourceId) => activeSources.some((source) => source.id === sourceId))
             .map((sourceId) => <div className="cad-channel-row" key={sourceId}><b>{sourceId}</b><select aria-label={`Drive channel for ${sourceId}`} disabled={!!channel.exterior_transducer} value={channel.id} onChange={(event) => state.setSourceChannel?.(sourceId, event.target.value)}><option value={channel.id} disabled>{channel.id} (unavailable)</option>{channelIds.map((id) => <option value={id} key={id} disabled={state.driveChannels.some(target => target.id === id && !!target.exterior_transducer)}>{id}</option>)}</select></div>)}
-          {showsAssignment(channel) && state.driveChannels.some(item => item.exterior_transducer) && <p className="cad-channel-hint" role="status">Before reassigning, turn off Solve driver in BEAT in More for the source and destination channels.</p>}
+          {showsAssignment(channel) && state.driveChannels.some(item => item.exterior_transducer) && <p className="cad-channel-hint" role="status">Before reassigning, turn off Solve coupled driver in More for the source and destination channels.</p>}
           {hornSource && <p className="cad-driver-hint">The horn's source moves at 1 m/s RMS. Drivers go on woofers.</p>}
           {!hornSource && <details className="cad-channel-more" open={channel.exterior_transducer ? true : undefined}><summary>More</summary>
           {!designAssembly && <><div data-control-reveal-id={CAD_CONTROLS.channelMotion.reveal.id}><select aria-label={`${CAD_CONTROLS.channelMotion.label} for ${channelName}`} value={channel.motion} disabled={!!channel.exterior_transducer} onChange={(event) => state.setChannelMotion(channel.id, event.target.value as 'normal' | 'axial')}><option value="normal">Normal</option><option value="axial">Axial (pistonic)</option></select></div>
           <div className="cad-channel-hint">Normal moves each source face along its own normal. Axial moves the source as a rigid piston along its axis.</div></>}
-          <label className="cad-driver-hint"><input type="checkbox" aria-label={`Solve driver in BEAT for ${channelName}`} checked={!!channel.exterior_transducer} disabled={sharedDrivers}
+          <label className="cad-driver-hint"><input type="checkbox" aria-label={`Solve coupled driver for ${channelName}`} checked={!!channel.exterior_transducer} disabled={sharedDrivers}
             onChange={(event) => state.setExteriorTransducer(channel.id, event.target.checked ? { version: 1, motion_axis: [0, 0, 1] } : undefined)}/>
-            Solve driver in BEAT</label>
-          {sharedDrivers && <p className="cad-driver-hint">Drive the surfaces separately to model each driver in BEAT.</p>}
+            Solve coupled driver</label>
+          {sharedDrivers && <p className="cad-driver-hint">Drive the surfaces separately to model each driver.</p>}
           {channel.exterior_transducer && <>
             <p className="cad-driver-hint">Complete outward solids only. Enter bare Mmd, excluding air load; datasheet Mms is not Mmd. Other drivers are shorted for each excitation.</p>
             <ExteriorDriverLibraryPicker channel={channel} displayName={channelName}

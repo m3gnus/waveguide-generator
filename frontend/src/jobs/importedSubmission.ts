@@ -450,31 +450,39 @@ export function buildImportedSubmission(
 
 type AssemblyDriverOptions = Pick<ImportedSolveSubmission['options'], 'engine' | 'adaptive_frequency_sampling' | 'ground_plane'>;
 
+/** Engines that couple exterior drivers (Metal-BEM with Burton–Miller, or BEAT). */
+const EXTERIOR_DRIVER_ENGINES = ['auto', 'beat-cpu', 'beat-metal', 'metal'];
+/** FEM drivers need BEAT; wired FEM drivers need its CPU or Metal backend. */
+const FEM_DRIVER_ENGINES = ['auto', 'beat-cpu', 'beat-metal', 'beat-cuda', 'beat-rocm'];
+const FEM_WIRED_DRIVER_ENGINES = ['auto', 'beat-cpu', 'beat-metal'];
+
 /** One capability/policy owner for every geometry origin. */
 export function resolveExteriorDriverPolicy(channels: CadDriveChannel[], options: Pick<AssemblyDriverOptions, 'engine'>,
   origin: 'cad' | 'assembly' = 'cad', fem = false, wiring = false): {
     coupled: boolean; channels: CadDriveChannel[]; blocker: string | null; notice: string | null;
   } {
   const engine = String(options.engine ?? 'auto');
-  const coupled = (fem && !wiring ? ['auto', 'beat-cpu', 'beat-metal', 'beat-cuda', 'beat-rocm'] : ['auto', 'beat-cpu', 'beat-metal']).includes(engine);
+  const coupled = (fem ? (wiring ? FEM_WIRED_DRIVER_ENGINES : FEM_DRIVER_ENGINES) : EXTERIOR_DRIVER_ENGINES).includes(engine);
   const unsupported = channels.some(channel => channel.exterior_transducer) && !coupled;
   const engineName = resolveEngineLabel(engine);
   return {
     coupled,
     channels,
     blocker: wiring && !coupled
-      ? 'Wired woofers need BEAT CPU or BEAT Metal; choose Automatic or a coupled engine in Advanced, or remove the wiring.'
+      ? (fem ? 'Wired FEM drivers need BEAT CPU or BEAT Metal; choose Automatic or one of them in Advanced, or remove the wiring.'
+        : 'Wired woofers need BEAT CPU, BEAT Metal or Metal-BEM; choose Automatic or a coupled engine in Advanced, or remove the wiring.')
       : unsupported ? (origin === 'assembly'
-      ? `${engineName} cannot solve the woofer drivers. Choose BEAT CPU or BEAT Metal under Solver, or set the woofers' Drive to Fixed velocity.`
-      : fem ? 'Choose Auto or BEAT CPU, Metal, CUDA or ROCm for FEM drivers.'
-      : 'Choose BEAT CPU or BEAT Metal for coupled exterior drivers.') : null,
+      ? `${engineName} cannot solve the woofer drivers. Choose BEAT CPU, BEAT Metal or Metal-BEM under Solver, or set the woofers' Drive to Fixed velocity.`
+      : fem ? 'Choose Auto or BEAT CPU, BEAT Metal, BEAT CUDA or BEAT ROCm for FEM drivers.'
+      : 'Choose BEAT CPU, BEAT Metal or Metal-BEM for coupled exterior drivers.') : null,
     notice: null,
   };
 }
 
 /** Shared actionable refusal shown beside assembly driver controls. */
-export function assemblyDriverNotice(state: Pick<SimulationData, 'driveChannels'>, options: Pick<AssemblyDriverOptions, 'engine'>): string | null {
-  return resolveExteriorDriverPolicy(state.driveChannels, options, 'assembly').blocker;
+export function assemblyDriverNotice(state: Pick<SimulationData, 'driveChannels'>, options: Pick<AssemblyDriverOptions, 'engine'>,
+  wiring = false): string | null {
+  return resolveExteriorDriverPolicy(state.driveChannels, options, 'assembly', false, wiring).blocker;
 }
 
 /**

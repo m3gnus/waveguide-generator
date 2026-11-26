@@ -24,7 +24,7 @@ const DRIVE_OPTIONS: Array<[WooferDriveMode, string]> = [
 
 const DRIVE_HELP = 'Fixed velocity moves the diaphragm at 1 m/s RMS, and its results are per 1 m/s. '
   + 'Driver (T/S) drives it with the drive voltage through a driver from the library or entered by hand; '
-  + 'BEAT solves it with the air load. Rigid keeps the diaphragm as part of the baffle: it does not move.';
+  + 'the solver couples it to the air load. Rigid keeps the diaphragm as part of the baffle: it does not move.';
 
 export function WooferDriveSelect({ id, woofer, mode, onChange }: {
   id: string; woofer: AssemblyWoofer; mode: WooferDriveMode; onChange: (mode: WooferDriveMode) => void;

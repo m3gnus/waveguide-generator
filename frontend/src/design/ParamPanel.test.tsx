@@ -2565,8 +2565,8 @@ describe('ParamPanel inventory UX', () => {
     expect(assignment().selectedOptions[0].textContent).toContain('(unavailable)');
     act(() => useCadReturnStore.getState().setExteriorTransducer('passive_cardioid', { version: 1, motion_axis: [0, 0, 1] }));
     expect(assignment().disabled).toBe(true);
-    expect(host.textContent).toContain('Before reassigning, turn off Solve driver in BEAT');
-    act(() => host.querySelector<HTMLInputElement>('[aria-label="Solve driver in BEAT for passive_cardioid"]')!.click());
+    expect(host.textContent).toContain('Before reassigning, turn off Solve coupled driver');
+    act(() => host.querySelector<HTMLInputElement>('[aria-label="Solve coupled driver for passive_cardioid"]')!.click());
     expect(assignment().disabled).toBe(false);
     act(() => {
       assignment().value = 'drive-port';

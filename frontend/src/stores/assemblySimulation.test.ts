@@ -72,9 +72,12 @@ describe('assembly as the shared Simulation input', () => {
     expect(automatic.setup.geometry.drive_channels).toEqual(resolved.setup.geometry.drive_channels);
     expect(automatic.setup.geometry.wiring_groups).toEqual(assembly.wiring_groups);
     expect(automatic.notice).toBeNull();
-    for (const engine of ['metal', 'bempp', 'beat-cuda', 'beat-rocm']) {
-      expect(() => resolveAssemblySetup(state, assembly, { engine } as never, design.simulation)).toThrow('Wired woofers need BEAT CPU or BEAT Metal');
+    for (const engine of ['bempp', 'beat-cuda', 'beat-rocm']) {
+      expect(() => resolveAssemblySetup(state, assembly, { engine } as never, design.simulation)).toThrow('Wired woofers need BEAT CPU, BEAT Metal or Metal-BEM');
     }
+    const native = resolveAssemblySetup(state, assembly, { engine: 'metal' } as never, design.simulation);
+    expect(native.setup.geometry.wiring_groups).toEqual(assembly.wiring_groups);
+    expect(native.setup.geometry.drive_channels).toEqual(resolved.setup.geometry.drive_channels);
     expect(() => resolveAssemblySetup({ ...state, driveChannels: state.driveChannels.filter(channel => channel.id !== first) },
       assembly, { engine: 'beat-metal' } as never, design.simulation)).toThrow(/disabled or rigid/);
   });
@@ -253,8 +256,10 @@ describe('assembly solve setup', () => {
     expect(coupled.setup.geometry.driver_groups?.find(group => group.channel_ids.includes(second))?.member_processing)
       .toEqual({ [second]: { weight: 0.5, delay_ms: 0.25, invert: true } });
     expect(coupled.setup.options).toMatchObject({ frequency_range: [design.simulation.f1, design.simulation.f2], solver_mode: 'full_3d' });
-    expect(() => resolveAssemblySetup(assemblyImportedSetup(), design.assembly!, { engine: 'metal', polar_config: {} } as never, design.simulation))
-      .toThrow("Metal-BEM cannot solve the woofer drivers. Choose BEAT CPU or BEAT Metal under Solver, or set the woofers' Drive to Fixed velocity.");
+    expect(resolveAssemblySetup(assemblyImportedSetup(), design.assembly!, { engine: 'metal', polar_config: {} } as never, design.simulation)
+      .setup.geometry.drive_channels).toEqual(channels);
+    expect(() => resolveAssemblySetup(assemblyImportedSetup(), design.assembly!, { engine: 'bempp', polar_config: {} } as never, design.simulation))
+      .toThrow("BEMPP cannot solve the woofer drivers. Choose BEAT CPU, BEAT Metal or Metal-BEM under Solver, or set the woofers' Drive to Fixed velocity.");
     // The driver stays bound to its radiator in the design either way.
     expect(useDesignStore.getState().design.assembly!.drivers?.[first]).toBeDefined();
   });

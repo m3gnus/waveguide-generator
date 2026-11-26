@@ -27,7 +27,7 @@ let woofer: string;
 
 const drivers = () => useDesignStore.getState().design.assembly?.drivers;
 const section = () => host.querySelector<HTMLElement>(`[data-channel-id="${woofer}"]`)!;
-const solveDriver = () => host.querySelector<HTMLInputElement>('input[aria-label="Solve driver in BEAT for Woofer 1"]')!;
+const solveDriver = () => host.querySelector<HTMLInputElement>('input[aria-label="Solve coupled driver for Woofer 1"]')!;
 function enter(label: string, value: string) {
   const input = host.querySelector<HTMLInputElement>(`[aria-label="${label} for Woofer 1"]`)!;
   act(() => {
@@ -128,7 +128,7 @@ describe('a design assembly in the shared Drivers section', () => {
     const second = host.querySelector<HTMLInputElement>('[aria-label="Resistance for Woofer 2"]')!;
     expect(second).not.toBeNull();
     expect(second.value).toBe('7');
-    expect(host.querySelector<HTMLInputElement>('[aria-label="Solve driver in BEAT for Woofer 2"]')!.disabled).toBe(false);
+    expect(host.querySelector<HTMLInputElement>('[aria-label="Solve coupled driver for Woofer 2"]')!.disabled).toBe(false);
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(second, '8');
       second.dispatchEvent(new Event('input', { bubbles: true }));
@@ -191,8 +191,8 @@ describe('a design assembly in the shared Drivers section', () => {
     act(() => solveDriver().click());
     enter('Resistance', '6');
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('Woofer 1 needs its driver: Enter inductance in the stated units.');
-    act(() => useSolveOptionsStore.getState().setEngine('metal'));
-    expect(host.textContent).toContain('Metal-BEM cannot solve the woofer drivers. Choose BEAT CPU or BEAT Metal under Solver');
+    act(() => useSolveOptionsStore.getState().setEngine('bempp'));
+    expect(host.textContent).toContain('BEMPP cannot solve the woofer drivers. Choose BEAT CPU, BEAT Metal or Metal-BEM under Solver');
     expect(drivers()?.[woofer].exterior_transducer?.re_ohm).toBe(6);
   });
 

@@ -121,7 +121,8 @@ export function WiringProperties({ assembly, selection, run }: { assembly: Desig
   const [error, setError] = useState<string | null>(null);
   const design = useDesignStore(state => state.design);
   const engine = useScopedSolveOptions(options => options.engine);
-  const notice = assemblyDriverNotice(assemblySimulationData({ ...design, assembly }, null), { engine });
+  const notice = assemblyDriverNotice(assemblySimulationData({ ...design, assembly }, null), { engine },
+    !!assembly.wiring_groups?.length);
   const wired = new Set((assembly.wiring_groups ?? []).flatMap(group => wiringDriverIds(group.network)));
   const available = (assembly.woofers ?? []).filter(woofer => woofer.enabled !== false && wooferDriveMode(assembly, woofer.id) === 'driver' && !wired.has(woofer.id));
   const selected = available.filter(woofer => selection.includes(woofer.id));

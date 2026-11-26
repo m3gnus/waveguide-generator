@@ -330,10 +330,16 @@ it('uses the CAD exterior-driver readiness check for newly configured file drive
   expect(() => fileMeshSetup()).toThrow('HF driver: Enter resistance in the stated units.');
 });
 
-it.each(['bempp', 'metal'] as const)('requires a coupled engine for new file drivers on %s', engine => {
-  useImportedSolveOptionsStore.getState().setEngine(engine);
+it('requires a coupled engine for new file drivers on BEMPP', () => {
+  useImportedSolveOptionsStore.getState().setEngine('bempp');
   importedSimulationSetup().setExteriorTransducer('source:high', { version: 1, motion_axis: [0, 0, 1] });
-  expect(() => fileMeshSetup()).toThrow('Choose BEAT CPU or BEAT Metal');
+  expect(() => fileMeshSetup()).toThrow('Choose BEAT CPU, BEAT Metal or Metal-BEM');
+});
+
+it('admits new file drivers on Metal-BEM and then validates the unfinished form', () => {
+  useImportedSolveOptionsStore.getState().setEngine('metal');
+  importedSimulationSetup().setExteriorTransducer('source:high', { version: 1, motion_axis: [0, 0, 1] });
+  expect(() => fileMeshSetup()).toThrow('HF driver: Enter resistance in the stated units.');
 });
 
 it.each([true, false])('keeps every surface after a retained channel spans roles (share: %s)', (share) => {

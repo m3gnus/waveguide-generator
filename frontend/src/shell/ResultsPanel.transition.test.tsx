@@ -179,7 +179,7 @@ describe('atomic results display transitions', () => {
   });
 
   it('says an accepted solve\'s engine notice as one dismissible information line above the charts', async () => {
-    const notice = 'This engine solves every woofer at fixed velocity (1 m/s RMS), without its driver. To solve the drivers, set Advanced backend under Solver to Automatic, BEAT CPU or BEAT Metal.';
+    const notice = 'This engine solves every woofer at fixed velocity (1 m/s RMS), without its driver. To solve the drivers, set Advanced backend under Solver to Automatic, BEAT CPU, BEAT Metal or Metal-BEM.';
     vi.spyOn(coordinator, 'useOptionalSolveControl').mockReturnValue({
       plan: null, planPending: false, cadMode: false, importedGeometryActive: false, disabled: false, submitting: false, label: 'Solve',
       title: 'Solve', readinessRequested: false, waitingForEngine: false, waitingEngine: null, readiness: null,

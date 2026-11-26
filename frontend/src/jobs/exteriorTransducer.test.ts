@@ -171,18 +171,18 @@ it.each(['beat-cuda', 'beat-rocm'] as const)('keeps non-FEM driver restrictions 
   enable();
   useImportedSolveOptionsStore.getState().setEngine(engine);
   expect(exteriorModeBlocker(useCadReturnStore.getState(), useImportedSolveOptionsStore.getState()))
-    .toBe('Choose BEAT CPU or BEAT Metal for coupled exterior drivers.');
+    .toBe('Choose BEAT CPU, BEAT Metal or Metal-BEM for coupled exterior drivers.');
 });
 
-it.each(['metal', 'bempp', 'beat-cuda', 'beat-rocm'] as const)('blocks unsupported drivers for every origin on %s', engine => {
+it.each(['bempp', 'beat-cuda', 'beat-rocm'] as const)('blocks unsupported drivers for every origin on %s', engine => {
   enable();
   const channels = useCadReturnStore.getState().driveChannels;
   const before = structuredClone(channels);
   const coupled = resolveExteriorDriverPolicy(channels, { engine }, 'cad');
-  expect(coupled.blocker).toContain('Choose BEAT');
+  expect(coupled.blocker).toBe('Choose BEAT CPU, BEAT Metal or Metal-BEM for coupled exterior drivers.');
   expect(coupled.channels).toEqual(before);
   const fixed = resolveExteriorDriverPolicy(channels, { engine }, 'assembly');
-  expect(fixed.blocker).toContain('cannot solve the woofer drivers. Choose BEAT CPU or BEAT Metal under Solver');
+  expect(fixed.blocker).toContain('cannot solve the woofer drivers. Choose BEAT CPU, BEAT Metal or Metal-BEM under Solver');
   expect(fixed.notice).toBeNull();
   expect(fixed.channels).toEqual(before);
   expect(channels).toEqual(before);
@@ -236,4 +236,31 @@ it('preserves gap-fill options but clears semi-inductance when replacing a drive
   expect(replaced).not.toHaveProperty('semi_inductance');
   expect(replaced.lumped_sealed_rear_chamber).toEqual(previous.lumped_sealed_rear_chamber);
   expect(replaced.motion_axis).toEqual(previous.motion_axis);
+});
+
+it.each(['auto', 'beat-cpu', 'beat-metal', 'metal'] as const)('couples exterior and wired drivers on %s', engine => {
+  enable();
+  const channels = useCadReturnStore.getState().driveChannels;
+  for (const origin of ['cad', 'assembly'] as const) {
+    for (const wiring of [false, true]) {
+      const policy = resolveExteriorDriverPolicy(channels, { engine }, origin, false, wiring);
+      expect(policy.coupled).toBe(true);
+      expect(policy.blocker).toBeNull();
+    }
+  }
+});
+
+it('keeps FEM drivers on BEAT, and wired FEM drivers on BEAT CPU or BEAT Metal', () => {
+  enable();
+  const channels = useCadReturnStore.getState().driveChannels;
+  const fem = resolveExteriorDriverPolicy(channels, { engine: 'metal' }, 'cad', true);
+  expect(fem.coupled).toBe(false);
+  expect(fem.blocker).toBe('Choose Auto or BEAT CPU, BEAT Metal, BEAT CUDA or BEAT ROCm for FEM drivers.');
+  for (const engine of ['beat-cuda', 'beat-rocm'] as const) {
+    expect(resolveExteriorDriverPolicy(channels, { engine }, 'cad', true).coupled).toBe(true);
+  }
+  for (const engine of ['metal', 'beat-cuda'] as const) {
+    expect(resolveExteriorDriverPolicy(channels, { engine }, 'cad', true, true).blocker)
+      .toBe('Wired FEM drivers need BEAT CPU or BEAT Metal; choose Automatic or one of them in Advanced, or remove the wiring.');
+  }
 });
