@@ -18,6 +18,10 @@ DEFAULT_COMPLEX_K_SHIFT = 0.005
 STANDARD_BEM_FORMULATION = "standard"
 STANDARD_COMPLEX_K_SHIFT = 0.0
 
+#: Real wavenumber with the hypersingular coupling: no fictitious frequencies
+#: and no artificial damping of real cavity resonances.
+BURTON_MILLER_BEM_FORMULATION = "burton_miller"
+
 
 class BemFormulation(NamedTuple):
     """The formulation name the native solver is given and its shift."""
@@ -26,8 +30,14 @@ class BemFormulation(NamedTuple):
     complex_k_shift: float
 
 
-def bem_formulation(*, coupled_infinite_baffle: bool) -> BemFormulation:
+def bem_formulation(*, coupled_infinite_baffle: bool, coupled_drivers: bool = False) -> BemFormulation:
     """The formulation a Fast Metal or BEMPP solve uses.
+
+    Coupled exterior drivers on Metal-BEM (``coupled_drivers``) run
+    Burton–Miller at real k, the formulation BEAT solves them with. Their
+    radiation load enters the driver equations directly, so a horn- or
+    chamber-loaded driver would otherwise see ``complex_k``'s damping of real
+    cavity resonances in its motion, current and input impedance.
 
     Free-standing and ground-plane solves are exterior problems. A plain
     boundary-integral equation on a closed exterior surface has fictitious
@@ -47,12 +57,15 @@ def bem_formulation(*, coupled_infinite_baffle: bool) -> BemFormulation:
     (``tests/test_infinite_baffle.py``).
     """
 
+    if coupled_drivers:
+        return BemFormulation(BURTON_MILLER_BEM_FORMULATION, STANDARD_COMPLEX_K_SHIFT)
     if coupled_infinite_baffle:
         return BemFormulation(STANDARD_BEM_FORMULATION, STANDARD_COMPLEX_K_SHIFT)
     return BemFormulation(DEFAULT_BEM_FORMULATION, DEFAULT_COMPLEX_K_SHIFT)
 
 
 __all__ = [
+    "BURTON_MILLER_BEM_FORMULATION",
     "BemFormulation",
     "DEFAULT_BEM_FORMULATION",
     "DEFAULT_COMPLEX_K_SHIFT",

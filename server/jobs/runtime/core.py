@@ -702,8 +702,9 @@ def _submission_identity(request: SolveRequest) -> dict[str, Any]:
     to run complex_k, so the same request bytes stand for a different solve. The
     formulation it will run with is therefore part of the identity, and a replay
     of a key that created an earlier (complex_k) infinite-baffle job conflicts
-    instead of answering with that job. Requests with any other mounting hash
-    exactly as before.
+    instead of answering with that job. Explicit Metal-BEM coupled-driver
+    requests carry their Burton–Miller formulation the same way. Every other
+    request hashes exactly as before.
     """
 
     identity = request.model_dump(mode="json")
@@ -711,8 +712,15 @@ def _submission_identity(request: SolveRequest) -> dict[str, Any]:
     if not request.options.adaptive_frequency_sampling:
         identity["options"].pop("adaptive_frequency_sampling", None)
     design = getattr(request, "design", None)
+    bem = None
     if design is not None and design.root.simulation.sim_type == "infinite-baffle":
         bem = bem_formulation(coupled_infinite_baffle=True)
+    elif (request.options.engine == "metal" and isinstance(request.geometry, ImportedGeometrySource)
+            and any(channel.exterior_transducer is not None for channel in request.geometry.drive_channels)):
+        # Metal-BEM coupled drivers moved from complex_k to Burton–Miller:
+        # the same request bytes stand for a different solve.
+        bem = bem_formulation(coupled_infinite_baffle=False, coupled_drivers=True)
+    if bem is not None:
         identity["effective_bem_formulation"] = {
             "formulation": bem.formulation,
             "complex_k_shift": bem.complex_k_shift,

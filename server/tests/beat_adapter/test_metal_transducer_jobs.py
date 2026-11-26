@@ -28,6 +28,23 @@ solid = solid_fixture
 FLAG = "WG2_METAL_EXTERIOR_TRANSDUCERS"
 
 
+@pytest.fixture(autouse=True)
+def burton_miller_worker(monkeypatch):
+    """Declare multi-source Burton–Miller as a provider at or after the BM pin does.
+
+    The rest of the declaration is the installed provider's own, so a provider
+    without the network contract still fails these tests.
+    """
+    import hornlab_metal_bem
+
+    installed = hornlab_metal_bem.compiled_capabilities
+    capabilities = deepcopy(installed())
+    formulations = list(capabilities.get("formulations", ()))
+    if "burton_miller" not in formulations:
+        capabilities["formulations"] = [*formulations, "burton_miller"]
+    monkeypatch.setattr(hornlab_metal_bem, "compiled_capabilities", lambda: deepcopy(capabilities))
+
+
 def metal_request(*, mixed=False):
     payload = request().model_dump(mode="json")
     payload["options"]["engine"] = "metal"
@@ -69,7 +86,7 @@ def test_registry_advertises_only_enabled_complete_worker(monkeypatch, enabled):
 
 
 @pytest.mark.parametrize("key", ["components", "outputs", "compiled_system_versions",
-    "motion_profiles", "symmetry", "phasor_conventions", "precisions"])
+    "motion_profiles", "symmetry", "phasor_conventions", "precisions", "formulations"])
 def test_incomplete_installed_worker_is_not_advertised(monkeypatch, key):
     import hornlab_metal_bem
 
@@ -80,7 +97,8 @@ def test_incomplete_installed_worker_is_not_advertised(monkeypatch, key):
     assert "exterior-transducers" not in metal.imported_features_for({"available": True})
 
 
-@pytest.mark.parametrize("failure", ["unavailable", "old_worker", "bad_capabilities"])
+@pytest.mark.parametrize("failure", ["unavailable", "old_worker", "bad_capabilities",
+                                     "no_burton_miller", "no_beat_contract"])
 def test_unusable_worker_is_not_advertised(monkeypatch, failure):
     import hornlab_metal_bem
 
@@ -89,7 +107,18 @@ def test_unusable_worker_is_not_advertised(monkeypatch, failure):
         monkeypatch.setattr(metal_worker, "worker_available", lambda: False)
     if failure == "bad_capabilities":
         monkeypatch.setattr(hornlab_metal_bem, "compiled_capabilities", lambda: None)
+    if failure == "no_burton_miller":
+        # The pin before multi-source Burton–Miller declares no formulations.
+        old = {k: v for k, v in hornlab_metal_bem.compiled_capabilities().items() if k != "formulations"}
+        monkeypatch.setattr(hornlab_metal_bem, "compiled_capabilities", lambda: old)
+    if failure == "no_beat_contract":
+        find_spec = metal_worker.importlib.util.find_spec
+        monkeypatch.setattr(metal_worker.importlib.util, "find_spec", lambda name, *a: (
+            None if name == "beat_engine.beat_contract" else find_spec(name, *a)))
     assert "exterior-transducers" not in metal.imported_features_for({"available": failure != "unavailable"})
+    if failure in {"no_burton_miller", "no_beat_contract"}:
+        with pytest.raises(ValueError, match="multi-source Burton–Miller.*beat-engine contract.*BEAT"):
+            metal_worker.validate_transducer_worker_request(SimpleNamespace(wire={}))
 
 
 def test_disabled_direct_solve_refuses_before_native_or_lem(monkeypatch, solid, record):
@@ -127,7 +156,7 @@ def test_route_uses_same_request_and_unscaled_results(monkeypatch, worker, solid
     engine = result["metadata"]["solver_engine"]
     assert engine["engine"] == "metal" and engine["package"] == "hornlab-metal-bem"
     assert engine["provider"] == "native"
-    assert engine["formulation"] == "complex_k" and engine["complex_k_shift"] == .005
+    assert engine["formulation"] == "burton_miller" and engine["complex_k_shift"] == 0.0
     rows = tuple(parse_transducer_frequency(native_record(expected, f), expected, f)
                  for f in expected.wire["frequencies_hz"])
     reference = jobs.package_sweep(TransducerSweep(rows, False, len(rows)), expected, requested, record, started=0,
@@ -322,7 +351,7 @@ def test_submission_obeys_gate_and_native_validator(monkeypatch, solid, record, 
 def test_exterior_route_never_drops_fem_regions(monkeypatch, solid, record):
     monkeypatch.setenv(FLAG, "1")
     record["fem_regions"] = [{"id": "interior"}]
-    with pytest.raises(metal.MetalUnavailable, match="FEM regions.*BEAT.*exterior-only"):
+    with pytest.raises(metal.MetalUnavailable, match="FEM regions.*BEAT.*Exterior only"):
         metal.solve_imported_metal_from_msh_text(solid, metal_request(), record)
 
 
@@ -391,7 +420,7 @@ def worker(monkeypatch):
 
     def compute(request, *, base_dir, cancel_cb, native_formulation, complex_k_shift, native_progress_cb):
         assert request == state.expected_wire
-        assert native_formulation == "complex_k" and complex_k_shift == .005
+        assert native_formulation == "burton_miller" and complex_k_shift == 0.0
         for index, frequency in enumerate(request["frequencies_hz"]):
             cancel_cb()
             state.computed.append(frequency)
@@ -429,12 +458,12 @@ def test_worker_decodes_driven_and_shorted_network_without_scaling(worker, solid
                                                  status_callback=statuses.append)
     assert compiled.wire == original_wire
     assert worker.requests == [compiled.wire]
-    assert worker.instances[0].native_formulation == "complex_k"
-    assert worker.instances[0].complex_k_shift == .005
+    assert worker.instances[0].native_formulation == "burton_miller"
+    assert worker.instances[0].complex_k_shift == 0.0
     assert_worker_stopped(worker)
     assert statuses == ["Solving on hornlab-metal-bem native Metal"]
     assert worker.finished and worker.observed == [[], []]
-    assert not worker.partial  # This experimental route publishes only the durable final.
+    assert not worker.partial  # This route publishes only the durable final.
     for actual in result.rows:
         expected = parse_transducer_frequency(native_record(compiled, actual.frequency_hz),
                                               compiled, actual.frequency_hz)
@@ -520,7 +549,7 @@ def test_provider_cancellation_emits_zero_results(worker, solid, record):
     prepare_worker(worker, compiled)
     def cancel(*_):
         raise InterruptedError("stop after one computed frequency")
-    native = MetalEngineWorker(native_formulation="complex_k", native_progress_cb=cancel)
+    native = MetalEngineWorker(native_formulation="burton_miller", complex_k_shift=0.0, native_progress_cb=cancel)
     try:
         native.ensure_started()
         stream = native.submit(compiled.wire)
@@ -545,7 +574,7 @@ def test_worker_native_cancellation_explains_retry(monkeypatch, worker, solid, r
     def compute(*args, **kwargs):
         raise InterruptedError("native computation stopped")
     monkeypatch.setattr(provider, "solve_compiled", compute)
-    with pytest.raises(RuntimeError, match="partial results are unavailable.*Retry.*BEAT"):
+    with pytest.raises(RuntimeError, match="keeps no partial results.*Solve again.*BEAT"):
         metal_worker.solve_transducer_worker(compiled, on_frequency_result=worker.partial.append)
     assert not worker.partial
     assert_worker_stopped(worker)
@@ -559,3 +588,71 @@ def test_worker_rejects_unsupported_request_before_construction(monkeypatch, wor
     with pytest.raises(ValueError, match="unsupported driver option.*BEAT"):
         metal_worker.solve_transducer_worker(compiled)
     assert not worker.instances
+
+
+def test_worker_reports_one_based_progress_after_each_cancellation_check(worker, solid, record):
+    compiled, _ = jobs.compile_request(solid, metal_request(), record, backend="metal")
+    prepare_worker(worker, compiled)
+    events = []
+    metal_worker.solve_transducer_worker(
+        compiled, cancellation_callback=lambda: events.append("check"),
+        stage_callback=lambda stage, progress, message: events.append((stage, progress, message)))
+    total = len(set(compiled.wire["frequencies_hz"]))
+    progress = [event for event in events if event != "check"]
+    assert progress == [
+        ("solve", done / total, f"Solved {done} of {total} frequencies; results appear when the sweep finishes")
+        for done in range(1, total + 1)
+    ]
+    assert progress[-1][1] == 1.0
+    # Every progress report follows a cancellation check.
+    for index, event in enumerate(events):
+        if event != "check":
+            assert events[index - 1] == "check"
+
+
+def test_cancelled_worker_reports_no_progress_after_the_stop(worker, solid, record):
+    compiled, _ = jobs.compile_request(solid, metal_request(), record, backend="metal")
+    prepare_worker(worker, compiled)
+    progress = []
+
+    def cancel():
+        if worker.computed:
+            raise LookupError("caller stopped")
+
+    with pytest.raises(LookupError):
+        metal_worker.solve_transducer_worker(compiled, cancellation_callback=cancel,
+                                              stage_callback=lambda *event: progress.append(event))
+    assert progress == []
+
+
+def test_route_binds_progress_to_the_native_worker(monkeypatch, solid, record):
+    monkeypatch.setenv(FLAG, "1")
+    monkeypatch.setattr(metal, "metal_status", lambda: {"available": True})
+    seen = {}
+
+    def solve(msh_text, request, record, *, compiled_solver, stage_callback, **kwargs):
+        seen["solver"], seen["stage"] = compiled_solver, stage_callback
+        return {}
+
+    monkeypatch.setattr("server.solver.exterior_transducer_imported.solve", solve)
+    stage = lambda *event: None  # noqa: E731
+    metal.solve_imported_metal_from_msh_text(solid, metal_request(), record, stage_callback=stage)
+    assert seen["solver"].func is metal_worker.solve_transducer_worker
+    assert seen["solver"].keywords == {"stage_callback": stage} and seen["stage"] is stage
+
+
+def test_explicit_metal_driver_identity_names_burton_miller():
+    from server.jobs.runtime.core import _submission_identity
+
+    driven = metal_request()
+    assert _submission_identity(driven)["effective_bem_formulation"] == {
+        "formulation": "burton_miller", "complex_k_shift": 0.0}
+    for engine in ("auto", "beat-cpu", "beat-metal"):
+        other = driven.model_copy(update={"options": driven.options.model_copy(update={"engine": engine})})
+        assert "effective_bem_formulation" not in _submission_identity(other)
+    payload = driven.model_dump(mode="json")
+    for channel in payload["geometry"]["drive_channels"]:
+        channel.pop("exterior_transducer", None)
+    payload["geometry"].pop("drive_voltage_v", None)
+    ideal = type(driven).model_validate(payload)
+    assert "effective_bem_formulation" not in _submission_identity(ideal)

@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 from copy import copy
 from dataclasses import replace
-from functools import lru_cache
+from functools import lru_cache, partial
 import importlib.metadata
 from io import BytesIO
 import logging
@@ -185,16 +185,15 @@ def _require_exterior_network(request: SolveRequest | None, record: Mapping[str,
             "select BEAT CPU or BEAT Metal, or ask the server operator to enable this experimental route."
         )
     if not transducer_worker_available():
-        raise MetalUnavailable(
-            "Installed Metal-BEM lacks the complete exterior network contract; "
-            "select BEAT CPU or BEAT Metal, or install a compatible Metal-BEM worker."
-        )
+        from .metal_worker import UNAVAILABLE_MESSAGE
+
+        raise MetalUnavailable(f"{UNAVAILABLE_MESSAGE}.")
     if request is None:
         raise MetalUnavailable("Metal exterior network admission requires the full solve request; resubmit the design")
     if record.get("fem_regions") and not request.geometry.exterior_only:
         raise MetalUnavailable(
-            "Native Metal exterior networks cannot solve coupled FEM regions; "
-            "select BEAT CPU or BEAT Metal, or explicitly request an exterior-only solve."
+            "Metal-BEM cannot solve coupled FEM regions; choose BEAT CPU or BEAT Metal, "
+            "or turn on Exterior only."
         )
 
 
@@ -1619,9 +1618,12 @@ def solve_imported_metal_from_msh_text(
             raise MetalUnavailable(status["reason"])
         from .metal_worker import solve_transducer_worker
 
-        bem = bem_formulation(coupled_infinite_baffle=False)
+        bem = bem_formulation(coupled_infinite_baffle=False, coupled_drivers=True)
         return exterior.solve(
-            msh_text, request, record, backend="metal", compiled_solver=solve_transducer_worker,
+            msh_text, request, record, backend="metal",
+            # Progress needs the stage callback; BEAT's compiled solver keeps
+            # the shared signature, so only this route binds it.
+            compiled_solver=partial(solve_transducer_worker, stage_callback=stage_callback),
             stage_callback=stage_callback, cancellation_callback=cancellation_callback,
             result_callback=result_callback,
             solver_engine={
