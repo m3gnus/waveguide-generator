@@ -94,9 +94,9 @@ case (relative complex error, with the largest |dB| and degrees). Every gate
 passed on every case except the real folded horn (see below). BEAT Metal
 matched BEAT CPU to 2e-3 throughout.
 
-| Case | Triangles | Motion, current, input impedance | Radiation load | Shorted drivers | Pressure (polars, sphere) |
+| Case | Triangles | Motion, current, input impedance | Radiation load (worst of Zii, Re Zii, Im Zii, Zij; the largest is always Re Zii, gate 2e-2; Zii itself stays below 4.6e-4) | Shorted drivers | Pressure (polars, sphere) |
 |---|---|---|---|---|---|
-| Sphere, full | 1080 | 1.7e-6 | 7.5e-3 (Re Zii) | — | 5.0e-5 |
+| Sphere, full | 1080 | 1.7e-6 | 7.5e-3 | — | 5.0e-5 |
 | Sphere, x half | 540 | 1.8e-6 | 7.2e-3 | — | 4.8e-5 |
 | Sphere, y half | 540 | 1.8e-6 | 7.1e-3 | — | 4.7e-5 |
 | Sphere, quarter | 270 | 1.9e-6 | 7.1e-3 | — | 4.8e-5 |
@@ -183,7 +183,7 @@ compilation):
 | M2: 150 mm recess | 3828 | 29 | 69 | 15 | 118 |
 | M3: folded horn | 4090 | 24 | 55 | 13 | 1321 |
 
-Metal-BEM is 5–10× slower than BEAT Metal on smooth enclosures and about
+Metal-BEM is 5–12× slower than BEAT Metal on smooth enclosures and about
 100× slower on the thin-walled folded horn, where many close wall pairs need
 adaptive quadrature. It is offered as an explicit choice for its accuracy on
 such geometry and for y0-only half models; Automatic stays on BEAT.
