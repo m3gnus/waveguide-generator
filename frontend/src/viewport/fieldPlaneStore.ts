@@ -251,6 +251,12 @@ export class FieldPlaneLruCache<Value> {
   }
 
   clear(): void { this.entries.clear(); }
+
+  deleteWhere(predicate: (key: string) => boolean): void {
+    for (const key of [...this.entries.keys()]) {
+      if (predicate(key)) this.entries.delete(key);
+    }
+  }
 }
 
 /** Pure one-running/one-latest coordinator. Enqueue replaces only the pending
@@ -360,6 +366,11 @@ function validResponseId(
 ): FieldPlaneResponseId {
   if (options.some(({ id }) => id === responseId)) return responseId;
   return options[0]?.id ?? 'system';
+}
+
+/** Whether a cache key holds a raw-channel plane, which no crossover affects. */
+function isRawChannelCacheKey(key: string): boolean {
+  return key.includes(`|${RAW_CHANNEL_CACHE_REVISION}|channel:`);
 }
 
 function cacheRevisionFor(responseId: FieldPlaneResponseId, synthesisRevision: string | null): string | null {
@@ -913,11 +924,11 @@ export function createFieldPlaneStore(
       },
       applyRecombined: (jobId, results) => {
         // The cache outlives disable, FEM and unavailable states, and a later
-        // activation of the same run reuses it, so drop it whatever is shown.
+        // activation of the same run reuses it, so drop the planes the old
+        // crossover shaped whatever is shown. Raw-channel planes stay valid.
         if (cacheJobId === jobId) {
-          cache.clear();
+          cache.deleteWhere((key) => !isRawChannelCacheKey(key));
           cacheSynthesisRevision = null;
-          displayedRequest = null;
         }
         const current = get();
         if (!current.enabled || current.source !== 'exterior' || current.jobId !== jobId || !current.plane) return;
@@ -934,8 +945,16 @@ export function createFieldPlaneStore(
         }
         const responseOptions = responseOptionsFor(jobId, results);
         const responseId = validResponseId(current.responseId, responseOptions);
-        set({ responseOptions, responseId, synthesisRevision: null });
+        // A settled raw-channel plane is what it was: no crossover shapes it.
+        const unaffected = responseId === current.responseId
+          && responseId.startsWith('channel:')
+          && current.status === 'ready'
+          && current.field?.header.response_id === responseId
+          && !requestQueue.hasWork;
+        set(unaffected ? { responseOptions, responseId } : { responseOptions, responseId, synthesisRevision: null });
         remember(jobId, current.plane, current.frequencyIndex, responseId);
+        if (unaffected) return;
+        displayedRequest = null;
         requestCurrentPlane(get(), current.plane);
       },
       setDisplayMode: (displayMode) => {

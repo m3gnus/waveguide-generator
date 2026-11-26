@@ -854,6 +854,21 @@ describe('field-plane response options', () => {
     expect(fetchPlane).toHaveBeenCalledTimes(2);
   });
 
+  it('opens on the first driver even when the plane moved before the results arrived', async () => {
+    let release: (results: ResultData) => void = () => {};
+    const fetchPlane = revisionedFetch(() => 'synthesis-a');
+    const store = createFieldPlaneStore({
+      fetchPlane,
+      fetchResults: () => new Promise<ResultData>((resolve) => { release = resolve; }),
+    });
+    store.getState().enable('job-1', plane);
+    store.getState().setPlane({ ...plane, origin_m: [0.1, 0, 0] });
+    release(rawOnlyResults);
+    await vi.waitFor(() => expect(store.getState().status).toBe('ready'));
+    expect(store.getState().responseId).toBe('channel:left');
+    expect(fetchPlane.mock.calls.map(([, request]) => request.response.id)).toEqual(['channel:left']);
+  });
+
   it('keeps raw and combined views cached side by side', async () => {
     const fetchPlane = revisionedFetch(() => 'synthesis-a');
     const store = createFieldPlaneStore({ fetchPlane, fetchResults: async () => multiChannelResults });
@@ -891,6 +906,51 @@ describe('field plane after a recombine', () => {
     await vi.waitFor(() => expect(store.getState().field?.header.synthesis_revision).toBe('synthesis-b'));
     expect(store.getState().field?.header.response_id).toBe('member:left');
     expect(fetchPlane).toHaveBeenCalledTimes(4);
+  });
+
+  it('keeps a raw driver plane through a recombine, but not the combined one', async () => {
+    let revision = 'synthesis-a';
+    const fetchPlane = revisionedFetch(() => revision);
+    const store = createFieldPlaneStore({ fetchPlane, fetchResults: async () => multiChannelResults });
+    store.getState().enable('job-1', plane);
+    await vi.waitFor(() => expect(store.getState().status).toBe('ready'));
+    store.getState().setResponseId('channel:left');
+    await vi.waitFor(() => expect(store.getState().field?.header.response_id).toBe('channel:left'));
+    expect(fetchPlane).toHaveBeenCalledTimes(2);
+
+    revision = 'synthesis-b';
+    store.getState().applyRecombined('job-1', multiChannelResults);
+    expect(store.getState()).toMatchObject({ status: 'ready', responseId: 'channel:left' });
+    expect(fetchPlane).toHaveBeenCalledTimes(2);
+
+    store.getState().setResponseId('system');
+    await vi.waitFor(() => expect(store.getState().field?.header.synthesis_revision).toBe('synthesis-b'));
+    expect(fetchPlane).toHaveBeenCalledTimes(3);
+    store.getState().setResponseId('channel:left');
+    await vi.waitFor(() => expect(store.getState().field?.header.response_id).toBe('channel:left'));
+    expect(fetchPlane).toHaveBeenCalledTimes(3);
+  });
+
+  it('drops a plane requested under the old crossover that arrives after the recombine', async () => {
+    let revision = 'synthesis-a';
+    const gates: Array<() => void> = [];
+    const fetchPlane = vi.fn((jobId: string, request: FieldPlaneRequest) => {
+      const field = response(jobId, request);
+      field.header.synthesis_revision = revision;
+      return new Promise<DecodedFieldPlane>((resolve) => { gates.push(() => resolve(field)); });
+    });
+    const store = createFieldPlaneStore({ fetchPlane, fetchResults: async () => multiChannelResults });
+    store.getState().enable('job-1', plane);
+    await vi.waitFor(() => expect(fetchPlane).toHaveBeenCalledOnce());
+
+    revision = 'synthesis-b';
+    store.getState().applyRecombined('job-1', multiChannelResults);
+    gates[0]();
+    await vi.waitFor(() => expect(fetchPlane).toHaveBeenCalledTimes(2));
+    expect(store.getState().field).toBeNull();
+    gates[1]();
+    await vi.waitFor(() => expect(store.getState().field?.header.synthesis_revision).toBe('synthesis-b'));
+    expect(fetchPlane).toHaveBeenCalledTimes(2);
   });
 
   it('re-derives the ways a recombine adds or removes', async () => {
