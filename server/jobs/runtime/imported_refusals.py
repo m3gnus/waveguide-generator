@@ -181,6 +181,11 @@ _IMPORTED_DOMAIN_LABELS = {
 }
 
 #: Imported features a request can use, as a refusal names them.
+#: Marks a feature an engine has but offers only when it is chosen explicitly
+#: (``_imported_capabilities``), so a refusal can say so instead of "does not
+#: implement".
+_EXPLICIT_ONLY_SUFFIX = ":explicit-only"
+
 _IMPORTED_FEATURE_LABELS = {"passive-cardioid": "the passive-cardioid radiation campaign",
                             "exterior-transducers": "coupled exterior transducers",
                             "fem-regions": "coupled FEM regions (official BEAT)"}
@@ -213,6 +218,14 @@ def _imported_capability_blocker(
             f"{', '.join(info.symmetry_domains) or 'no reduced domain'}",
         )
     missing = sorted(needed_features - set(info.imported_features))
+    explicit_only = [item for item in missing if item + _EXPLICIT_ONLY_SUFFIX in info.imported_features]
+    if explicit_only and len(explicit_only) == len(missing):
+        return (
+            "imported_feature_explicit_only",
+            "Automatic keeps "
+            + ", ".join(_IMPORTED_FEATURE_LABELS.get(item, item) for item in explicit_only)
+            + f" on BEAT; choose {info.short_label()} under Solver to use it",
+        )
     if missing:
         return (
             "fem_backend_unsupported" if "fem-regions" in missing else "imported_feature_unsupported_by_engine",
@@ -515,8 +528,8 @@ def _imported_capabilities(
     Accurate exposes every accelerator. An explicitly named ``beat-metal`` is
     exposed in Fast too: Fast and Accurate run the identical BEAT computation.
     Outside FEM, AUTO and the legacy ``beat`` family keep their Fast declarations.
-    Native Metal exterior networks require an explicit engine choice so enabling
-    the experimental server flag cannot reroute a saved AUTO voltage job.
+    Metal-BEM coupled drivers require an explicit engine choice (or an explicit
+    remedy), so a saved AUTO voltage job keeps its BEAT provider.
     """
 
     def exposed(info: EngineInfo) -> bool:
@@ -530,7 +543,8 @@ def _imported_capabilities(
     def declared(info: EngineInfo) -> EngineInfo:
         if info.name == "metal" and engine != "metal" and "exterior-transducers" in info.imported_features:
             info = replace(info, imported_features=tuple(
-                feature for feature in info.imported_features if feature != "exterior-transducers"
+                feature + _EXPLICIT_ONLY_SUFFIX if feature == "exterior-transducers" else feature
+                for feature in info.imported_features
             ))
         return replace(info, geometry_sources=(*info.geometry_sources, "imported")) if exposed(info) else info
 

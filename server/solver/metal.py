@@ -165,25 +165,16 @@ logger = logging.getLogger(__name__)
 
 
 def imported_features_for(status: Mapping[str, Any]) -> tuple[str, ...]:
-    from server.platform.feature_flags import metal_exterior_transducers_enabled
     from .metal_worker import transducer_worker_available
 
-    if status.get("available") and metal_exterior_transducers_enabled() and transducer_worker_available():
+    if status.get("available") and transducer_worker_available():
         return (*IMPORTED_FEATURES, "exterior-transducers")
     return IMPORTED_FEATURES
 
 
 def _require_exterior_network(request: SolveRequest | None, record: Mapping[str, Any]) -> None:
-    from server.platform.feature_flags import (
-        METAL_EXTERIOR_TRANSDUCERS_ENV, metal_exterior_transducers_enabled,
-    )
     from .metal_worker import transducer_worker_available
 
-    if not metal_exterior_transducers_enabled():
-        raise MetalUnavailable(
-            f"Native Metal exterior networks are disabled by {METAL_EXTERIOR_TRANSDUCERS_ENV}; "
-            "select BEAT CPU or BEAT Metal, or ask the server operator to enable this experimental route."
-        )
     if not transducer_worker_available():
         from .metal_worker import UNAVAILABLE_MESSAGE
 

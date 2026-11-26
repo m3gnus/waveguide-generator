@@ -136,27 +136,8 @@ def test_unsupported_features_offer_only_engines_that_pass_the_verdict(kind):
     assert [r.engine for r in blocker.remedies if r.kind == "use_engine"] == ["beat-cpu"]
 
 
-def test_driver_model_never_offers_metal_bem():
-    from server.jobs.runtime.engine_policy import EngineVerdict, select_engine
-    from server.jobs.runtime.imported_refusals import _imported_capability_blocker
-
-    rows = [
-        info("beat-metal", "unprepared", imported_features=("exterior-transducers",)),
-        info("metal", imported_features=("passive-cardioid",)),
-        info("beat-cpu", imported_features=("exterior-transducers",)),
-    ]
-
-    async def verdict(candidate):
-        problem = _imported_capability_blocker(candidate, 1234, {"exterior-transducers"})
-        if problem:
-            return EngineVerdict(False, "capability", *problem)
-        return EngineVerdict(
-            candidate.available, "availability" if not candidate.available else None
-        )
-
-    blocker = asyncio.run(select_engine("beat-metal", "fast", rows, verdict))
-    assert isinstance(blocker, SolveBlocker)
-    assert [r.engine for r in blocker.remedies if r.kind == "use_engine"] == ["beat-cpu"]
+# Driver remedies (BEAT CPU, then Metal-BEM; never Metal-BEM for FEM drivers) are tested through
+# resolve_imported_submission in beat_adapter/test_metal_transducer_jobs.py.
 
 
 def test_parametric_explicit_unready_beat_metal_refused_without_substitution():

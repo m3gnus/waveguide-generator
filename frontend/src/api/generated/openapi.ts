@@ -4716,7 +4716,7 @@ export interface components {
         };
         /**
          * ExteriorTransducerSpec
-         * @description Opt-in BEAT bare-driver coordinate; SI scalars, global axis, RMS volts.
+         * @description Coupled bare-driver coordinate (BEAT or Metal-BEM); SI scalars, global axis, RMS volts.
          */
         ExteriorTransducerSpec: {
             /** Bl N Per A */

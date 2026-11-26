@@ -138,7 +138,7 @@ class LumpedSealedRearChamberSpec(JobModel):
 
 
 class ExteriorTransducerSpec(JobModel):
-    """Opt-in BEAT bare-driver coordinate; SI scalars, global axis, RMS volts."""
+    """Coupled bare-driver coordinate (BEAT or Metal-BEM); SI scalars, global axis, RMS volts."""
     version: Literal[1, 2] = 1
     sd_m2: PositiveTransducerScalar | None = None
     power_w: PositiveTransducerScalar | None = None

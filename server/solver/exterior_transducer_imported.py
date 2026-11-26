@@ -82,7 +82,7 @@ def excitation_plan(record: Mapping, msh_text: str, channels: Sequence) -> tuple
 def preflight(record: Mapping, msh_text: str, channels: Sequence, *, backend: str) -> str | None:
     try:
         if (backend not in {"cpu", "metal"}):
-            raise ValueError("Exterior transducers require the official BEAT CPU or Metal runtime")
+            raise ValueError("Coupled exterior drivers need BEAT CPU, BEAT Metal or Metal-BEM")
         planes = imported_domain_planes(record)
         if any(p not in {"x0", "y0"} for p in planes):
             raise ValueError("Exterior transducers support only x0 and y0 symmetry planes")

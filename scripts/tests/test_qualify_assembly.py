@@ -61,9 +61,9 @@ def test_a_coupled_engine_sends_the_horn_beside_both_drivers_in_one_request(repo
         assert plan["ports"][0].endswith(HF_RADIATOR_ID)
         assert plan["driver_ports"] == [f"voltage:{qual.W1}", f"voltage:{qual.W2}"]
         assert plan["channel_ports"] == {HF_RADIATOR_ID: [0], qual.W1: [1], qual.W2: [2]}
-    for engine in ("metal", "bempp"):
-        summary = report["cases"]["controls"]["requests"][engine]
-        assert summary["transducer_channels"] == [] and "prescribed velocity" in summary["notice"]
+    assert "metal" in qual.COUPLED_ENGINES
+    summary = report["cases"]["controls"]["requests"]["bempp"]
+    assert summary["transducer_channels"] == [] and "prescribed velocity" in summary["notice"]
 
 
 def test_member_processing_reaches_the_request(report):
@@ -93,8 +93,9 @@ def test_the_identity_check_sees_a_moved_point_a_rewired_face_and_a_moved_source
 @pytest.mark.parametrize(("change", "expected"), [
     (lambda r: r["cases"]["horn-only"]["horn_only_identity"].update(points=False), "points differ"),
     (lambda r: r["cases"]["controls"]["requests"]["beat-cpu"].update(transducer_channels=[]), "are not all coupled"),
-    (lambda r: r["cases"]["controls"]["requests"]["metal"].update(notice=None), "is not explained"),
-    (lambda r: r["cases"]["controls"]["requests"]["metal"].update(transducer_channels=[qual.W1]), "was sent exterior drivers"),
+    (lambda r: r["cases"]["controls"]["requests"]["bempp"].update(notice=None), "is not explained"),
+    (lambda r: r["cases"]["controls"]["requests"]["bempp"].update(transducer_channels=[qual.W1]), "was sent exterior drivers"),
+    (lambda r: r["cases"]["controls"]["requests"]["metal"].update(transducer_channels=[]), "are not all coupled"),
     (lambda r: r["cases"]["controls"]["requests"]["beat-cpu"]["coupled_plan"].update(preflight="open solid"), "preflight refused"),
     (lambda r: r["cases"]["controls"]["requests"]["beat-cpu"]["coupled_plan"].update(ideal_source_count=0), "not a prescribed ideal source"),
     (lambda r: r["cases"]["horn-woofer"]["inventory"].update(excitations=[HF_RADIATOR_ID]), "are not the radiators"),

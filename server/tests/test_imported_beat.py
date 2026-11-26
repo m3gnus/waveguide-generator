@@ -392,7 +392,7 @@ def test_the_imported_ground_plane_backstop_names_no_single_engine() -> None:
 def test_the_registry_declares_imported_geometry_for_every_beat_backend(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from server.solver import bempp, metal, official_beat
+    from server.solver import bempp, metal, metal_worker, official_beat
 
     available = {"available": True, "reason": "ok", "version": "t"}
     monkeypatch.setattr(metal, "metal_status", lambda: dict(available))
@@ -408,7 +408,10 @@ def test_the_registry_declares_imported_geometry_for_every_beat_backend(
     imported = sorted(name for name, info in engines.items() if "imported" in info.geometry_sources)
     assert imported == ["beat-cpu", "metal"]
     assert engines["beat-cpu"].symmetry_domains == ("full", "half-yz", "quarter")
-    assert engines["metal"].imported_features == ("passive-cardioid",)
+    # Coupled drivers whenever the installed Metal-BEM declares the network contract.
+    assert engines["metal"].imported_features == (
+        ("passive-cardioid", "exterior-transducers") if metal_worker.transducer_worker_available()
+        else ("passive-cardioid",))
     assert engines["beat-cpu"].imported_features == ("exterior-transducers", "fem-regions")
 
 

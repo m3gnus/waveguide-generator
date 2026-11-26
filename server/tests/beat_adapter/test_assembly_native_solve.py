@@ -438,7 +438,7 @@ def test_wired_submission_selects_by_coupled_capability(engine, available):
         assert resolved.engine_name in {"beat-cpu", "beat-metal"}
         assert resolved.request.geometry.wiring_groups == validated.geometry.wiring_groups
     else:
-        with pytest.raises((ImportedSolveRefusal, EngineUnavailableError), match="Wired woofers need BEAT CPU or BEAT Metal"):
+        with pytest.raises((ImportedSolveRefusal, EngineUnavailableError), match="Wired woofers need BEAT CPU, BEAT Metal or Metal-BEM"):
             asyncio.run(resolve_imported_submission(validated, registry, request_refusal=None))
 
 

@@ -69,7 +69,7 @@ MOTION_AXIS = [0.0, 0.0, 1.0]
 
 #: The engines this harness can run, and the ones that solve exterior drivers.
 QUALIFIED_ENGINES = ("beat-cpu", "beat-metal", "metal", "bempp")
-COUPLED_ENGINES = frozenset({"beat-cpu", "beat-metal"})
+COUPLED_ENGINES = frozenset({"beat-cpu", "beat-metal", "metal"})
 FREQUENCIES_HZ = (200.0, 500.0, 1000.0, 2000.0)
 
 
@@ -216,7 +216,7 @@ def solve_setup(record: Mapping[str, Any], assembly: Mapping[str, Any], engine: 
             hf: {"hp": {"family": "lr", "order": 4, "fc_hz": 800}}}}
     notice = None
     if drivers and not coupled:
-        notice = f"{engine} solves every radiator at its prescribed velocity; the drivers need BEAT."
+        notice = f"{engine} solves every radiator at its prescribed velocity; the drivers need BEAT or Metal-BEM."
     setup = {"schema_version": 1, "geometry": geometry, "options": {
         "engine": engine, "frequencies_hz": list(FREQUENCIES_HZ),
         "polar_config": {"enabled_axes": ["horizontal", "vertical"], "spherical_theta_count": 5, "spherical_phi_count": 8}}}
@@ -232,8 +232,12 @@ def compose(record: Mapping[str, Any], setup: Mapping[str, Any], *, client_reque
     return compose_solve_request(validate_setup(dict(setup)), record, client_request_id=client_request_id)
 
 
-def coupled_plan(record: Mapping[str, Any], request: Any) -> dict[str, Any]:
-    """The one BEAT v3 request a coupled solve sends: prescribed sources beside driver ports."""
+def coupled_plan(record: Mapping[str, Any], request: Any, engine: str = "beat-cpu") -> dict[str, Any]:
+    """The one v3 request a coupled solve sends: prescribed sources beside driver ports.
+
+    The geometry preflight is the engine's own: BEAT CPU's float64 wire, or
+    the float32 wire BEAT Metal and Metal-BEM share.
+    """
 
     from server.solver import beat_transducer_imported as transducers
 
@@ -246,7 +250,8 @@ def coupled_plan(record: Mapping[str, Any], request: Any) -> dict[str, Any]:
         "ports": list(ports),
         "driver_ports": [driver.port_id for driver in drivers],
         "channel_ports": {key: list(value) for key, value in indices.items()},
-        "preflight": transducers.preflight(record, msh_text, channels, backend="cpu"),
+        "preflight": transducers.preflight(record, msh_text, channels,
+                                           backend="cpu" if engine == "beat-cpu" else "metal"),
     }
 
 
@@ -271,7 +276,7 @@ def geometry_phase(data_dir: Path, engines: Sequence[str] = QUALIFIED_ENGINES) -
                                            "transducer_channels": [channel.id for channel in request.geometry.drive_channels
                                                                    if channel.exterior_transducer is not None]}
                 if summary["transducer_channels"]:
-                    summary["coupled_plan"] = coupled_plan(record, request)
+                    summary["coupled_plan"] = coupled_plan(record, request, engine)
                 entry["requests"][engine] = summary
             report["cases"][name] = entry
     finally:

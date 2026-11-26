@@ -25,7 +25,9 @@ from fastapi import FastAPI
 DRIVER = dict(version=1, re_ohm=6.0, le_h=0.0005, bl_n_per_a=7.0, mmd_kg=0.02,
               cms_m_per_n=0.001, rms_n_s_per_m=1.5, motion_axis=[0.0, 0.0, 1.0])
 ENGINES = (
-    EngineInfo("metal", True, "ready", "1", geometry_sources=("parametric", "imported")),
+    EngineInfo("metal", True, "ready", "1", geometry_sources=("parametric", "imported"),
+               imported_features=("passive-cardioid", "exterior-transducers")),
+    EngineInfo("bempp", True, "ready", "1", geometry_sources=("parametric", "imported")),
     EngineInfo("beat-cpu", True, "ready", "1", geometry_sources=("parametric", "imported"),
                imported_features=("exterior-transducers",)),
 )
@@ -110,13 +112,14 @@ def test_assembly_jobs_are_created_through_the_model_solve_for_each_engine(compi
             model_id = compiled["model"]["model_id"]
             assert model_id == design_model_id(UID)
             jobs = []
-            for press, (engine, drivers) in enumerate((("metal", False), ("beat-cpu", True), ("beat-cpu", False))):
+            presses = (("metal", False), ("beat-cpu", True), ("beat-cpu", False), ("metal", True))
+            for press, (engine, drivers) in enumerate(presses):
                 accepted = await call(app, "POST", f"/api/models/{model_id}/solve", {
                     "prepared_id": record["ingest_id"], "client_request_id": f"press-{press}",
                     "setup": setup_for(record, engine=engine, drivers=drivers)})
                 jobs.append(accepted["job_id"])
-            assert len(set(jobs)) == 3
-            for job_id, drivers in zip(jobs, (False, True, False)):
+            assert len(set(jobs)) == 4
+            for job_id, (engine, drivers) in zip(jobs, presses):
                 row = await asyncio.to_thread(runtime.store.get_job_row, job_id)
                 geometry = row["config_json"]["geometry"]
                 assert geometry["required_features"] == ["wg-design-assembly-v1"]
@@ -289,8 +292,8 @@ def test_drivers_on_an_engine_without_coupling_are_refused_with_the_reason(compi
             compiled = await call(app, "POST", "/api/models/assembly/compile", compile_body())
             record = compiled["prepared"]
             refused = await call(app, "POST", f"/api/models/{compiled['model']['model_id']}/solve", {
-                "prepared_id": record["ingest_id"], "client_request_id": "press-metal",
-                "setup": setup_for(record, engine="metal", drivers=True)}, expected=422)
+                "prepared_id": record["ingest_id"], "client_request_id": "press-bempp",
+                "setup": setup_for(record, engine="bempp", drivers=True)}, expected=422)
             assert "coupled exterior transducers" in refused["error"]["message"]
         finally:
             await runtime.shutdown()

@@ -13,7 +13,6 @@ import numpy as np
 import pytest
 
 from server.engines import registry
-from server.platform import feature_flags
 from server.solver import beat_transducer_imported as jobs, metal, metal_worker
 from server.solver.beat_adapter.transducers import TransducerSweep, parse_transducer_frequency
 from server.solver.beat_adapter.results import ResultContractError, decode_complex_values
@@ -25,7 +24,6 @@ from server.tests.beat_adapter.test_transducers import raw
 
 record = record_fixture
 solid = solid_fixture
-FLAG = "WG2_METAL_EXTERIOR_TRANSDUCERS"
 
 
 @pytest.fixture(autouse=True)
@@ -69,19 +67,11 @@ def native_record(compiled, frequency):
     return data
 
 
-@pytest.mark.parametrize("value,expected", [(None, False), ("", False), ("0", False),
-    ("false", False), ("unknown", False), ("1", True), ("true", True), (" ON ", True)])
-def test_flag_defaults_off(value, expected):
-    env = {} if value is None else {FLAG: value}
-    assert feature_flags.metal_exterior_transducers_enabled(environ=env) is expected
-
-
-@pytest.mark.parametrize("enabled", [False, True])
-def test_registry_advertises_only_enabled_complete_worker(monkeypatch, enabled):
-    monkeypatch.setenv(FLAG, "1" if enabled else "0")
+def test_registry_advertises_a_complete_worker_without_any_opt_in(monkeypatch):
+    monkeypatch.delenv("WG2_METAL_EXTERIOR_TRANSDUCERS", raising=False)
     monkeypatch.setattr(metal, "metal_status", lambda: {"available": True})
     info = registry.detect_engines(names=("metal",))[0]
-    assert ("exterior-transducers" in info.imported_features) is enabled
+    assert "exterior-transducers" in info.imported_features
     assert "passive-cardioid" in info.imported_features
 
 
@@ -90,7 +80,6 @@ def test_registry_advertises_only_enabled_complete_worker(monkeypatch, enabled):
 def test_incomplete_installed_worker_is_not_advertised(monkeypatch, key):
     import hornlab_metal_bem
 
-    monkeypatch.setenv(FLAG, "1")
     capabilities = deepcopy(hornlab_metal_bem.compiled_capabilities())
     capabilities[key] = []
     monkeypatch.setattr(hornlab_metal_bem, "compiled_capabilities", lambda: capabilities)
@@ -102,7 +91,6 @@ def test_incomplete_installed_worker_is_not_advertised(monkeypatch, key):
 def test_unusable_worker_is_not_advertised(monkeypatch, failure):
     import hornlab_metal_bem
 
-    monkeypatch.setenv(FLAG, "1")
     if failure == "old_worker":
         monkeypatch.setattr(metal_worker, "worker_available", lambda: False)
     if failure == "bad_capabilities":
@@ -121,18 +109,16 @@ def test_unusable_worker_is_not_advertised(monkeypatch, failure):
             metal_worker.validate_transducer_worker_request(SimpleNamespace(wire={}))
 
 
-def test_disabled_direct_solve_refuses_before_native_or_lem(monkeypatch, solid, record):
-    monkeypatch.delenv(FLAG, raising=False)
+def test_incapable_worker_refuses_before_native_or_lem(monkeypatch, solid, record):
+    monkeypatch.setattr(metal_worker, "transducer_worker_available", lambda: False)
     monkeypatch.setattr(metal, "metal_status", lambda: pytest.fail("native probe"))
-    with pytest.raises(metal.MetalUnavailable, match="WG2_METAL_EXTERIOR_TRANSDUCERS.*BEAT"):
+    with pytest.raises(metal.MetalUnavailable, match="multi-source Burton–Miller.*BEAT"):
         metal.solve_imported_metal_from_msh_text(solid, metal_request(), record)
-    assert "WG2_METAL_EXTERIOR_TRANSDUCERS" in metal.MetalEngine().imported_preflight(
-        record, solid, request=metal_request())
+    assert "Burton–Miller" in metal.MetalEngine().imported_preflight(record, solid, request=metal_request())
 
 
 @pytest.mark.parametrize("mixed", [False, True])
 def test_route_uses_same_request_and_unscaled_results(monkeypatch, worker, solid, record, mixed):
-    monkeypatch.setenv(FLAG, "1")
     monkeypatch.setattr(metal, "metal_status", lambda: {"available": True})
     monkeypatch.setattr(metal, "native_solve_multi_source", lambda *a, **k: pytest.fail("ideal path"))
     monkeypatch.setattr("server.solver.imported_channels.apply_channel_driver",
@@ -184,7 +170,6 @@ def test_signed_axial_prescribed_basis_and_wiring_share_metal_owner(
 ):
     from server.solver.combine import deserialize_channel_bases
 
-    monkeypatch.setenv(FLAG, "1")
     monkeypatch.setattr(metal, "metal_status", lambda: {"available": True})
     driver_id = "00000000-0000-4000-8000-000000000001"
     network_id = "00000000-0000-4000-8000-000000000010"
@@ -231,7 +216,6 @@ def test_signed_axial_prescribed_basis_and_wiring_share_metal_owner(
 
 
 def test_signed_driver_weights_refuse_before_metal_worker(monkeypatch, solid, record):
-    monkeypatch.setenv(FLAG, "1")
     requested = metal_request()
     requested.geometry.drive_channels[0].patch_weights = {"a": 1., "b": -.25}
     refusal = metal.MetalEngine().imported_preflight(record, solid, request=requested)
@@ -282,7 +266,6 @@ from server.solver.beat_adapter.transducers import TransducerSweep, parse_transd
 
 payload = json.load(sys.stdin)
 request = SolveRequest.model_validate(payload['request'])
-os.environ['WG2_METAL_EXTERIOR_TRANSDUCERS'] = '1'
 metal.metal_status = lambda: {'available': True}
 metal_worker.transducer_worker_available = lambda: True
 validated = []
@@ -318,7 +301,6 @@ assert result['channel_order'] == [channel.id for channel in request.geometry.dr
 def test_admission_validates_complete_request_before_job(monkeypatch, solid, record):
     from server.jobs.runtime.imported_refusals import _imported_preflight_refusal
 
-    monkeypatch.setenv(FLAG, "1")
     seen = []
     def reject(compiled):
         seen.append(compiled)
@@ -335,7 +317,8 @@ def test_admission_validates_complete_request_before_job(monkeypatch, solid, rec
 def test_submission_obeys_gate_and_native_validator(monkeypatch, solid, record, enabled):
     from server.jobs.runtime.core import ImportedSolveRefusal, resolve_imported_submission
 
-    monkeypatch.setenv(FLAG, "1" if enabled else "0")
+    if not enabled:
+        monkeypatch.setattr(metal_worker, "transducer_worker_available", lambda: False)
     monkeypatch.setattr(metal, "metal_status", lambda: {"available": True})
     engines = registry.EngineRegistry(detector=lambda: registry.detect_engines(names=("metal",)),
                                       factory=lambda _: metal.MetalEngine())
@@ -349,17 +332,14 @@ def test_submission_obeys_gate_and_native_validator(monkeypatch, solid, record, 
 
 
 def test_exterior_route_never_drops_fem_regions(monkeypatch, solid, record):
-    monkeypatch.setenv(FLAG, "1")
     record["fem_regions"] = [{"id": "interior"}]
     with pytest.raises(metal.MetalUnavailable, match="FEM regions.*BEAT.*Exterior only"):
         metal.solve_imported_metal_from_msh_text(solid, metal_request(), record)
 
 
-@pytest.mark.parametrize("enabled", [False, True])
-def test_saved_auto_voltage_jobs_keep_beat_provider(monkeypatch, solid, record, enabled):
+def test_saved_auto_voltage_jobs_keep_beat_provider(monkeypatch, solid, record):
     from server.jobs.runtime.core import resolve_imported_submission
 
-    monkeypatch.setenv(FLAG, "1" if enabled else "0")
     monkeypatch.setattr(metal, "metal_status", lambda: {"available": True})
     beat = registry.EngineInfo("beat-cpu", True, "ready", "test", geometry_sources=("imported",),
                                imported_features=("exterior-transducers",))
@@ -626,7 +606,6 @@ def test_cancelled_worker_reports_no_progress_after_the_stop(worker, solid, reco
 
 
 def test_route_binds_progress_to_the_native_worker(monkeypatch, solid, record):
-    monkeypatch.setenv(FLAG, "1")
     monkeypatch.setattr(metal, "metal_status", lambda: {"available": True})
     seen = {}
 
@@ -656,3 +635,69 @@ def test_explicit_metal_driver_identity_names_burton_miller():
     payload["geometry"].pop("drive_voltage_v", None)
     ideal = type(driven).model_validate(payload)
     assert "effective_bem_formulation" not in _submission_identity(ideal)
+
+
+def _remedy_registry(beat_metal_state="unprepared"):
+    beat_metal = registry.EngineInfo("beat-metal", False, beat_metal_state, "test", geometry_sources=("imported",),
+                                     imported_features=("exterior-transducers", "fem-regions"))
+    beat_cpu = registry.EngineInfo("beat-cpu", True, "ready", "test", geometry_sources=("imported",),
+                                   imported_features=("exterior-transducers", "fem-regions"))
+    return registry.EngineRegistry(
+        detector=lambda: [*registry.detect_engines(names=("metal",)), beat_metal, beat_cpu],
+        factory=lambda name: metal.MetalEngine() if name == "metal" else object())
+
+
+def test_unready_beat_metal_offers_beat_cpu_then_metal_bem_for_exterior_drivers(monkeypatch, solid, record):
+    from server.jobs.runtime.core import resolve_imported_submission
+    from server.jobs.runtime.engine_policy import SolveBlocker
+    from server.jobs.runtime.core import EngineUnavailableError
+
+    monkeypatch.setattr(metal, "metal_status", lambda: {"available": True})
+    payload = metal_request().model_dump(mode="json")
+    payload["options"]["engine"] = "beat-metal"
+    req = type(request()).model_validate(payload)
+    with pytest.raises(EngineUnavailableError) as caught:
+        asyncio.run(resolve_imported_submission(req, _remedy_registry(), imported_record=record,
+                                                imported_msh_text=solid, request_refusal=None))
+    blocker = caught.value.blocker
+    assert isinstance(blocker, SolveBlocker)
+    remedies = [(r.engine, r.same_solver) for r in blocker.remedies if r.kind == "use_engine"]
+    assert remedies == [("beat-cpu", True), ("metal", False)]
+
+
+def test_fem_drivers_never_offer_metal_bem(monkeypatch, solid, record):
+    from server.jobs.runtime.core import EngineUnavailableError, resolve_imported_submission
+
+    monkeypatch.setattr(metal, "metal_status", lambda: {"available": True})
+    payload = metal_request().model_dump(mode="json")
+    payload["options"]["engine"] = "beat-metal"
+    req = type(request()).model_validate(payload)
+    record["fem_regions"] = [{"id": "interior"}]
+    with pytest.raises(EngineUnavailableError) as caught:
+        asyncio.run(resolve_imported_submission(req, _remedy_registry(), imported_record=record,
+                                                imported_msh_text=solid, request_refusal=None))
+    engines = [r.engine for r in caught.value.blocker.remedies if r.kind == "use_engine"]
+    assert engines == ["beat-cpu"]
+
+
+def test_automatic_names_why_it_passes_over_metal_bem_for_drivers(monkeypatch, solid, record):
+    from server.jobs.runtime.core import EngineUnavailableError, resolve_imported_submission
+
+    monkeypatch.setattr(metal, "metal_status", lambda: {"available": True})
+    unready = registry.EngineInfo("beat-cpu", False, "unprepared", "test", geometry_sources=("imported",),
+                                  imported_features=("exterior-transducers", "fem-regions"),
+                                  runtime_state="unprepared", runtime_preparable=True)
+    engines = registry.EngineRegistry(
+        detector=lambda: [*registry.detect_engines(names=("metal",)), unready],
+        factory=lambda name: metal.MetalEngine() if name == "metal" else object())
+    payload = metal_request().model_dump(mode="json")
+    payload["options"]["engine"] = "auto"
+    req = type(request()).model_validate(payload)
+    with pytest.raises(EngineUnavailableError) as caught:
+        asyncio.run(resolve_imported_submission(req, engines, imported_record=record,
+                                                imported_msh_text=solid, request_refusal=None))
+    message = str(caught.value)
+    assert "Automatic keeps coupled exterior transducers on BEAT; choose Metal-BEM under Solver to use it" in message
+    assert "does not implement coupled exterior transducers" not in message
+    remedies = [r.engine for r in caught.value.blocker.remedies if r.kind == "use_engine"]
+    assert "metal" in remedies

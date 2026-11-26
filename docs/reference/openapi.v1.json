@@ -5830,7 +5830,7 @@
       },
       "ExteriorTransducerSpec": {
         "additionalProperties": false,
-        "description": "Opt-in BEAT bare-driver coordinate; SI scalars, global axis, RMS volts.",
+        "description": "Coupled bare-driver coordinate (BEAT or Metal-BEM); SI scalars, global axis, RMS volts.",
         "properties": {
           "bl_n_per_a": {
             "exclusiveMinimum": 0.0,
