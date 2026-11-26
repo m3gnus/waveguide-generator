@@ -248,7 +248,7 @@ For each driver card:
    shared sealed chamber, in litres. Enter per-driver data; do not multiply Sd
    or the volume by Count. Keep the full speaker's Count for a half or quarter
    solve.
-3. **More** holds **Motion** and **Solve driver in BEAT**. Keep **Normal**
+3. **More** holds **Motion** and **Solve coupled driver**. Keep **Normal**
    (each face moves along its own normal) for driver-model solves. **Axial
    (pistonic)** moves the source as a rigid piston and cannot carry a driver
    model. BEAT accepts axial motion only along the radiation axis.
@@ -259,7 +259,7 @@ Without a driver, a channel gives a reference response to **unit
 acceleration** (1 m/s² at every frequency). That is useful for response and
 directivity, but gives no sensitivity, impedance, power or excursion.
 
-With **Solve driver in BEAT**, enter **Sd (cm²)**: the full physical driver
+With **Solve coupled driver** (BEAT CPU, BEAT Metal or Metal-BEM), enter **Sd (cm²)**: the full physical driver
 area, even on half and quarter models. Every enabled sealed rear chamber needs
 an entered Sd; it sets the chamber's stiffness. Without Sd, WG works out the
 area from the moving faces when it can, and warns when that disagrees with

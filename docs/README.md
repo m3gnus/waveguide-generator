@@ -87,7 +87,7 @@ the exception in `validation/`: it is a blank form to copy, not evidence.
 |---|---|---|---|
 | [Solver qualification](validation/SOLVER-QUALIFICATION.md) | Release and solver maintainers | Current qualification guidance with separately labeled historical evidence | Official BEAT bridge and retained dated reports; status reviewed 2026-10-16 |
 | [Legacy BEAT input qualification](validation/LEGACY-BEAT-INPUT-QUALIFICATION.md) | Solver maintainers | Current procedure for installed legacy input facades | `scripts/beat_conformance/` |
-| [Metal exterior driver network](validation/metal-exterior-driver-network.md) | Solver maintainers | Experimental route qualification | `WG2_METAL_EXTERIOR_TRANSDUCERS` |
+| [Metal exterior driver network](validation/metal-exterior-driver-network.md) | Solver maintainers | Current qualification of Metal-BEM coupled drivers (Burton–Miller) | Qualified against BEAT CPU and BEAT Metal, 2026-11-26 |
 | [CAD Link Fusion acceptance](validation/CADLINK-FUSION-ACCEPTANCE.md) | Release owner | Current checklist | Live Fusion walk-through |
 | [Windows installer gates](validation/windows-installer-gates.md) | Release maintainers | Current checklist | Windows setup executable |
 | [Measurement template](validation/MEASUREMENT-TEMPLATE.md) | Anyone validating a build against a solve | Current template | Copy per case; pairs with the Results panel's measured overlay |

@@ -1,72 +1,193 @@
-# Native Metal exterior driver network qualification
+# Metal-BEM exterior driver network qualification
 
-The backend-only route is experimental and disabled by default. A server
-operator can opt in at startup with `WG2_METAL_EXTERIOR_TRANSDUCERS=1`.
-There is no new UI control. The `metal` engine advertises
-`exterior-transducers` only when enabled, ready, and the installed compatible
-worker declares the complete exterior v3 network contract. Admission also
-compiles and validates the actual request, including optional driver models;
-unsupported requests name BEAT CPU or BEAT Metal as alternatives. Coupled FEM
-regions still require BEAT, unless the request explicitly selects exterior-only.
-The route requires an explicit `metal` engine selection. AUTO retains its
-existing provider for saved voltage jobs even when the server flag is enabled.
+Metal-BEM (engine `metal`) solves coupled exterior drivers: voltage-driven
+electrodynamic transducers whose radiation load, back-EMF and mutual coupling
+enter the driver equations, beside prescribed ideal sources, with wiring
+networks over the retained voltage bases. It is a normal engine choice for
+these drivers. Automatic stays on BEAT, so saved Automatic voltage jobs keep
+their provider. FEM (coupled interior) drivers stay BEAT-only.
 
-The route reuses `DriveChannel.exterior_transducer`, the existing exterior
-request builder, mixed assembly excitation planning, typed network decoder and
-result packager. It does not run the post-solve LEM scaling path. Voltage bases
-use the requested RMS reference voltage; other transducers are shorted. Ideal
-source bases use 1 m/s RMS. Results retain per-physical-driver current, motion,
-electrical input impedance, mutual radiation matrix and native diagnostics.
-Provider metadata identifies `hornlab-metal-bem`, rather than BEAT's native
-implementation. The formulation comes from WG's existing exterior policy:
-`complex_k`, shift `0.005`. This route makes no Burton–Miller claim.
+## What runs
 
-This experimental route is final-only. The pinned Metal-BEM worker computes the
-whole sweep before emitting result records. Native frequency callbacks check
-cancellation but do not publish progress or provisional results. Stopping during
-computation discards the computed prefix; retry the full sweep or select BEAT CPU
-or BEAT Metal when partial results are needed. The bridge publishes no provisional
-frames, including while decoding the completed sweep.
+The route reuses `DriveChannel.exterior_transducer`, the shared request builder
+(`exterior_transducer_imported.compile_request`), mixed assembly excitation
+planning, the typed network decoder and the shared result packager. Metal-BEM
+receives the same float32 compiled-system v3 request as BEAT Metal.
 
-Tests use the real Metal worker, submission thread and result encoder with native
-computation stubbed. They cover unchanged RMS values and complex field bytes,
-provider identity, final-only delivery, zero-result cancellation, negotiation and
-cleanup. Route tests cover mixed sources and admission. These tests establish
-integration semantics; they do not establish numerical parity with BEAT or
-qualify the installed native helper.
+- **Formulation.** Burton–Miller at real k (`formulation.py`,
+  `bem_formulation(coupled_drivers=True)`), the formulation BEAT solves these
+  drivers with. Every motion-basis column (each driver and each ideal source)
+  shares one Burton–Miller operator and one factorisation per frequency. The
+  radiation load enters the driver equations directly, so the damping that
+  `complex_k` adds to real cavity and horn resonances would reach motion,
+  current and input impedance; Burton–Miller has no fictitious frequencies and
+  no such damping.
+- **Network.** Undriven coils are shorted; voltage bases use the requested RMS
+  reference voltage and ideal bases 1 m/s RMS. The host solves the lumped
+  network in float64 (`hornlab_metal_bem.compiled._network`, the same system as
+  BEAT's `solve_exterior_lumped_network`), with semi-inductance and lumped
+  sealed rear chambers.
+- **Symmetry.** Full, x0 half, y0 half (rotated onto x by the shared
+  translator; BEAT has no y-only half), and x0+y0 quarter, with cut drivers
+  (surface completion) and mirrored drivers (orbit counts).
+- **Gate.** `metal_worker.transducer_worker_available()` offers the route only
+  when the installed Metal-BEM declares the complete exterior network contract
+  including multi-source Burton–Miller (`compiled_capabilities()["formulations"]`)
+  and the beat-engine contract package is installed. There is no other switch.
+- **Identity.** Explicit Metal-BEM driver jobs carry their formulation in the
+  submission identity (`effective_bem_formulation`), like the coupled infinite
+  baffle; every other request hashes as before.
+- **Remedies.** When an explicitly chosen BEAT Metal is not ready, a driver job
+  offers BEAT CPU (same solver) and then Metal-BEM (a different solver whose
+  results will differ). FEM driver jobs never offer Metal-BEM.
 
-Before enabling the route for normal use, qualify the exact installed worker
-and helper against BEAT and WG's current LEM path:
+## Known differences from BEAT
 
-1. Use identical outward meshes, media, observation points, source axes and
-   frequencies. Include one driven plus one shorted transducer, independent
-   voltage bases, and a mixed ideal-source/transducer assembly. Cover explicit
-   bare moving mass, declared/inferred Sd and every supported optional model.
-   Confirm unsupported models refuse before execution.
-2. Compare complex diaphragm velocity, per-driver coil current, electrical
-   input impedance, all entries of the mutual radiation matrix and complex
-   exterior pressure against BEAT CPU Float64 and BEAT Metal Float32. Record
-   precision-aware tolerances, native residuals, reciprocity, passivity, source
-   identities and helper/build fingerprints. Preserve the requested RMS voltage
-   and verify there is no acceleration, peak/RMS or second-driver scaling.
-3. Exercise both phasor conventions at the compatible-worker boundary and
-   prove conjugation of complex results. WG's current request/result owner uses
-   `exp(-i omega t)` internally and converts displayed impedance to engineering
-   convention once; verify that end-to-end conversion separately.
-4. Repeat full, x-only half, y-only half (rotated by the shared translator) and
-   x/y quarter cases. Check split central diaphragms and complete mirrored
-   drivers independently: surface completion and physical driver orbit count
-   are different quantities. Verify field superposition, per-driver current,
-   total electrical input impedance and radiation row weighting.
-5. For a single isolated driver, compare with WG's current post-solve LEM path
-   using matched mass, Sd, voltage and phase conventions. Explain differences
-   in loading assumptions before setting tolerances. For multiple drivers,
-   compare the mutual-load/shorted-coil effects separately; the one-way LEM path
-   is not a coupled-network reference. Replay saved ideal-source/LEM designs
-   with the flag off and on and require identical meshes and numerical results.
-6. Verify final-only delivery, cancellation without partial results during native
-   assembly and network work, retry, persistence and recombination on an installed
-   build. Streaming or retained cancelled prefixes require a provider change and
-   new qualification.
-   Retain exact request/result artifacts and qualification evidence before any
-   default-on or UI rollout decision.
+- **Final-only delivery.** Metal-BEM computes the whole sweep before it emits
+  results. Progress is reported per frequency ("Solved i of n frequencies;
+  results appear when the sweep finishes"), which also keeps the stall
+  watchdog fresh. There is no live curve, and Stop discards the computed
+  frequencies; solve again, or choose BEAT to keep partial results.
+- **Speed.** Burton–Miller's float64 near-field quadrature runs on the CPU, so
+  Metal-BEM is slower than BEAT Metal on these drivers (see the timings below).
+- **Near-field quadrature.** Metal-BEM integrates near and singular pairs
+  adaptively in float64; BEAT uses fixed rules. On close walls the two may
+  differ more than on smooth bodies; no case here needed that allowance.
+
+## Qualification (26 Nov 2026)
+
+hornlab-metal-bem at the multi-source Burton–Miller commit, beat-engine at its
+WG pin, on Apple Silicon (M1 Max). Every engine solved the identical request
+from WG's own builder: BEAT CPU the float64 wire, BEAT Metal and Metal-BEM the
+identical float32 wire. Gates were frozen before any run:
+
+| Gate | Quantities | Tolerance (relative complex) |
+|---|---|---|
+| Reference pair, BEAT Metal vs BEAT CPU | all | 2e-3 |
+| Metal-BEM vs BEAT, self | driven velocity, current, input impedance, Zii, pressure over each plane's maximum (polars and the DI sphere) | 5e-3 |
+| Metal-BEM vs BEAT, small terms | Re Zii; Im Zii (where it is at least 5 % of Zii, otherwise over Zii); Zij where it is at least 1 % of √(Zii Zjj); shorted-driver velocity and current in every column, ideal ports included; wired-group input impedance | 2e-2 |
+| Reduced vs explicit full model (y0 half, orbit 2, cut + copy) | velocity, current, pressure | 5e-3 |
+| Translating sphere vs analytic | velocity, current, input impedance | 1e-2 |
+| Passivity | Re Zii > 0; smallest Hermitian eigenvalue ≥ −1e-5 · max abs Z | — |
+
+Cases:
+
+- **Spheres:** a translating sphere driven as a transducer (full, x half,
+  y half, quarter), and the same at its interior Dirichlet frequency (ka ≈ 4.49).
+- **Symmetry twins:** a y0-only half model with a rigid body pair, a driver
+  mirrored off the x plane (orbit 2), and a cut driver with a mirrored copy
+  (completion 2, orbit 2).
+- **Assembly box:** a horn with a front-baffle woofer (A); a sealed rear
+  chamber (C), plus semi-inductance (C-semi); two different drivers on one face
+  (B1); a recessed piston beside an ATH cone on a 15° tilted axis (B2); B1
+  wired (series R and L into the parallel pair) (W); a compression-driver model
+  at the horn throat (M1); and a 150 mm deep woofer recess (M2).
+- **Real horn:** a chamber-loaded folded horn subwoofer (M3, a local design
+  mesh, not in the repository).
+
+Each assembly sweep also probed the interior Dirichlet frequencies measured on
+the actual mesh (the minima of the standard formulation's condition number), so
+fictitious-frequency behaviour is tested, not excluded.
+
+Worst Metal-BEM Burton–Miller deviation from BEAT CPU and BEAT Metal, per
+case (relative complex error, with the largest |dB| and degrees). Every gate
+passed on every case except the real folded horn (see below). BEAT Metal
+matched BEAT CPU to 2e-3 throughout.
+
+| Case | Triangles | Motion, current, input impedance | Radiation load | Shorted drivers | Pressure (polars, sphere) |
+|---|---|---|---|---|---|
+| Sphere, full | 1080 | 1.7e-6 | 7.5e-3 (Re Zii) | — | 5.0e-5 |
+| Sphere, x half | 540 | 1.8e-6 | 7.2e-3 | — | 4.8e-5 |
+| Sphere, y half | 540 | 1.8e-6 | 7.1e-3 | — | 4.7e-5 |
+| Sphere, quarter | 270 | 1.9e-6 | 7.1e-3 | — | 4.8e-5 |
+| Sphere at ka 4.49 | 2208 | 3.5e-7 | 7.1e-5 | — | 6.9e-5 |
+| y0 half with bodies | 1068 | 1.9e-6 | 6.9e-3 | — | 5.1e-5 |
+| Orbit 2 | 832 | 1.1e-6 | 2.5e-3 | — | 3.0e-5 |
+| Cut + copy | 416 | 1.2e-6 | 2.3e-3 | — | 3.0e-5 |
+| A: box woofer + horn | 3566 | 4.5e-6 | 1.9e-3 | 2.0e-4 | 3.7e-5 |
+| C: sealed chamber | 3566 | 7.1e-6 | 1.9e-3 | 2.0e-4 | 3.7e-5 |
+| C: + semi-inductance | 3566 | 7.1e-6 | 1.9e-3 | 2.0e-4 | 3.8e-5 |
+| B1: two drivers, one face | 3952 | 4.7e-6 | 2.2e-3 | 4.4e-4 | 3.5e-5 |
+| B2: recess + tilted cone | 5042 | 1.0e-5 | 3.2e-3 | 4.1e-4 | 1.2e-4 (0.014 dB, 0.09°) |
+| W: wired pair | 3952 | 5.8e-6 (wired Zin 5.8e-6) | 2.2e-3 | 4.4e-4 | 3.5e-5 |
+| M1: throat driver | 3112 | 1.7e-6 | 4.1e-4 | — | 3.8e-5 |
+| M2: 150 mm recess | 3828 | 3.6e-4 | 2.6e-3 | 3.1e-4 | 4.5e-4 (0.016 dB, 0.10°) |
+
+The reduced models (y0 half, orbit 2, cut + copy) matched their explicit full
+models within 1e-4, and the sphere matched the analytic solution within 4e-4.
+Coupling was real where it was tested: |Z12|/√(|Z11||Z22|) up to 0.25 and a
+shorted driver moving at 1.4–2.4 % of the driven one (B1, B2, W). The recess
+(M2) loads its driver heavily near its resonance (|Z_rad|/|Z_m| up to 1.19);
+the throat driver (M1) does not (0.08): a throat-sized diaphragm with a real
+moving mass stays mass-controlled, so M1 is a parity case, not a loaded one.
+
+**Real chamber-loaded folded horn (M3).** On a folded horn subwoofer with
+19 mm walls (|Z_rad|/|Z_m| median 2, peak 69), Metal-BEM and BEAT differ by
+up to 17 % (0.95 dB, 8°) in motion, current and input impedance and 7 %
+(0.6 dB, 3°) in pressure, near the horn's resonances, and their radiation
+resistance (Re Zii) differs by factors of 2–6. An energy balance settles which
+is right: the power Re(Zii)|u|² must equal the power through a far sphere.
+Metal-BEM balances to 1.01–1.08 at every frequency (the same 7.6 % bias the
+coarse 84-point sphere shows for both engines on a smooth sphere); BEAT is off
+by factors of 0.16 to 3.5. Raising BEAT's singular-pair order from 4 to 12
+moves its low-frequency balance toward 1 (3.2 to 2.2), and at 83–90 Hz gives a
+negative radiation resistance. BEAT's exterior Burton–Miller integrates
+non-adjacent near pairs with its fixed 6-point rule, which close parallel
+walls defeat; Metal-BEM integrates them adaptively in float64. M3 therefore
+records a BEAT near-field limitation, not a Metal-BEM defect. For thin-walled
+folded or chamber-loaded horns, Metal-BEM is the more accurate exterior engine.
+
+`complex_k` (shift 0.005) is not fit for coupled drivers. On the same
+requests it differs from BEAT by up to 1.7 dB and 12° on the box (A–W), 3.6 dB
+and 21° near the recess resonance (M2), and by tens of dB on the folded horn
+(M3), where Burton–Miller balances energy.
+
+Repeat runs of the same request differ only by float32 GPU summation order
+(at most 2.7e-7). Doubling the drive voltage doubles motion, current and pressure
+and leaves the load unchanged to 2.4e-7; an exp(+iωt) request returns the
+complex conjugate to 2.1e-7; the packaged input impedance is inductive
+(positive imaginary part) at the top of the band, so the engineering convention
+holds end to end.
+
+End to end through the job runtime (a horn with two woofer drivers and a
+crossover):
+
+- **Engine choice.** An explicit Metal-BEM job plans on Metal-BEM. Automatic
+  never chooses it for drivers. With BEAT CPU unprepared, Automatic reports
+  "BEAT CPU needs preparing", says it keeps coupled drivers on BEAT, and
+  offers to prepare BEAT CPU, use BEAT Metal, or use Metal-BEM (different
+  solver).
+- **Progress.** "Solved 1 of 12 frequencies" through "Solved 12 of 12".
+- **Stop.** Mid-sweep it ends cancelled, with no partial results.
+- **Repeat runs.** Two complete runs agree to 2e-6 dB in on-axis level and
+  6e-9 in input impedance.
+- **Recombining.** A stored run recombined at a new crossover frequency
+  matches a fresh solve of that crossover to 1.6e-6 dB.
+- **Provenance.** Results record `formulation: burton_miller` and a shift of 0.
+
+### Timings
+
+Wall time per case (seconds) on an M1 Max, including each engine's start-up
+(BEAT starts its Julia worker per case; the first BEAT CPU run includes
+compilation):
+
+| Case | Triangles | Frequencies | BEAT CPU | BEAT Metal | Metal-BEM Burton–Miller |
+|---|---|---|---|---|---|
+| Sphere, full | 1080 | 16 | 62 | 7 | 32 |
+| Sphere at ka 4.49 | 2208 | 7 | 7 | 5 | 47 |
+| A: box woofer + horn | 3566 | 29 | 50 | 15 | 86 |
+| B1: two drivers | 3952 | 29 | 84 | 14 | 128 |
+| B2: recess + cone | 5042 | 29 | 136 | 12 | 148 |
+| W: wired pair | 3952 | 29 | 65 | 12 | 120 |
+| M1: throat driver | 3112 | 37 | 49 | 10 | 63 |
+| M2: 150 mm recess | 3828 | 29 | 69 | 15 | 118 |
+| M3: folded horn | 4090 | 24 | 55 | 13 | 1321 |
+
+Metal-BEM is 5–10× slower than BEAT Metal on smooth enclosures and about
+100× slower on the thin-walled folded horn, where many close wall pairs need
+adaptive quadrature. It is offered as an explicit choice for its accuracy on
+such geometry and for y0-only half models; Automatic stays on BEAT.
+
+The single-driver, one-way LEM comparison earlier planned for this route is
+superseded by the coupled comparison against BEAT v3 above, which covers the
+same quantities with the full network.
