@@ -17,6 +17,7 @@ import { resultViewStore } from '../stores/resultView';
 import { workspaceModeStore } from '../stores/workspaceMode';
 import { ResultsPanel } from './ResultsPanel';
 import { importedMeshStore } from '../viewport/importedMeshStore';
+import { useFieldPlaneStore } from '../viewport/fieldPlaneStore';
 import { resetImportedModelStore, useImportedModelStore } from '../stores/importedModel';
 
 /** Every option an EChart was handed, so a card can be read by its series
@@ -440,8 +441,12 @@ describe('results dock view switch', () => {
     // The bridge's callback is the dock's own swap-in.
     const applied = { ...threeWay() };
     (applied.channels!.combined.metadata!.combine as Record<string, unknown>).crossovers_hz = [1_400];
+    const fieldPlaneRecombined = vi.spyOn(useFieldPlaneStore.getState(), 'applyRecombined');
     act(() => shown.onApplied('primary', applied as never));
     expect((latestCombine.getSnapshot()!.combine.crossovers_hz)).toEqual([1_400]);
+    // The field plane synthesises from the same stored crossover.
+    expect(fieldPlaneRecombined).toHaveBeenCalledExactlyOnceWith('primary', applied);
+    fieldPlaneRecombined.mockRestore();
 
     // Looking at one member's own curve is no reason for the rail's automatic
     // gains and delays to blank out: the run still has a combined channel, and

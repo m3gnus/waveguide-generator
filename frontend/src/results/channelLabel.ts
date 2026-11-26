@@ -1,7 +1,4 @@
-import { combinedChannelId, resultChannels, type ResultPayload } from './types';
-
-/** The coupled campaign's own channel, which is a port pair rather than a driver. */
-const PASSIVE_CARDIOID_CHANNEL_ID = 'passive_cardioid';
+import { combinedChannelId, PASSIVE_CARDIOID_CHANNEL_ID, resultChannels, type ResultPayload } from './types';
 
 /** Bands a channel may speak for, highest first: the order the crossovers are
  * spoken in ("HF–MF, MF–LF") and therefore the order the switch reads in. */

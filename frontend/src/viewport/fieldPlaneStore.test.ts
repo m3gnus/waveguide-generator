@@ -19,6 +19,7 @@ import {
   fieldPlaneCacheKey,
   fieldPlaneErrorMessage,
   fieldPlaneMemberResponses,
+  fieldPlaneResponseOptions,
   FieldPlaneLruCache,
   LatestFieldPlaneRequestQueue,
   nearestFieldPlaneFrequencyIndex,
@@ -651,7 +652,7 @@ describe('field-plane state', () => {
     };
 
     synthesisRevision = 'synthesis-b';
-    store.getState().invalidateSynthesis(synthesisRevision);
+    store.getState().applyRecombined('job-1', { frequencies: [800] });
     await vi.waitFor(() => expect(fetchPlane).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(store.getState().synthesisRevision).toBe('synthesis-b'));
 
@@ -711,9 +712,8 @@ describe('field-plane per-driver responses', () => {
     });
     store.getState().enable('job-1', plane);
     await vi.waitFor(() => expect(store.getState().status).toBe('ready'));
-    expect(store.getState().memberResponses).toEqual([
-      { id: 'left', label: 'LF' },
-      { id: 'right', label: 'HF' },
+    expect(store.getState().responseOptions.map(({ id }) => id)).toEqual([
+      'system', 'member:left', 'member:right', 'channel:left', 'channel:right',
     ]);
     expect(store.getState().responseId).toBe('system');
     expect(fetchPlane.mock.calls[0][1].response.id).toBe('system');
@@ -749,7 +749,8 @@ describe('field-plane per-driver responses', () => {
 
     store.getState().selectJob('single', plane);
     await vi.waitFor(() => expect(store.getState().status).toBe('ready'));
-    expect(store.getState()).toMatchObject({ responseId: 'system', memberResponses: [] });
+    expect(store.getState()).toMatchObject({ responseId: 'system' });
+    expect(store.getState().responseOptions.map(({ id }) => id)).toEqual(['system']);
     store.getState().setResponseId('member:right');
     expect(store.getState().responseId).toBe('system');
 
@@ -757,6 +758,206 @@ describe('field-plane per-driver responses', () => {
     await vi.waitFor(() => expect(store.getState().status).toBe('ready'));
     expect(store.getState().responseId).toBe('member:right');
     expect(store.getState().field?.header.response_id).toBe('member:right');
+  });
+});
+
+const rawOnlyResults: ResultData = {
+  frequencies: [800],
+  channels: {
+    left: { frequencies: [800], metadata: { role: 'LF' } },
+    right: { frequencies: [800], metadata: { role: 'HF' } },
+    passive_cardioid: { frequencies: [800], metadata: { role: 'PASSIVE_CARDIOID' } },
+  },
+  channel_order: ['left', 'right', 'passive_cardioid'],
+};
+
+function recombined(members: string[]): ResultData {
+  return {
+    frequencies: [800],
+    channels: {
+      combined: {
+        frequencies: [800],
+        metadata: { combine: { members, crossovers_hz: members.slice(1).map((_, index) => 1_000 * (index + 1)) } },
+      },
+      ...Object.fromEntries(members.map((id) => [id, { frequencies: [800], metadata: { role: id === 'left' ? 'LF' : id === 'mid' ? 'MF' : 'HF' } }])),
+    },
+    channel_order: ['combined', ...members],
+  };
+}
+
+/** A server stand-in: synthesis views carry the current combine revision,
+ * raw channel views the fixed no-synthesis digest. */
+function revisionedFetch(revision: () => string) {
+  return vi.fn(async (jobId: string, request: FieldPlaneRequest) => {
+    const field = response(jobId, request);
+    field.header.synthesis_revision = request.response.id.startsWith('channel:') ? 'no-synthesis' : revision();
+    return field;
+  });
+}
+
+describe('field-plane response options', () => {
+  it('lists the combined view, the crossover ways and the raw drivers', () => {
+    expect(fieldPlaneResponseOptions(multiChannelResults)).toEqual([
+      { id: 'system', label: 'Combined', group: 'system' },
+      { id: 'member:left', label: 'LF', group: 'member' },
+      { id: 'member:right', label: 'HF', group: 'member' },
+      { id: 'channel:left', label: 'LF (raw)', group: 'channel' },
+      { id: 'channel:right', label: 'HF (raw)', group: 'channel' },
+    ]);
+  });
+
+  it('offers only raw drivers when a multi-channel run has no crossover', () => {
+    expect(fieldPlaneResponseOptions(rawOnlyResults).map(({ id }) => id)).toEqual(['channel:left', 'channel:right']);
+  });
+
+  it('offers only the run itself for a single channel', () => {
+    expect(fieldPlaneResponseOptions({ frequencies: [800] }).map(({ id }) => id)).toEqual(['system']);
+    expect(fieldPlaneResponseOptions({
+      frequencies: [800], channels: { only: { frequencies: [800] } }, channel_order: ['only'],
+    }).map(({ id }) => id)).toEqual(['system']);
+  });
+
+  it('never lists derived channels as raw drivers, marked or not', () => {
+    const grouped: ResultData = {
+      frequencies: [800],
+      channels: {
+        combined: {
+          frequencies: [800],
+          metadata: { combine: { members: ['low', 'hf'], crossovers_hz: [900], member_channels: { low: ['lf1', 'lf2'], hf: ['hf'] } } },
+        },
+        low: { frequencies: [800], metadata: { label: 'Low array', wiring: {} } },
+        lf1: { frequencies: [800], metadata: { role: 'LF' } },
+        lf2: { frequencies: [800], metadata: { role: 'LF' } },
+        hf: { frequencies: [800], metadata: { role: 'HF' } },
+        passive_cardioid: { frequencies: [800] },
+      },
+      channel_order: ['combined', 'low', 'lf1', 'lf2', 'hf', 'passive_cardioid'],
+    };
+    const options = fieldPlaneResponseOptions(grouped);
+    expect(options.filter(({ group }) => group === 'member').map(({ id }) => id)).toEqual(['member:low', 'member:hf']);
+    expect(options.filter(({ group }) => group === 'channel').map(({ id }) => id))
+      .toEqual(['channel:lf1', 'channel:lf2', 'channel:hf']);
+  });
+
+  it('opens a run without a crossover on its first driver and never asks for the system view', async () => {
+    const fetchPlane = revisionedFetch(() => 'synthesis-a');
+    const store = createFieldPlaneStore({ fetchPlane, fetchResults: async () => rawOnlyResults });
+    store.getState().enable('job-1', plane);
+    await vi.waitFor(() => expect(store.getState().status).toBe('ready'));
+    expect(store.getState().responseId).toBe('channel:left');
+    expect(fetchPlane.mock.calls.map(([, request]) => request.response.id)).toEqual(['channel:left']);
+
+    store.getState().setResponseId('system');
+    expect(store.getState().responseId).toBe('channel:left');
+    store.getState().setResponseId('channel:right');
+    await vi.waitFor(() => expect(store.getState().field?.header.response_id).toBe('channel:right'));
+    expect(fetchPlane).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps raw and combined views cached side by side', async () => {
+    const fetchPlane = revisionedFetch(() => 'synthesis-a');
+    const store = createFieldPlaneStore({ fetchPlane, fetchResults: async () => multiChannelResults });
+    store.getState().enable('job-1', plane);
+    await vi.waitFor(() => expect(store.getState().status).toBe('ready'));
+    for (const id of ['channel:left', 'system', 'channel:left', 'system'] as const) {
+      store.getState().setResponseId(id);
+      await vi.waitFor(() => expect(store.getState().field?.header.response_id).toBe(id));
+      expect(store.getState().synthesisRevision).toBe(id === 'system' ? 'synthesis-a' : 'no-synthesis');
+    }
+    expect(fetchPlane).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('field plane after a recombine', () => {
+  it('refetches the shown plane and never serves a view cached under the old crossover', async () => {
+    let revision = 'synthesis-a';
+    const fetchPlane = revisionedFetch(() => revision);
+    const store = createFieldPlaneStore({ fetchPlane, fetchResults: async () => multiChannelResults });
+    store.getState().enable('job-1', plane);
+    await vi.waitFor(() => expect(store.getState().status).toBe('ready'));
+    store.getState().setResponseId('member:left');
+    await vi.waitFor(() => expect(store.getState().field?.header.response_id).toBe('member:left'));
+    store.getState().setResponseId('system');
+    await vi.waitFor(() => expect(store.getState().field?.header.response_id).toBe('system'));
+    expect(fetchPlane).toHaveBeenCalledTimes(2);
+
+    revision = 'synthesis-b';
+    store.getState().applyRecombined('job-1', multiChannelResults);
+    await vi.waitFor(() => expect(store.getState().field?.header.synthesis_revision).toBe('synthesis-b'));
+    expect(fetchPlane).toHaveBeenCalledTimes(3);
+    expect(fetchPlane.mock.calls[2][1].response.id).toBe('system');
+
+    store.getState().setResponseId('member:left');
+    await vi.waitFor(() => expect(store.getState().field?.header.synthesis_revision).toBe('synthesis-b'));
+    expect(store.getState().field?.header.response_id).toBe('member:left');
+    expect(fetchPlane).toHaveBeenCalledTimes(4);
+  });
+
+  it('re-derives the ways a recombine adds or removes', async () => {
+    const fetchPlane = revisionedFetch(() => 'synthesis-a');
+    const store = createFieldPlaneStore({ fetchPlane, fetchResults: async () => recombined(['left', 'right']) });
+    store.getState().enable('job-1', plane);
+    await vi.waitFor(() => expect(store.getState().status).toBe('ready'));
+    store.getState().setResponseId('member:right');
+    await vi.waitFor(() => expect(store.getState().field?.header.response_id).toBe('member:right'));
+
+    store.getState().applyRecombined('job-1', recombined(['left', 'mid', 'right']));
+    expect(store.getState().responseOptions.filter(({ group }) => group === 'member').map(({ id }) => id))
+      .toEqual(['member:left', 'member:mid', 'member:right']);
+    expect(store.getState().responseId).toBe('member:right');
+
+    store.getState().applyRecombined('job-1', recombined(['left', 'mid']));
+    expect(store.getState().responseId).toBe('system');
+    await vi.waitFor(() => expect(store.getState().field?.header.response_id).toBe('system'));
+  });
+
+  it('ignores a recombine of another run', async () => {
+    const fetchPlane = revisionedFetch(() => 'synthesis-a');
+    const store = createFieldPlaneStore({ fetchPlane, fetchResults: async () => multiChannelResults });
+    store.getState().enable('job-1', plane);
+    await vi.waitFor(() => expect(store.getState().status).toBe('ready'));
+    const options = store.getState().responseOptions;
+    store.getState().applyRecombined('job-2', recombined(['left', 'mid', 'right']));
+    expect(store.getState().responseOptions).toBe(options);
+    expect(fetchPlane).toHaveBeenCalledOnce();
+  });
+
+  it.each(['disable', 'fem', 'unavailable'] as const)(
+    'drops the old crossover even while the plane is off (%s)', async (exit) => {
+      let revision = 'synthesis-a';
+      const fetchPlane = revisionedFetch(() => revision);
+      const store = createFieldPlaneStore({ fetchPlane, fetchResults: async () => multiChannelResults });
+      store.getState().enable('job-1', plane);
+      await vi.waitFor(() => expect(store.getState().status).toBe('ready'));
+      if (exit === 'disable') store.getState().disable();
+      else if (exit === 'fem') store.getState().enableFem('job-1', plane);
+      else store.getState().reportUnavailable('no field');
+
+      revision = 'synthesis-b';
+      store.getState().applyRecombined('job-1', multiChannelResults);
+      expect(fetchPlane).toHaveBeenCalledOnce();
+      store.getState().enable('job-1', plane);
+      await vi.waitFor(() => expect(store.getState().field?.header.synthesis_revision).toBe('synthesis-b'));
+      expect(fetchPlane).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('fences a results read that started before the recombine', async () => {
+    let release: (results: ResultData) => void = () => {};
+    const fetchResults = vi.fn(() => new Promise<ResultData>((resolve) => { release = resolve; }));
+    const fetchPlane = revisionedFetch(() => 'synthesis-b');
+    const store = createFieldPlaneStore({ fetchPlane, fetchResults });
+    store.getState().enable('job-1', plane);
+    expect(store.getState().frequenciesHz).toEqual([]);
+
+    store.getState().applyRecombined('job-1', recombined(['left', 'mid', 'right']));
+    await vi.waitFor(() => expect(store.getState().status).toBe('ready'));
+    release(recombined(['left', 'right']));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(store.getState().responseOptions.filter(({ group }) => group === 'member').map(({ id }) => id))
+      .toEqual(['member:left', 'member:mid', 'member:right']);
+    expect(fetchPlane).toHaveBeenCalledOnce();
   });
 });
 

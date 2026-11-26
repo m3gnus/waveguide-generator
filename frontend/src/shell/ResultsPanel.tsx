@@ -56,6 +56,7 @@ import { useVisibleRedraw } from './panelVisibility';
 import { useModalDialogFocus } from './dialogFocus';
 import { useRunNormAngle } from '../stores/solveOptionsContext';
 import { useObservationStore } from '../viewport/observationStore';
+import { useFieldPlaneStore } from '../viewport/fieldPlaneStore';
 import { MAX_MEASURED_OVERLAYS, useMeasuredOverlayStore, type MeasuredOverlay } from '../stores/measuredOverlays';
 import { RUN_VERDICT_MARKER, RUN_VERDICT_SENTENCE, runContextMarker, runVerdict, modelForRun, shownResult, useCurrentModel } from '../model/currentModel';
 import { AnchoredPanel } from '../prefs/AnchoredPanel';
@@ -2918,6 +2919,8 @@ export function ResultsPanel() {
         radiation_impedance: payload.radiation_impedance ?? current.results[jobId].radiation_impedance,
       } as ResultPayload } }
       : current);
+    // The exterior field plane synthesises from the same stored crossover.
+    useFieldPlaneStore.getState().applyRecombined(jobId, updated);
   }, []);
   const displayLabels = display?.ids.map((id) => labelFor(id, jobs)).join('\u0000') ?? '';
   const displayOrigins = JSON.stringify(display?.ids.map((id) => jobs.find(job => job.id === id)?.config_summary.import_origin) ?? []);

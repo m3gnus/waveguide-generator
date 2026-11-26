@@ -777,7 +777,7 @@ describe('Viewport preview errors', () => {
     expect(noticeText()).toBeUndefined();
   });
 
-  it('offers per-driver response views only when the run has combine members', () => {
+  it('offers the combined run, its crossover ways and its raw drivers', () => {
     act(() => {
       compareSelection.setPrimary('available');
       publishJobs([completeJob('available', true)]);
@@ -786,27 +786,66 @@ describe('Viewport preview errors', () => {
         jobId: 'available',
         plane: fieldPlane,
         status: 'ready',
+        responseOptions: [{ id: 'system', label: 'Combined', group: 'system' }],
       });
     });
     expect(host.querySelector('[aria-label="Field plane response"]')).toBeNull();
 
     act(() => useFieldPlaneStore.setState({
-      memberResponses: [{ id: 'left', label: 'LF' }, { id: 'right', label: 'HF' }],
+      responseOptions: [
+        { id: 'system', label: 'Combined', group: 'system' },
+        { id: 'member:left', label: 'LF', group: 'member' },
+        { id: 'member:right', label: 'HF', group: 'member' },
+        { id: 'channel:left', label: 'LF (raw)', group: 'channel' },
+        { id: 'channel:right', label: 'HF (raw)', group: 'channel' },
+      ],
     }));
     const select = host.querySelector<HTMLSelectElement>('[aria-label="Field plane response"]')!;
     expect([...select.options].map((option) => [option.value, option.textContent])).toEqual([
       ['system', 'Combined'],
       ['member:left', 'LF'],
       ['member:right', 'HF'],
+      ['channel:left', 'LF (raw)'],
+      ['channel:right', 'HF (raw)'],
+    ]);
+    expect([...select.querySelectorAll('optgroup')].map((group) => [
+      group.label, [...group.querySelectorAll('option')].map((option) => option.value),
+    ])).toEqual([
+      ['Crossover ways (filtered, as heard)', ['member:left', 'member:right']],
+      ['Drivers (unfiltered)', ['channel:left', 'channel:right']],
     ]);
     expect(select.value).toBe('system');
 
     const setResponseId = vi.spyOn(useFieldPlaneStore.getState(), 'setResponseId');
     act(() => {
-      select.value = 'member:left';
+      select.value = 'channel:left';
       select.dispatchEvent(new Event('change', { bubbles: true }));
     });
-    expect(setResponseId).toHaveBeenCalledWith('member:left');
+    expect(setResponseId).toHaveBeenCalledWith('channel:left');
+  });
+
+  it('shows only raw drivers, and names the shown one, for a run without a crossover', () => {
+    act(() => {
+      compareSelection.setPrimary('available');
+      publishJobs([completeJob('available', true)]);
+      useFieldPlaneStore.setState({
+        enabled: true,
+        jobId: 'available',
+        plane: fieldPlane,
+        status: 'loading',
+        field: null,
+        responseId: 'channel:left',
+        responseOptions: [
+          { id: 'channel:left', label: 'LF (raw)', group: 'channel' },
+          { id: 'channel:right', label: 'HF (raw)', group: 'channel' },
+        ],
+      });
+    });
+    const select = host.querySelector<HTMLSelectElement>('[aria-label="Field plane response"]')!;
+    expect([...select.options].map((option) => option.value)).toEqual(['channel:left', 'channel:right']);
+    expect([...select.querySelectorAll('optgroup')].map((group) => group.label)).toEqual(['Drivers (unfiltered)']);
+    expect(select.value).toBe('channel:left');
+    expect(host.querySelector('.field-plane-meta')?.textContent).toContain('response channel:left');
   });
 
   it('moves and resizes the plane from the numeric transform inputs', () => {

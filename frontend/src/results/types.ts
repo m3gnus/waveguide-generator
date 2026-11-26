@@ -217,6 +217,28 @@ export function resultChannels(result: ResultPayload): ResultChannel[] {
   return [...ordered, ...remaining].map((id) => ({ id, result: result.channels![id] as ResultPayload }));
 }
 
+/** The coupled campaign's own channel, which is a port pair rather than a driver. */
+export const PASSIVE_CARDIOID_CHANNEL_ID = 'passive_cardioid';
+
+/**
+ * Whether a channel is a natively solved drive basis rather than a product
+ * derived from others: a combined sum, a wired driver group, or the coupled
+ * cardioid. Current solvers mark derived channels with
+ * `derived_from_channels`; older stored results do not always, so the other
+ * discriminators are checked too.
+ */
+export function isRetainedDriveChannel({ id, result }: ResultChannel): boolean {
+  return !Array.isArray(result?.metadata?.derived_from_channels)
+    && combineMetadataOf(result) === null
+    && !result?.metadata?.wiring
+    && id !== PASSIVE_CARDIOID_CHANNEL_ID;
+}
+
+/** The run's natively solved drive bases, in channel order. */
+export function retainedDriveChannels(result: ResultPayload): ResultChannel[] {
+  return resultChannels(result).filter(isRetainedDriveChannel);
+}
+
 /** The channel's combine record, or null when it is not a combined sum. */
 export function combineMetadataOf(payload: ResultPayload | undefined): CombineMetadata | null {
   const combine = payload?.metadata?.combine;

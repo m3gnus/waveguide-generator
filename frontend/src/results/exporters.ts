@@ -32,7 +32,7 @@ import { buildOnAxisFrd, buildPolarFrdSet } from './frd';
 import { withNormalizationAngle } from './normalization';
 import { impedanceUnits, isModalImpedance } from './mappers';
 import { polarValueDb } from './values';
-import { resultChannelFileSuffix, resultChannels, scopeResultChannel, type ResultPayload } from './types';
+import { isRetainedDriveChannel, resultChannelFileSuffix, resultChannels, scopeResultChannel, type ResultPayload } from './types';
 import { buildRunReportHtml, renderRunReportCharts } from './runReport';
 import { drawCounted, pngBlobFromDataUri, renderChartSpec, renderDirectivityMap } from './chartImage';
 import { readChartTokens } from './EChart';
@@ -749,9 +749,7 @@ async function runAttributedExportBundle(inputContext: ExportContext, formats: r
       // channels (LR4 sums and passive-cardioid responses) are result products,
       // not additional independently solved bases, so do not turn those into
       // predictable 422s in an otherwise successful per-channel export.
-      const retainedDriveChannels = channels.filter(({ result }) => (
-        !Array.isArray(result.metadata?.derived_from_channels)
-      ));
+      const retainedDriveChannels = channels.filter(isRetainedDriveChannel);
       if (retainedDriveChannels.length) channels = retainedDriveChannels;
     }
     if (format === 'zma' && channels.some(({ result }) => hasElectricalImpedance(result))) {

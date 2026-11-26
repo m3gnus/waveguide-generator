@@ -60,7 +60,7 @@ import {
 } from './fieldPlaneMath';
 import { useFieldPlaneProbeStore } from './fieldPlaneProbe';
 import { maskMatchesGeometry, useFieldPlaneMaskStore } from './fieldPlaneMaskStore';
-import { defaultFieldPlane, nearestFieldPlaneFrequencyIndex, useFieldPlaneStore } from './fieldPlaneStore';
+import { defaultFieldPlane, FIELD_PLANE_RESPONSE_GROUPS, nearestFieldPlaneFrequencyIndex, useFieldPlaneStore } from './fieldPlaneStore';
 import { useObservationStore } from './observationStore';
 import { FemFieldControls } from './FemFieldControls';
 import { FemFieldScene, femInteriorDisplayValues } from './FemFieldScene';
@@ -435,7 +435,7 @@ export function Viewport() {
   const fieldFrequencies = useFieldPlaneStore((state) => state.frequenciesHz);
   const fieldFrequencyStatus = useFieldPlaneStore((state) => state.frequencyStatus);
   const fieldResponseId = useFieldPlaneStore((state) => state.responseId);
-  const fieldMemberResponses = useFieldPlaneStore((state) => state.memberResponses);
+  const fieldResponseOptions = useFieldPlaneStore((state) => state.responseOptions);
   const [fieldFrequencySnap, setFieldFrequencySnap] = useState<{ requestedHz: number; index: number } | null>(null);
   const fieldDisplayMode = useFieldPlaneStore((state) => state.displayMode);
   const fieldRangeLocked = useFieldPlaneStore((state) => state.rangeLocked);
@@ -1236,7 +1236,7 @@ export function Viewport() {
         </div>
         {fieldFrequencySnapNotice && <div className="field-plane-note" role="status">{fieldFrequencySnapNotice}</div>}
       </div>}
-      {fieldMemberResponses.length > 0 && <div className="field-plane-mode-row">
+      {fieldResponseOptions.length > 1 && <div className="field-plane-mode-row">
         <label>
           <span>Response</span>
           <select
@@ -1244,8 +1244,14 @@ export function Viewport() {
             value={fieldResponseId}
             onChange={(event) => useFieldPlaneStore.getState().setResponseId(event.target.value as FieldPlaneResponseId)}
           >
-            <option value="system">Combined</option>
-            {fieldMemberResponses.map(({ id, label }) => <option key={id} value={`member:${id}`}>{label}</option>)}
+            {fieldResponseOptions.filter(({ group }) => group === 'system')
+              .map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+            {FIELD_PLANE_RESPONSE_GROUPS.map(({ group, label: groupLabel }) => {
+              const options = fieldResponseOptions.filter((option) => option.group === group);
+              return options.length > 0 && <optgroup key={group} label={groupLabel}>
+                {options.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+              </optgroup>;
+            })}
           </select>
         </label>
       </div>}
@@ -1282,7 +1288,7 @@ export function Viewport() {
       </div>
       <div className="field-plane-meta">
         <span>grid {field ? `${field.header.nx}×${field.header.ny}` : '—'}</span>
-        <span>response {field?.header.response_id ?? 'system'}</span>
+        <span>response {field?.header.response_id ?? fieldResponseId}</span>
       </div>
       <div className="field-plane-render-controls">
         <button

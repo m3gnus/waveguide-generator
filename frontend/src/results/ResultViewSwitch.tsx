@@ -1,5 +1,5 @@
 import { BAND_ROLES, channelLabel, channelRole, channelTitle } from './channelLabel';
-import { combinedChannelId, resultChannels, type ResultPayload } from './types';
+import { combinedChannelId, PASSIVE_CARDIOID_CHANNEL_ID, resultChannels, type ResultPayload } from './types';
 import { COMBINED_VIEW, resolveResultView, type ResultView } from '../stores/resultView';
 
 export interface ResultViewEntry {
@@ -9,8 +9,6 @@ export interface ResultViewEntry {
   label: string;
   title: string;
 }
-
-const PASSIVE_CARDIOID_CHANNEL_ID = 'passive_cardioid';
 
 /**
  * The views a run offers, left to right.

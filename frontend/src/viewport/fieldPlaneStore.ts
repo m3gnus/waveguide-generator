@@ -11,7 +11,7 @@ import {
 import { fetchJobResults, type ResultData } from '../api/results';
 import { jobsSocket } from '../api/jobsSocket';
 import { channelLabel } from '../results/channelLabel';
-import { combinedChannelId, combineMetadataOf, type ResultPayload } from '../results/types';
+import { combinedChannelId, combineMetadataOf, retainedDriveChannels, type ResultPayload } from '../results/types';
 import { viewerPreferences, type ViewerPreferences } from '../viewerprefs/viewerPreferences';
 import type { FrameScene } from './frameScene';
 import {
@@ -31,6 +31,21 @@ export interface FieldPlaneMemberResponse {
   id: string;
   label: string;
 }
+
+/** One entry of the field plane's Response selector. */
+export interface FieldPlaneResponseOption {
+  id: FieldPlaneResponseId;
+  label: string;
+  /** 'system' is the summed run, 'member' a crossover way as it plays in the
+   * system (filtered), 'channel' a raw drive channel (unfiltered). */
+  group: 'system' | 'member' | 'channel';
+}
+
+/** The selector's headings for the per-way and raw-driver views. */
+export const FIELD_PLANE_RESPONSE_GROUPS = [
+  { group: 'member', label: 'Crossover ways (filtered, as heard)' },
+  { group: 'channel', label: 'Drivers (unfiltered)' },
+] as const satisfies ReadonlyArray<{ group: FieldPlaneResponseOption['group']; label: string }>;
 
 export type FieldPlaneWindows = Record<FieldPlaneDisplayMode, FieldPlaneValueWindow | null>;
 
@@ -52,7 +67,7 @@ export interface FieldPlaneStore {
   frequenciesHz: number[];
   frequencyStatus: Array<'solved' | 'interpolated'> | null;
   responseId: FieldPlaneResponseId;
-  memberResponses: FieldPlaneMemberResponse[];
+  responseOptions: FieldPlaneResponseOption[];
   generation: number;
   lastAppliedGeneration: number;
   status: FieldPlaneStatus;
@@ -82,7 +97,9 @@ export interface FieldPlaneStore {
   reportUnavailable: (reason: string) => void;
   retry: () => void;
   retryIfBlocked: () => void;
-  invalidateSynthesis: (revision?: string) => void;
+  /** A recombine changed this run's stored crossover: drop every plane
+   * computed under the old one and show the current one again. */
+  applyRecombined: (jobId: string, results: ResultData) => void;
   setDisplayMode: (mode: FieldPlaneDisplayMode) => void;
   setRangeLocked: (locked: boolean) => void;
   setAnimationSpeed: (speed: number) => void;
@@ -134,6 +151,9 @@ type DisplayedFieldPlaneRequest = Pick<
 const TARGET_FREQUENCY_HZ = 1_000;
 const DRAG_GRID_SIZE = 48;
 const DEFAULT_CACHE_CAPACITY = 24;
+/** Raw channel planes do not depend on the crossover, so they share one
+ * cache revision whatever synthesis the run currently holds. */
+const RAW_CHANNEL_CACHE_REVISION = 'raw-channel';
 let requestCounter = 0;
 
 function initialFieldPlaneWindows(): FieldPlaneWindows {
@@ -304,15 +324,46 @@ export function fieldPlaneMemberResponses(results: ResultData, importOrigin?: un
   return members.map((id) => ({ id, label: channelLabel(payload, id, importOrigin) }));
 }
 
+/**
+ * Every view the field plane can show for a run, in selector order.
+ *
+ * The summed run comes first whenever the server can synthesise it: with a
+ * crossover, or when there is only one channel to begin with. A multi-channel
+ * run without a crossover has no sum, so its raw drivers lead instead. Raw
+ * drivers are offered only when there are two or more of them; their label
+ * says "raw" because a closed selector shows no group heading, and a way and
+ * its driver otherwise read the same.
+ */
+export function fieldPlaneResponseOptions(results: ResultData, importOrigin?: unknown): FieldPlaneResponseOption[] {
+  const payload = results as ResultPayload;
+  const members = fieldPlaneMemberResponses(results, importOrigin);
+  const raw = retainedDriveChannels(payload);
+  return [
+    ...(members.length > 0 || raw.length <= 1
+      ? [{ id: 'system', label: 'Combined', group: 'system' } as const]
+      : []),
+    ...members.map(({ id, label }) => ({ id: `member:${id}` as const, label, group: 'member' as const })),
+    ...(raw.length > 1
+      ? raw.map(({ id }) => ({
+        id: `channel:${id}` as const,
+        label: `${channelLabel(payload, id, importOrigin)} (raw)`,
+        group: 'channel' as const,
+      }))
+      : []),
+  ];
+}
+
+/** The requested view when the run offers it, else the run's default view. */
 function validResponseId(
   responseId: FieldPlaneResponseId,
-  memberResponses: readonly FieldPlaneMemberResponse[],
+  options: readonly FieldPlaneResponseOption[],
 ): FieldPlaneResponseId {
-  if (responseId.startsWith('member:')) {
-    const memberId = responseId.slice('member:'.length);
-    return memberResponses.some(({ id }) => id === memberId) ? responseId : 'system';
-  }
-  return responseId;
+  if (options.some(({ id }) => id === responseId)) return responseId;
+  return options[0]?.id ?? 'system';
+}
+
+function cacheRevisionFor(responseId: FieldPlaneResponseId, synthesisRevision: string | null): string | null {
+  return responseId.startsWith('channel:') ? RAW_CHANNEL_CACHE_REVISION : synthesisRevision;
 }
 
 /** Default H-plane in solver metres. A FrameScene declares the only unit
@@ -415,12 +466,12 @@ export function createFieldPlaneStore(
 
           if (cacheGeometrySha256 !== null && cacheGeometrySha256 !== field.header.geometry_sha256) cache.clear();
           cacheGeometrySha256 = field.header.geometry_sha256;
-          cacheSynthesisRevision = field.header.synthesis_revision;
+          if (!pending.responseId.startsWith('channel:')) cacheSynthesisRevision = field.header.synthesis_revision;
           cacheJobId = pending.jobId;
           cache.set(fieldPlaneCacheKey({
             jobId: pending.jobId,
             geometrySha256: field.header.geometry_sha256,
-            synthesisRevision: field.header.synthesis_revision,
+            synthesisRevision: cacheRevisionFor(pending.responseId, field.header.synthesis_revision),
             responseId: pending.responseId,
             frequencyIndex: pending.frequencyIndex,
             plane: pending.plane,
@@ -490,7 +541,7 @@ export function createFieldPlaneStore(
         const cached = cache.get(fieldPlaneCacheKey({
           jobId,
           geometrySha256: cacheGeometrySha256,
-          synthesisRevision: cacheSynthesisRevision,
+          synthesisRevision: cacheRevisionFor(responseId, cacheSynthesisRevision),
           responseId,
           frequencyIndex,
           plane,
@@ -507,7 +558,7 @@ export function createFieldPlaneStore(
           };
           set({
             geometrySha256: cacheGeometrySha256,
-            synthesisRevision: cacheSynthesisRevision,
+            synthesisRevision: cached.header.synthesis_revision,
             lastAppliedGeneration,
             status: 'ready',
             error: null,
@@ -548,36 +599,51 @@ export function createFieldPlaneStore(
       if (ready) startRequest(ready);
     };
 
+    const responseOptionsFor = (jobId: string, results: ResultData): FieldPlaneResponseOption[] => {
+      const origin = jobsSocket.getSnapshot().jobs.find(job => job.id === jobId)?.config_summary.import_origin;
+      return fieldPlaneResponseOptions(results, origin);
+    };
+
+    const reportActivationFailure = (reason: unknown): void => {
+      set({
+        status: 'error',
+        error: fieldPlaneErrorMessage(reason),
+        lastErrorCode: reason instanceof FieldPlaneHttpError ? reason.code : null,
+      });
+    };
+
+    /** Install a run's frequencies and views, then request the current plane.
+     * The caller has already fenced stale activations. */
+    const applyActivationResults = (jobId: string, results: ResultData, saved: RememberedPlane | undefined): void => {
+      const frequenciesHz = [...results.frequencies];
+      if (!frequenciesHz.length || frequenciesHz.some((value) => !Number.isFinite(value) || value <= 0)) {
+        throw new ProgramFault('the selected result has no valid solved frequencies');
+      }
+      const current = get();
+      if (!current.enabled || current.jobId !== jobId || !current.plane) return;
+      const frequencyIndex = saved?.frequencyIndex === null || saved?.frequencyIndex === undefined
+        ? nearestFieldPlaneFrequencyIndex(frequenciesHz)
+        : Math.max(0, Math.min(frequenciesHz.length - 1, saved.frequencyIndex));
+      const responseOptions = responseOptionsFor(jobId, results);
+      const responseId = validResponseId(saved?.responseId ?? responseOptions[0]?.id ?? 'system', responseOptions);
+      set({ frequenciesHz, frequencyStatus: results.frequency_status ?? null, frequencyIndex, responseOptions, responseId });
+      remember(jobId, current.plane, frequencyIndex, responseId);
+      requestCurrentPlane(get(), current.plane);
+    };
+
     const loadActivationResults = (jobId: string, saved = remembered.get(jobId)): void => {
       activationGeneration += 1;
       const generation = activationGeneration;
       set({ status: 'loading', error: null, lastErrorCode: null });
       void fetchResults(jobId)
         .then((results) => {
-          const frequenciesHz = [...results.frequencies];
-          if (!frequenciesHz.length || frequenciesHz.some((value) => !Number.isFinite(value) || value <= 0)) {
-            throw new ProgramFault('the selected result has no valid solved frequencies');
-          }
-          const current = get();
-          if (generation !== activationGeneration || !current.enabled || current.jobId !== jobId || !current.plane) return;
-          const frequencyIndex = saved?.frequencyIndex === null || saved?.frequencyIndex === undefined
-            ? nearestFieldPlaneFrequencyIndex(frequenciesHz)
-            : Math.max(0, Math.min(frequenciesHz.length - 1, saved.frequencyIndex));
-          const origin = jobsSocket.getSnapshot().jobs.find(job => job.id === jobId)?.config_summary.import_origin;
-          const memberResponses = fieldPlaneMemberResponses(results, origin);
-          const responseId = validResponseId(saved?.responseId ?? 'system', memberResponses);
-          set({ frequenciesHz, frequencyStatus: results.frequency_status ?? null, frequencyIndex, memberResponses, responseId });
-          remember(jobId, current.plane, frequencyIndex, responseId);
-          requestCurrentPlane(get(), current.plane);
+          if (generation !== activationGeneration) return;
+          applyActivationResults(jobId, results, saved);
         })
         .catch((reason: unknown) => {
           const current = get();
           if (generation !== activationGeneration || !current.enabled || current.jobId !== jobId) return;
-          set({
-            status: 'error',
-            error: fieldPlaneErrorMessage(reason),
-            lastErrorCode: reason instanceof FieldPlaneHttpError ? reason.code : null,
-          });
+          reportActivationFailure(reason);
         });
     };
 
@@ -637,7 +703,7 @@ export function createFieldPlaneStore(
         frequenciesHz: [],
         frequencyStatus: null,
         responseId: 'system',
-        memberResponses: [],
+        responseOptions: [],
         status: 'loading',
         error: null,
         lastErrorCode: null,
@@ -660,7 +726,7 @@ export function createFieldPlaneStore(
       frequenciesHz: [],
       frequencyStatus: null,
       responseId: 'system',
-      memberResponses: [],
+      responseOptions: [],
       generation: 0,
       lastAppliedGeneration: 0,
       status: 'idle',
@@ -685,7 +751,7 @@ export function createFieldPlaneStore(
           plane: clonePlane(defaultPlane), field: null,
           geometrySha256: null, synthesisRevision: null,
           frequenciesHz: [], frequencyStatus: null, frequencyIndex: 0,
-          responseId: 'system', memberResponses: [], status: 'ready', error: null,
+          responseId: 'system', responseOptions: [], status: 'ready', error: null,
           lastErrorCode: null, lastSupersededBy: null, animating: false,
         });
       },
@@ -711,7 +777,7 @@ export function createFieldPlaneStore(
           frequenciesHz: [],
           frequencyStatus: null,
           responseId: 'system',
-          memberResponses: [],
+          responseOptions: [],
           status: 'idle',
           error: null,
           lastErrorCode: null,
@@ -739,7 +805,7 @@ export function createFieldPlaneStore(
       setResponseId: (responseId) => {
         const current = get();
         if (!current.enabled || !current.jobId || !current.plane) return;
-        const next = validResponseId(responseId, current.memberResponses);
+        const next = validResponseId(responseId, current.responseOptions);
         if (next !== responseId || next === current.responseId) return;
         remember(current.jobId, current.plane, current.frequencyIndex, next);
         set({ responseId: next });
@@ -824,7 +890,7 @@ export function createFieldPlaneStore(
           frequenciesHz: [],
           frequencyStatus: null,
           responseId: 'system',
-          memberResponses: [],
+          responseOptions: [],
           status: 'error',
           error: reason,
           lastErrorCode: null,
@@ -845,15 +911,32 @@ export function createFieldPlaneStore(
         if (!current.enabled || !current.jobId || !current.plane || !current.frequenciesHz.length) return;
         requestCurrentPlane(current, current.plane);
       },
-      invalidateSynthesis: (revision) => {
-        const current = get();
-        cache.clear();
-        if (revision !== undefined) {
-          cacheSynthesisRevision = revision;
-          set({ synthesisRevision: revision });
+      applyRecombined: (jobId, results) => {
+        // The cache outlives disable, FEM and unavailable states, and a later
+        // activation of the same run reuses it, so drop it whatever is shown.
+        if (cacheJobId === jobId) {
+          cache.clear();
+          cacheSynthesisRevision = null;
+          displayedRequest = null;
         }
-        if (!current.enabled || !current.jobId || !current.plane || !current.frequenciesHz.length) return;
-        requestCurrentPlane(current, current.plane);
+        const current = get();
+        if (!current.enabled || current.source !== 'exterior' || current.jobId !== jobId || !current.plane) return;
+        if (!current.frequenciesHz.length) {
+          // Activation is still reading results that may predate this
+          // recombine: fence that read and use the recombined results.
+          activationGeneration += 1;
+          try {
+            applyActivationResults(jobId, results, remembered.get(jobId));
+          } catch (reason) {
+            reportActivationFailure(reason);
+          }
+          return;
+        }
+        const responseOptions = responseOptionsFor(jobId, results);
+        const responseId = validResponseId(current.responseId, responseOptions);
+        set({ responseOptions, responseId, synthesisRevision: null });
+        remember(jobId, current.plane, current.frequencyIndex, responseId);
+        requestCurrentPlane(get(), current.plane);
       },
       setDisplayMode: (displayMode) => {
         const current = get();

@@ -6,7 +6,7 @@ import { CompareStore, fetchJobArchiveSnapshot, fetchJobResults, fetchRadiationI
 
 import { COMBINED_VIEW } from '../stores/resultView';
 import { beamShapeSeries, complexToDb, directivityGrid, directivityIndexSeries, excursionChartSeries, groupDelayValue, impedanceComparable, impedanceSeries, impedanceSubtitle, polarCut, polarMirrorsAcrossAxis, polarSeries, powerResponseMethodCaption, powerResponseSeries, selectResultChannels, splSeries, type NamedResult } from './mappers';
-import { combinedChannelId, type ResultPayload } from './types';
+import { combinedChannelId, retainedDriveChannels, type ResultPayload } from './types';
 
 describe('HTTP result safe JSON boundary', () => {
   it('accepts a finite nested leaf at depth 40 and refuses a container there', () => {
@@ -444,6 +444,22 @@ describe('chart data mappers', () => {
       .toEqual([{ id: 'job-ordinary#drive-hf', label: 'Ordinary · HF' }]);
     expect(selectResultChannels('job-ordinary', 'Ordinary', payload, 'combined').map(({ id, label }) => ({ id, label })))
       .toEqual([{ id: 'job-ordinary#combined', label: 'Ordinary · combined' }]);
+  });
+
+  it('lists only natively solved drive channels, with or without a derived marker', () => {
+    const payload: ResultData = {
+      frequencies: [],
+      channel_order: ['combined', 'group', 'drive-lf', 'drive-hf', 'marked', 'passive_cardioid'],
+      channels: {
+        combined: { ...result(1), metadata: { combine: { members: ['group', 'drive-hf'], crossovers_hz: [900] } } },
+        group: { ...result(2), metadata: { wiring: {}, label: 'Low array' } },
+        'drive-lf': roled(result(3), 'LF'),
+        'drive-hf': roled(result(4), 'HF'),
+        marked: { ...result(5), metadata: { derived_from_channels: ['drive-lf'] } },
+        passive_cardioid: result(6),
+      },
+    };
+    expect(retainedDriveChannels(payload as ResultPayload).map(({ id }) => id)).toEqual(['drive-lf', 'drive-hf']);
   });
 
   it('counts a group delay in periods of the frequency it occurs at', () => {
