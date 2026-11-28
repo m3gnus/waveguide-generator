@@ -55,17 +55,18 @@ grid and the consumer grid are element-for-element identical (both 160 points,
 proving nothing — and the next run that narrows one grid diverges silently. Both
 arrays being length 160 is a coincidence of this run, not a guarantee.
 
-**The validity cap is conditional in practice.** `_radiation_matrix_freq_max_hz`
-returns `min(freq_max_hz, source_freq_max[name] for the matrix's apertures)`. It
-only narrows when `source_freq_max` is populated for those apertures; on the
-reference run it was not, and the full 20 kHz passed through despite
-`--source-aperture-valid-hz PORT_EXIT:2188.27` being on the command line. F1 must
-handle both the narrowed and un-narrowed case.
+**No validity cap.** The campaign solves the whole consumer grid
+(`metal._cardioid_frequency_grid`). The mesher's per-source
+`effective_max_valid_frequency_hz` is an edge-length (six elements per
+wavelength) estimate, not a bound on where the mesh or the aperture model is
+accurate: accuracy follows how closely the mesh matches the geometry. It used to
+cut the campaign, and with it the radiation matrix and the coupled MF channel, at
+the lowest aperture value; it is now recorded only, as
+`metadata.passive_cardioid.edge_check_min_hz` (null when no aperture has one).
+The old `source_freq_max` / `source_freq_max_hz` record fields are no longer read.
 
-The cap is retained on **physics** grounds — it bounds the range where the
-aperture model is valid. It is not a cost control; at 0.12 s/frequency there is
-nothing to control. A reduced-grid-plus-interpolation option was considered and
-**dropped**.
+A reduced-grid-plus-interpolation option was considered and **dropped**: at
+0.12 s/frequency there is nothing to save.
 
 ## Aperture identity
 

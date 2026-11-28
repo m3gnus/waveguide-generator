@@ -1027,42 +1027,41 @@ def _cardioid_frequency_grid(
     *,
     record: Mapping[str, Any],
     aperture_source_ids: list[str],
-) -> tuple[np.ndarray, np.ndarray, float]:
-    """Return the consumer-grid subset inside every populated validity cap."""
+) -> tuple[np.ndarray, np.ndarray, float | None]:
+    """Return the whole consumer grid, its indices, and the apertures' edge-check minimum.
+
+    The campaign solves every consumer frequency. The mesher's per-source
+    ``effective_max_valid_frequency_hz`` is an edge-length estimate (six
+    elements per wavelength); it does not bound where a mesh is accurate,
+    which depends on how closely the mesh follows the geometry. It used to cut
+    the campaign, and with it the coupled MF channel, at its lowest aperture
+    value. It is now reported only: the lowest value among the apertures is
+    returned for metadata, or None when no aperture records one. The record's
+    ``source_freq_max`` / ``source_freq_max_hz`` aperture caps (nothing writes
+    them) are no longer read either.
+    """
 
     consumer = np.asarray(consumer_hz, dtype=np.float64).reshape(-1)
-    caps = [float(consumer[-1])]
+    if consumer.size == 0:
+        raise ValueError("passive-cardioid campaign has an empty consumer grid")
     validation = mesh_frequency_validation(record)
     per_source = validation.get("per_source")
     per_source = per_source if isinstance(per_source, Mapping) else {}
+    edge_checks: list[float] = []
     for source_id in aperture_source_ids:
         item = per_source.get(source_id)
         if not isinstance(item, Mapping):
             continue
         value = item.get("effective_max_valid_frequency_hz")
         if isinstance(value, (int, float)) and np.isfinite(value):
-            caps.append(float(value))
-    for field in ("source_freq_max", "source_freq_max_hz"):
-        values = record.get(field)
-        if not isinstance(values, Mapping):
-            continue
-        for source_id in aperture_source_ids:
-            value = values.get(source_id)
-            if isinstance(value, (int, float)) and np.isfinite(value):
-                caps.append(float(value))
-    cap = min(caps)
-    selected = consumer[consumer <= cap + max(1.0e-9, abs(cap) * 1.0e-12)]
-    if selected.size == 0:
-        raise ValueError(
-            f"passive-cardioid validity cap {cap:g} Hz is below the consumer grid"
-        )
+            edge_checks.append(float(value))
     indices = _frequency_value_indices(
         consumer,
-        selected,
+        consumer,
         consumer_name="imported channel grid",
         requested_name="radiation campaign grid",
     )
-    return selected, indices, cap
+    return consumer.copy(), indices, (min(edge_checks) if edge_checks else None)
 
 
 def _radiation_matrix_npz(
@@ -1146,7 +1145,7 @@ def _run_passive_cardioid_campaign(
         source_tags, record
     )
     aperture_source_ids = [*port_names, mf_source_id]
-    campaign_hz, consumer_indices, cap_hz = _cardioid_frequency_grid(
+    campaign_hz, consumer_indices, edge_check_min_hz = _cardioid_frequency_grid(
         consumer_hz,
         record=record,
         aperture_source_ids=aperture_source_ids,
@@ -1259,7 +1258,7 @@ def _run_passive_cardioid_campaign(
         "mf_name": next(name for name in result.aperture_names if name not in port_names),
         "mf_source_id": mf_source_id,
         "consumer_indices": consumer_indices,
-        "validity_cap_hz": cap_hz,
+        "edge_check_min_hz": edge_check_min_hz,
         "actual_bem_port_area_m2": actual_bem_area,
     }
 
@@ -2151,7 +2150,8 @@ def solve_imported_metal_from_msh_text(
             "coupled": geometry.passive_cardioid_coupled,
             "status": "complete",
             "frequencies_hz": json_safe_native_value(matrix_result.frequencies_hz),
-            "validity_cap_hz": float(cardioid_campaign["validity_cap_hz"]),
+            # Metadata only: the campaign always covers the whole consumer grid.
+            "edge_check_min_hz": cardioid_campaign["edge_check_min_hz"],
             "apertures": [
                 {
                     "name": name,

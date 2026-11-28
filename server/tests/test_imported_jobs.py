@@ -533,9 +533,12 @@ def test_passive_cardioid_campaign_reconciles_grid_and_writes_face_identity(
     )
 
     assert calls["aperture_tags"] == {"PORT_EXIT": [10], "MF": [101]}
-    assert calls["frequencies_hz"].tolist() == [100.0, 500.0]
-    assert campaign["consumer_indices"].tolist() == [0, 1]
-    assert cancellations == 4
+    # The 600 Hz edge-check estimate is reported, never applied: the campaign
+    # (and so radiation.npz and the coupled channel) covers the whole grid.
+    assert calls["frequencies_hz"].tolist() == [100.0, 500.0, 1000.0]
+    assert campaign["consumer_indices"].tolist() == [0, 1, 2]
+    assert campaign["edge_check_min_hz"] == 600.0
+    assert cancellations == 5
     assert {stage for stage, _fraction, _message in stages} == {
         "radiation_impedance"
     }
@@ -2985,7 +2988,11 @@ def test_coupled_cardioid_adds_derived_channel_and_defers_mf_driver_once(
         },
     ]
     record["source_tags"] = {"source-mf": 101, "PORT_EXIT": 10}
-    record["mesh"]["metadata"]["mesh_frequency_validation"]["per_source"] = {}
+    # An MF edge-check estimate below the top of the grid (100/500/1000 Hz) is
+    # metadata only: it must not cut the campaign or the coupled channel.
+    record["mesh"]["metadata"]["mesh_frequency_validation"]["per_source"] = {
+        "source-mf": {"effective_max_valid_frequency_hz": 600.0}
+    }
 
     monkeypatch.setattr(metal, "metal_status", lambda: {"available": True, "reason": "ok"})
 
@@ -3064,7 +3071,12 @@ def test_coupled_cardioid_adds_derived_channel_and_defers_mf_driver_once(
     )
     assert len(derived["impedance"]["real"]) == 3
     assert response["metadata"]["passive_cardioid"]["coupled"] is True
+    assert response["metadata"]["passive_cardioid"]["frequencies_hz"] == [100.0, 500.0, 1000.0]
+    assert response["metadata"]["passive_cardioid"]["edge_check_min_hz"] == 600.0
+    assert "validity_cap_hz" not in response["metadata"]["passive_cardioid"]
     assert isinstance(response["_radiation_impedance_npz"], bytes)
+    with np.load(BytesIO(response["_radiation_impedance_npz"]), allow_pickle=False) as data:
+        assert data["frequencies_hz"].tolist() == [100.0, 500.0, 1000.0]
 
 
 def test_channels_carry_their_ingest_band_role_and_source_labels(
