@@ -701,3 +701,36 @@ def test_automatic_names_why_it_passes_over_metal_bem_for_drivers(monkeypatch, s
     assert "does not implement coupled exterior transducers" not in message
     remedies = [r.engine for r in caught.value.blocker.remedies if r.kind == "use_engine"]
     assert "metal" in remedies
+
+
+def test_fast_automatic_y_half_drivers_refuse_on_beat_and_offer_metal_bem(monkeypatch, solid, record):
+    """BEAT cannot mirror a y0-only half; Automatic names that and offers Metal-BEM."""
+    from server.jobs.runtime.core import resolve_imported_submission
+    from server.jobs.runtime.imported_refusals import ImportedSolveRefusal
+
+    monkeypatch.setattr(metal, "metal_status", lambda: {"available": True})
+    beat_domains = ("full", "half-yz", "quarter")
+    # In Fast, BEAT Metal is not exposed to imported geometry; BEAT CPU is.
+    beat_metal = registry.EngineInfo("beat-metal", True, "ready", "test", symmetry_domains=beat_domains,
+                                     imported_features=("exterior-transducers", "fem-regions"))
+    beat_cpu = registry.EngineInfo("beat-cpu", True, "ready", "test", geometry_sources=("imported",),
+                                   symmetry_domains=beat_domains, label="BEAT CPU",
+                                   imported_features=("exterior-transducers", "fem-regions"))
+    engines = registry.EngineRegistry(
+        detector=lambda: [*registry.detect_engines(names=("metal",)), beat_metal, beat_cpu],
+        factory=lambda name: metal.MetalEngine() if name == "metal" else object())
+    payload = metal_request().model_dump(mode="json")
+    payload["options"]["engine"] = "auto"
+    payload["options"]["accuracy"] = "fast"
+    req = type(request()).model_validate(payload)
+    with pytest.raises(ImportedSolveRefusal) as caught:
+        asyncio.run(resolve_imported_submission(req, engines, symmetry_metadata={"resolved_quadrants": 12},
+                                                imported_record=record, imported_msh_text=solid,
+                                                request_refusal=None))
+    blocker = caught.value.details["blocker"]
+    message = str(caught.value)
+    assert blocker["engine"] == "beat-cpu"
+    assert message.startswith("BEAT CPU cannot solve this model: it cannot mirror")
+    remedies = [(r["engine"], r["same_solver"]) for r in blocker["remedies"] if r["kind"] == "use_engine"]
+    assert remedies == [("metal", False)]
+    assert "Use Metal-BEM (different solver" in message

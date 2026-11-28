@@ -49,6 +49,10 @@ class EngineSelection:
 
 ACCURATE_CPU_FALLBACK = "Accurate ran on BEAT CPU because no GPU backend was ready"
 
+#: A verdict code for an engine Automatic passes over only because the feature
+#: needs an explicit pick. Such an engine is a remedy, not the refused target.
+EXPLICIT_ONLY_CODE = "imported_feature_explicit_only"
+
 
 def _same_solver(a: str, b: str) -> bool:
     return a == b or (a.startswith("beat") and b.startswith("beat-"))
@@ -115,8 +119,13 @@ async def select_engine(
         disabled_names = [
             n for n in unavailable_names if declared[n].runtime_state in {"unprepared", "failed"}
         ]
+        # Name what the model itself needs (e.g. BEAT cannot mirror this
+        # domain) before a declaration a settings change would lift, and both
+        # before an engine that only needs to be chosen explicitly.
+        refused = sorted(answers, key=lambda n: (answers[n].code == EXPLICIT_ONLY_CODE,
+                                                 answers[n].stage == "declaration"))
         target = next(
-            iter(recoverable or disabled_names or unavailable_names or list(answers)),
+            iter(recoverable or disabled_names or unavailable_names or refused),
             "beat-cpu" if family else "metal",
         )
     info = declared.get(target)
@@ -155,6 +164,9 @@ async def select_engine(
         )
     elif unavailable:
         message = f"Solve engine '{target}' is unavailable. {answer.reason or 'Not available on this machine.'}"
+    elif answer.code == EXPLICIT_ONLY_CODE:
+        # The engine can solve it; the reason already says how to choose it.
+        message = f"{(answer.reason or '').rstrip('.')}."
     else:
         message = f"{label} cannot solve this model: {(answer.reason or 'unsupported features').rstrip('.')}."
 
@@ -163,14 +175,16 @@ async def select_engine(
 
     # A remedy is evaluated as an explicit pick, including adapter preflight.
     # Keep same-physics BEAT backends ahead of different formulations.
+    # A target refused only for needing an explicit pick is its own remedy.
+    explicit_only_target = answer.code == EXPLICIT_ONLY_CODE
     alternatives = []
     for name in order:
         other = declared.get(name)
-        if name == target or other is None or not other.available or name == "dryrun":
+        if (name == target and not explicit_only_target) or other is None or not other.available or name == "dryrun":
             continue
         result = await (alternative_verdict or verdict)(other)
         if result.solves:
-            same = _same_solver(target, name)
+            same = name != target and _same_solver(target, name)
             alternatives.append(
                 UseEngineRemedy(
                     engine=name,

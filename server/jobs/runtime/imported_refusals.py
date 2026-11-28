@@ -20,6 +20,7 @@ from server.cadlink.interpretation.domain_interpretation import (
     open_half_refusal_message,
 )
 from server.engines.registry import EngineInfo, EngineRegistry, engine_supports_symmetry
+from server.jobs.runtime.engine_policy import EXPLICIT_ONLY_CODE
 from server.jobs.models import ImportedGeometrySource, SolveRequest
 from server.solver.imported import (
     ImportedMeshArtifactError,
@@ -221,16 +222,18 @@ def _imported_capability_blocker(
     explicit_only = [item for item in missing if item + _EXPLICIT_ONLY_SUFFIX in info.imported_features]
     if explicit_only and len(explicit_only) == len(missing):
         return (
-            "imported_feature_explicit_only",
+            EXPLICIT_ONLY_CODE,
             "Automatic keeps "
             + ", ".join(_IMPORTED_FEATURE_LABELS.get(item, item) for item in explicit_only)
             + f" on BEAT; choose {info.short_label()} under Solver to use it",
         )
-    if missing:
+    # A feature the engine offers on an explicit pick is not "not implemented".
+    truly_missing = [item for item in missing if item not in explicit_only]
+    if truly_missing:
         return (
-            "fem_backend_unsupported" if "fem-regions" in missing else "imported_feature_unsupported_by_engine",
+            "fem_backend_unsupported" if "fem-regions" in truly_missing else "imported_feature_unsupported_by_engine",
             "it does not implement "
-            + ", ".join(_IMPORTED_FEATURE_LABELS.get(item, item) for item in missing)
+            + ", ".join(_IMPORTED_FEATURE_LABELS.get(item, item) for item in truly_missing)
             + " for imported geometry",
         )
     return None

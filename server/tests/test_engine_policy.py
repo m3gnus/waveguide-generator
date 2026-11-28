@@ -277,3 +277,30 @@ def test_parametric_plan_reports_every_submission_refusal(tmp_path, case):
         else:
             assert planned.json()["detail"] == submitted.json()["detail"]
         assert store.list_jobs()[1] == 0
+
+
+def test_auto_offers_an_engine_refused_only_for_needing_an_explicit_pick():
+    from server.jobs.runtime.engine_policy import EXPLICIT_ONLY_CODE, EngineVerdict, select_engine
+
+    reason = "Automatic keeps coupled exterior transducers on BEAT; choose Metal-BEM under Solver to use it"
+
+    async def verdict(engine):
+        return EngineVerdict(False, "capability", EXPLICIT_ONLY_CODE, reason)
+
+    async def explicit(engine):
+        return EngineVerdict(True)
+
+    blocker = asyncio.run(select_engine("auto", "fast", [info("metal")], verdict, alternative_verdict=explicit))
+    assert isinstance(blocker, SolveBlocker)
+    assert blocker.message == reason + ". Use Metal-BEM (different solver — results will differ)."
+    assert [(r.engine, r.same_solver) for r in blocker.remedies if r.kind == "use_engine"] == [("metal", False)]
+
+
+def test_wired_fem_refusal_does_not_say_metal_bem_lacks_exterior_drivers():
+    from server.jobs.runtime.imported_refusals import _imported_capabilities, _imported_capability_blocker
+
+    metal = info("metal", imported_features=("passive-cardioid", "exterior-transducers"))
+    declared = _imported_capabilities([metal], "fast", "auto")["metal"]
+    code, reason = _imported_capability_blocker(declared, None, {"exterior-transducers", "fem-regions"})
+    assert code == "fem_backend_unsupported"
+    assert "coupled FEM regions" in reason and "exterior transducers" not in reason
