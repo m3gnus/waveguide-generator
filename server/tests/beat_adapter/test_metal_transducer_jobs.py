@@ -26,23 +26,6 @@ record = record_fixture
 solid = solid_fixture
 
 
-@pytest.fixture(autouse=True)
-def burton_miller_worker(monkeypatch):
-    """Declare multi-source Burton–Miller as a provider at or after the BM pin does.
-
-    The rest of the declaration is the installed provider's own, so a provider
-    without the network contract still fails these tests.
-    """
-    import hornlab_metal_bem
-
-    installed = hornlab_metal_bem.compiled_capabilities
-    capabilities = deepcopy(installed())
-    formulations = list(capabilities.get("formulations", ()))
-    if "burton_miller" not in formulations:
-        capabilities["formulations"] = [*formulations, "burton_miller"]
-    monkeypatch.setattr(hornlab_metal_bem, "compiled_capabilities", lambda: deepcopy(capabilities))
-
-
 def metal_request(*, mixed=False):
     payload = request().model_dump(mode="json")
     payload["options"]["engine"] = "metal"
