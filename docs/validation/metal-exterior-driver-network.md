@@ -39,7 +39,9 @@ receives the same float32 compiled-system v3 request as BEAT Metal.
   baffle; every other request hashes as before.
 - **Remedies.** When an explicitly chosen BEAT Metal is not ready, a driver job
   offers BEAT CPU (same solver) and then Metal-BEM (a different solver whose
-  results will differ). FEM driver jobs never offer Metal-BEM.
+  results will differ). Automatic on a y0-only half model, which no BEAT
+  backend can mirror, refuses with that reason and offers Metal-BEM. FEM
+  driver jobs never offer Metal-BEM.
 
 ## Known differences from BEAT
 
@@ -48,16 +50,34 @@ receives the same float32 compiled-system v3 request as BEAT Metal.
   results appear when the sweep finishes"), which also keeps the stall
   watchdog fresh. There is no live curve, and Stop discards the computed
   frequencies; solve again, or choose BEAT to keep partial results.
-- **Speed.** Burton–Miller's float64 near-field quadrature runs on the CPU, so
-  Metal-BEM is slower than BEAT Metal on these drivers (see the timings below).
-- **Near-field quadrature.** Metal-BEM integrates near and singular pairs
-  adaptively in float64; BEAT uses fixed rules. On close walls the two may
-  differ more than on smooth bodies; no case here needed that allowance.
+- **Speed.** Burton–Miller's float64 near-field quadrature runs on the CPU.
+  With the Taylor-moment cache and exact inner integrals, Metal-BEM takes
+  0.8–1.1× BEAT Metal's wall time on most cases here and about 7× on the
+  recess-and-cone box (B2), whose time goes to the GPU far field (see the
+  timings below).
+- **Near-field quadrature.** Metal-BEM integrates separated near pairs
+  adaptively in float64 (exact inner integrals in real-wavenumber bands);
+  touching pairs (shared edge or vertex) use fixed Duffy orders chosen by
+  closeness. BEAT uses fixed rules for separated near pairs. Metal-BEM has no
+  fold test yet: on synthetic fold contacts its fixed orders miss by up to
+  order 1 per pair block (hornlab-metal-bem `docs/near-field-moments.md`,
+  §3). Its advantage is therefore on close parallel walls, not on sharp folds
+  or fins.
 
-## Qualification (26 Nov 2026)
+## Qualification (26–28 Nov 2026)
 
-hornlab-metal-bem at the multi-source Burton–Miller commit, beat-engine at its
-WG pin, on Apple Silicon (M1 Max). Every engine solved the identical request
+**Validated base: hornlab-metal-bem `bc00031`** (multi-source Burton–Miller,
+Taylor-moment cache, exact inner integrals), beat-engine at its WG pin
+`0a8afd0`, on Apple Silicon (M1 Max). The full case set below first ran on
+26 Nov at the multi-source Burton–Miller commit `956d7f7`. On 28 Nov the
+sphere, A, B1, B2, M2 and M3 ran again with Metal-BEM's solver code at
+`bc00031` (from a later commit that changes only tests and documentation): no
+gate outcome changed, and Metal-BEM's results moved by at most 1e-3 (M3 Re Zii)
+and 2e-4 elsewhere. The other cases were not rerun. A pin whose Metal-BEM
+solver code differs from `bc00031` (for example a fold test) needs this
+qualification run again and this record updated in the same pin round.
+
+Every engine solved the identical request
 from WG's own builder: BEAT CPU the float64 wire, BEAT Metal and Metal-BEM the
 identical float32 wire. Gates were frozen before any run:
 
@@ -126,16 +146,21 @@ moving mass stays mass-controlled, so M1 is a parity case, not a loaded one.
 up to 17 % (0.95 dB, 8°) in motion, current and input impedance and 7 %
 (0.6 dB, 3°) in pressure, near the horn's resonances, and their radiation
 resistance (Re Zii) differs by factors of 2–6. An energy balance settles which
-is right: the power Re(Zii)|u|² must equal the power through a far sphere.
-Metal-BEM balances to 1.01–1.08 at every frequency (the same 7.6 % bias the
-coarse 84-point sphere shows for both engines on a smooth sphere); BEAT is off
-by factors of 0.16 to 3.5. Raising BEAT's singular-pair order from 4 to 12
-moves its low-frequency balance toward 1 (3.2 to 2.2), and at 83–90 Hz gives a
-negative radiation resistance. BEAT's exterior Burton–Miller integrates
-non-adjacent near pairs with its fixed 6-point rule, which close parallel
-walls defeat; Metal-BEM integrates them adaptively in float64. M3 therefore
-records a BEAT near-field limitation, not a Metal-BEM defect. For thin-walled
-folded or chamber-loaded horns, Metal-BEM is the more accurate exterior engine.
+is right: the power delivered to the air must equal the power through a far
+sphere. The balance is the ratio of the far-sphere power,
+∫|p|²/(ρc) dS over a 10 m sphere sampled at 84 points (7 polar angles,
+trapezoid rule, × 12 azimuths), to the input power Re(uᴴ Z u) of the driven
+column, at every frequency. At `bc00031` Metal-BEM balances to 0.911–0.996;
+BEAT CPU and BEAT Metal are off by factors of 0.281 to 6.33. (The 26 Nov
+figures, 1.01–1.08 and 0.16–3.5, came from an earlier computation of the
+balance and are superseded.) In the 26 Nov run, raising BEAT's singular-pair
+order from 4 to 12 moved its low-frequency balance toward 1 and at 83–90 Hz
+gave a negative radiation resistance. BEAT's exterior Burton–Miller integrates
+separated near pairs with its fixed 6-point rule, which close parallel walls
+defeat; Metal-BEM integrates them adaptively. M3 therefore records a BEAT
+near-field limitation on close parallel walls, not a Metal-BEM defect. It
+does not show that Metal-BEM is more accurate at sharp folds, where its
+touching pairs use fixed orders (see Known differences).
 
 `complex_k` (shift 0.005) is not fit for coupled drivers. On the same
 requests it differs from BEAT by up to 1.7 dB and 12° on the box (A–W), 3.6 dB
@@ -167,26 +192,28 @@ crossover):
 
 ### Timings
 
-Wall time per case (seconds) on an M1 Max, including each engine's start-up
-(BEAT starts its Julia worker per case; the first BEAT CPU run includes
-compilation):
+Wall time per case (seconds) on an M1 Max through WG's job runtime, including
+each engine's start-up (BEAT starts its Julia worker per case; the first BEAT
+CPU run includes compilation). The BEAT columns are from the 26 Nov run.
+"—": not rerun at `bc00031`.
 
-| Case | Triangles | Frequencies | BEAT CPU | BEAT Metal | Metal-BEM Burton–Miller |
-|---|---|---|---|---|---|
-| Sphere, full | 1080 | 16 | 62 | 7 | 32 |
-| Sphere at ka 4.49 | 2208 | 7 | 7 | 5 | 47 |
-| A: box woofer + horn | 3566 | 29 | 50 | 15 | 86 |
-| B1: two drivers | 3952 | 29 | 84 | 14 | 128 |
-| B2: recess + cone | 5042 | 29 | 136 | 12 | 148 |
-| W: wired pair | 3952 | 29 | 65 | 12 | 120 |
-| M1: throat driver | 3112 | 37 | 49 | 10 | 63 |
-| M2: 150 mm recess | 3828 | 29 | 69 | 15 | 118 |
-| M3: folded horn | 4090 | 24 | 55 | 13 | 1321 |
+| Case | Triangles | Frequencies | BEAT CPU | BEAT Metal | Metal-BEM at `bc00031` | Metal-BEM at `956d7f7` |
+|---|---|---|---|---|---|---|
+| Sphere, full | 1080 | 16 | 62 | 7 | 6.7 | 32 |
+| Sphere at ka 4.49 | 2208 | 7 | 7 | 5 | — | 47 |
+| A: box woofer + horn | 3566 | 29 | 50 | 15 | 11.8 | 86 |
+| B1: two drivers | 3952 | 29 | 84 | 14 | 15.7 | 128 |
+| B2: recess + cone | 5042 | 29 | 136 | 12 | 85.1 | 148 |
+| W: wired pair | 3952 | 29 | 65 | 12 | — | 120 |
+| M1: throat driver | 3112 | 37 | 49 | 10 | — | 63 |
+| M2: 150 mm recess | 3828 | 29 | 69 | 15 | 14.6 | 118 |
+| M3: folded horn | 4090 | 24 | 55 | 12.8 | 13.1 | 1321 |
 
-Metal-BEM is 5–12× slower than BEAT Metal on smooth enclosures and about
-100× slower on the thin-walled folded horn, where many close wall pairs need
-adaptive quadrature. It is offered as an explicit choice for its accuracy on
-such geometry and for y0-only half models; Automatic stays on BEAT.
+At `bc00031` Metal-BEM takes 0.8–1.1× BEAT Metal's time on the sphere, A, B1,
+M2 and the folded horn M3, and about 7× on B2, whose time goes to the GPU far
+field. It is offered as an explicit choice for close-walled geometry such as
+M3 and for y0-only half models, which BEAT cannot mirror; Automatic stays on
+BEAT.
 
 The single-driver, one-way LEM comparison earlier planned for this route is
 superseded by the coupled comparison against BEAT v3 above, which covers the
