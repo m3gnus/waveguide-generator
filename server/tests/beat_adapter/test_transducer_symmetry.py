@@ -133,7 +133,7 @@ def test_fake_phasor_orbit_current_accounting(make_mesh, layout, mode, orbit):
 
 def test_exterior_engine_refuses_off_plane_driver_axis_outside_active_plane(make_mesh, layout):
     mesh = octahedron(make_mesh, offset=(3., 0., 0.))
-    with pytest.raises(UnsupportedPhysics, match='Exterior BEAT.*every active symmetry plane'):
+    with pytest.raises(UnsupportedPhysics, match='Coupled exterior drivers require motion_axis to lie in every active symmetry plane'):
         t.build_transducer_request(mesh, drivers=[driver(tags=(2,), axis=[1, 0, 1])],
                                     layout=layout, frame=FRAME, frequencies_hz=[100.], symmetry='yz')
 
