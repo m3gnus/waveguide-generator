@@ -1321,8 +1321,11 @@ async def resolve_imported_submission(
                                     alternative_verdict=alternative, preferred=("beat-cpu",) if fem else ())
     if isinstance(selection, SolveBlocker):
         if request.geometry.wiring_groups:
-            selection.message += (" Wired woofers need " + ("BEAT CPU or BEAT Metal" if fem else
-                                  "BEAT CPU, BEAT Metal or Metal-BEM") + "; enable a coupled engine, or remove the wiring.")
+            # Name Metal-BEM only where this host declares its coupled drivers.
+            metal_couples = not fem and any(
+                info.name == "metal" and "exterior-transducers" in info.imported_features for info in detected)
+            selection.message += (" Wired woofers need " + ("BEAT CPU, BEAT Metal or Metal-BEM" if metal_couples
+                                  else "BEAT CPU or BEAT Metal") + "; enable a coupled engine, or remove the wiring.")
         if fem_reference and requested in {"auto", "beat"} and selection.engine == "beat-cpu":
             selection.message += f" {fem_reference}."
         _raise_engine_blocker(selection, imported=True)

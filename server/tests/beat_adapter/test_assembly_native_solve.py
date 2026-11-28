@@ -412,7 +412,8 @@ def test_wired_solve_and_stored_recombine_share_network_math(solid, record, monk
 
 @pytest.mark.parametrize("engine", ["auto", "beat-cpu", "beat-metal", "bempp", "metal"])
 @pytest.mark.parametrize("available", [True, False])
-def test_wired_submission_selects_by_coupled_capability(engine, available):
+@pytest.mark.parametrize("metal_couples", [False, True])
+def test_wired_submission_selects_by_coupled_capability(engine, available, metal_couples):
     import asyncio
     from server.engines.registry import EngineInfo, EngineRegistry
     from server.jobs.runtime import ImportedSolveRefusal
@@ -428,7 +429,7 @@ def test_wired_submission_selects_by_coupled_capability(engine, available):
     registry = EngineRegistry(
         detector=lambda: [EngineInfo(name, ready, "ready" if ready else "unavailable", "1",
             geometry_sources=("imported",), imported_features=features) for name, ready, features in (
-                ("metal", True, ()), ("bempp", True, ()),
+                ("metal", True, ("exterior-transducers",) if metal_couples else ()), ("bempp", True, ()),
                 ("beat-cpu", available, ("exterior-transducers",)),
                 ("beat-metal", available, ("exterior-transducers",)))],
         factory=lambda _: object(),
@@ -437,8 +438,13 @@ def test_wired_submission_selects_by_coupled_capability(engine, available):
         resolved = asyncio.run(resolve_imported_submission(validated, registry, request_refusal=None))
         assert resolved.engine_name in {"beat-cpu", "beat-metal"}
         assert resolved.request.geometry.wiring_groups == validated.geometry.wiring_groups
+    elif metal_couples and engine == "metal":
+        resolved = asyncio.run(resolve_imported_submission(validated, registry, request_refusal=None))
+        assert resolved.engine_name == "metal"
     else:
-        with pytest.raises((ImportedSolveRefusal, EngineUnavailableError), match="Wired woofers need BEAT CPU, BEAT Metal or Metal-BEM"):
+        # Metal-BEM is named only where this host declares its coupled drivers.
+        need = "BEAT CPU, BEAT Metal or Metal-BEM;" if metal_couples else "BEAT CPU or BEAT Metal;"
+        with pytest.raises((ImportedSolveRefusal, EngineUnavailableError), match=f"Wired woofers need {need}"):
             asyncio.run(resolve_imported_submission(validated, registry, request_refusal=None))
 
 
