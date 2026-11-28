@@ -28,7 +28,7 @@ DRIVER_SCALARS = ("re_ohm", "le_h", "bl_n_per_a", "mmd_kg", "cms_m_per_n", "rms_
 MATRIX_DEFINITION = "force_per_unit_velocity; per-row physical-copy weighting in row_weights"
 AREA_DEFINITION = "signed integral of motion factor over physical moving surfaces; real symmetry copies included; ground images excluded"
 EXTERIOR_AXIS_SYMMETRY_MESSAGE = (
-    "Exterior BEAT transducers require motion_axis to lie in every active symmetry plane, "
+    "Coupled exterior drivers require motion_axis to lie in every active symmetry plane, "
     "including complete mirrored drivers; prepare with Force full domain"
 )
 

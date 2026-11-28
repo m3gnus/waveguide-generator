@@ -15,8 +15,8 @@ from typing import Any
 
 #: What a refusal says when the installed Metal-BEM cannot take coupled drivers.
 UNAVAILABLE_MESSAGE = (
-    "Installed Metal-BEM cannot solve coupled drivers: it lacks the multi-source "
-    "Burton–Miller network contract, or the beat-engine contract package is missing. "
+    "Installed Metal-BEM cannot solve coupled drivers: it predates multi-source "
+    "Burton–Miller, or a BEAT component it needs is missing. "
     "Update WG, or choose BEAT CPU or BEAT Metal"
 )
 
@@ -137,7 +137,9 @@ def validate_transducer_worker_request(compiled: Any) -> None:
     try:
         validate_worker_request(compiled)
     except (ValueError, RuntimeError) as exc:
-        raise ValueError(f"Metal-BEM cannot solve these coupled drivers: {exc}. Choose BEAT CPU or BEAT Metal") from exc
+        # The provider words its contract refusals for its BEAT-compatible adapter.
+        reason = str(exc).removeprefix("Legacy compiled BEAT adapter: ").rstrip(".")
+        raise ValueError(f"Metal-BEM cannot solve these coupled drivers: {reason}. Choose BEAT CPU or BEAT Metal") from exc
 
 
 def solve_transducer_worker(

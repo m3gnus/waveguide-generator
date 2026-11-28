@@ -105,7 +105,7 @@ def test_unusable_worker_is_not_advertised(monkeypatch, failure):
             None if name == "beat_engine.beat_contract" else find_spec(name, *a)))
     assert "exterior-transducers" not in metal.imported_features_for({"available": failure != "unavailable"})
     if failure in {"no_burton_miller", "no_beat_contract"}:
-        with pytest.raises(ValueError, match="multi-source Burton–Miller.*beat-engine contract.*BEAT"):
+        with pytest.raises(ValueError, match="predates multi-source Burton–Miller.*BEAT component.*Update WG"):
             metal_worker.validate_transducer_worker_request(SimpleNamespace(wire={}))
 
 
@@ -563,10 +563,12 @@ def test_worker_native_cancellation_explains_retry(monkeypatch, worker, solid, r
 def test_worker_rejects_unsupported_request_before_construction(monkeypatch, worker, solid, record):
     compiled, _ = jobs.compile_request(solid, metal_request(), record, backend="metal")
     def reject(_):
-        raise ValueError("unsupported driver option")
+        # The provider's own wording for its BEAT-compatible adapter.
+        raise ValueError("Legacy compiled BEAT adapter: unsupported driver option")
     monkeypatch.setattr(metal_worker, "validate_worker_request", reject)
-    with pytest.raises(ValueError, match="unsupported driver option.*BEAT"):
+    with pytest.raises(ValueError, match="unsupported driver option.*BEAT") as caught:
         metal_worker.solve_transducer_worker(compiled)
+    assert "Legacy" not in str(caught.value)
     assert not worker.instances
 
 
