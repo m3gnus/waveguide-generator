@@ -4,4 +4,4 @@ git+https://github.com/m3gnus/hornlab-bempp-bem.git@5d82a932bbebd65c441746098dad
 git+https://github.com/m3gnus/hornlab-metal-bem.git@54a9ec9a9fa272ad7ba58f0b722c04daba7a9831#egg=hornlab-metal-bem
 git+https://github.com/m3gnus/hornlab-plots.git@1d3b0daf584dda66393401932ed746691be1cebc#egg=hornlab-plots
 git+https://github.com/m3gnus/hornlab-sim.git@6dfc02086d52e3f089981fc1432285dbe3f396d5#egg=hornlab-sim
-git+https://github.com/m3gnus/hornlab-waveguide-mesher.git@0321d31abc3927606bb3dfa3b78a17c1bc943f10#egg=hornlab-waveguide-mesher
+git+https://github.com/m3gnus/hornlab-waveguide-mesher.git@3ae34e610315ba1692556c9d7ca4cc562c934892#egg=hornlab-waveguide-mesher
