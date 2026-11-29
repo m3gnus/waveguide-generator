@@ -24,7 +24,7 @@ from server.contracts.canonical import canonical_utf8_strict_json
 from server.jobs.models_api import MeshRegistration, begin_file_preparation, prepare_registration, public_record, register_mesh
 from server.cadlink.store import StaleAttempt, file_model_id
 from server.cadlink.intake.ingest import ingest_bundle, read_snapshot
-from server.cadlink.intake.readings import ensure_frame_suggestion, decide_record_frame, store_frame_decision, record_frame_decision
+from server.cadlink.intake.readings import ensure_frame_suggestion, decide_record_frame, store_frame_decision, record_frame_decision, record_preparation_diagnostic
 from server.cadlink.wgreturn import _parse_manifest, _portable_member_name, validate_manifest
 from server.cadlink.intake.isolation import ChildRefusal
 from server.jobs.models import ImportedGeometrySource, SolveRequest
@@ -82,6 +82,30 @@ SYMMETRY_DECISION_FIELDS = (
 )
 
 
+#: A package this build's symmetry rules exported that this build no longer
+#: reconstructs exactly.
+CAD_REPLAY_MISMATCH = (
+    "This WG version cannot reconstruct the CAD run's exact mesh and interpretation. "
+    "Open it with the exporting version, or send the model again and start a new solve."
+)
+#: A package another build's symmetry rules exported (an earlier build's, or
+#: a newer one's) whose mesh or decision this build's rules do not reproduce.
+CAD_REPLAY_OTHER_RULES = (
+    "This run was saved by a WG version whose symmetry rules mesh this model differently, "
+    "so this version cannot reopen it exactly. Open it with the version that saved it, "
+    "or send the model again from CAD and start a new solve."
+)
+
+
+class CadReplayMismatch(ValueError):
+    """A reconstructed CAD record does not match its package. ``failed`` names
+    the comparisons that failed, for the developers; the message is the user's."""
+
+    def __init__(self, message: str, failed: list[str]) -> None:
+        super().__init__(message)
+        self.failed = failed
+
+
 class CadReplayInterpretation(JobModel):
     # Only solve interpretation, never storage, provenance approvals or a row.
     # Every field is re-derived by ingestion and compared, not adopted.
@@ -104,7 +128,7 @@ class CadReplayInterpretation(JobModel):
             raise ValueError("This CAD run has no complete retained interpretation. Prepare and solve it again before exporting replay.")
         return cls.model_validate({key: record[key] for key in cls.model_fields})
 
-    def solve_form(self, *, earlier_rules: bool = False) -> CadReplayInterpretation:
+    def solve_form(self, *, other_rules: bool = False) -> CadReplayInterpretation:
         """This interpretation as a replay compares it: only what the solve uses.
 
         The domain decision is compared as its v1 fields (``v1_projection``):
@@ -113,8 +137,9 @@ class CadReplayInterpretation(JobModel):
         worded or evaluated differently by a later build without changing the
         mesh or the physics; a package an earlier build exported holds v1 only.
 
-        ``earlier_rules``: the package was exported under earlier symmetry
-        rules, so its symmetry report is compared as its decision
+        ``other_rules``: the package was exported under symmetry rules other
+        than this build's (an earlier build's, or a newer one's), so its
+        symmetry report is compared as its decision
         (:data:`SYMMETRY_DECISION_FIELDS`), not as the evidence those rules
         gathered.
         """
@@ -122,7 +147,7 @@ class CadReplayInterpretation(JobModel):
         from server.cadlink.interpretation.domain_decision import v1_projection
 
         update: dict[str, Any] = {"domain_decision": v1_projection(self.domain_decision)}
-        if earlier_rules:
+        if other_rules:
             update["symmetry"] = {key: self.symmetry.get(key) for key in SYMMETRY_DECISION_FIELDS}
         return self.model_copy(update=update)
 
@@ -449,25 +474,34 @@ def _restore_cad_mesh(runtime: Any, store: Any, data_dir: Path, package: CadMesh
     manifest = _cad_manifest(package.manifest_text)
     # The originals are always prepared by this build. A package this build's
     # symmetry rules exported must come back whole: the same mesh, the same
-    # interpretation, the same solve identity. One an earlier build exported
-    # is checked against the mesh it embeds instead of being rebuilt under the
-    # rules that made it: this build's preparation must give exactly that mesh,
-    # the same interpretation and the same symmetry decision, and the package's
-    # own solve identity must be the one its symmetry report gives that record.
-    earlier_rules = package.interpretation.symmetry.get("symmetry_rules") != SYMMETRY_RULES
+    # interpretation, the same solve identity. One exported under any other
+    # rules (none recorded, ``-v1``..``-v3``, or a newer build's) is checked
+    # against the mesh it embeds instead of being rebuilt under the rules that
+    # made it: this build's preparation must give exactly that mesh, the same
+    # interpretation and the same symmetry decision, and the package's own
+    # solve identity must be the one its symmetry report gives that record.
+    package_rules = package.interpretation.symmetry.get("symmetry_rules")
+    other_rules = package_rules != SYMMETRY_RULES
+    expected_form = package.interpretation.solve_form(other_rules=other_rules)
 
     def validate_record(record: dict[str, Any]) -> None:
         _validate_cad_request(package.request, record)
         runtime._validate_imported_model_setup(package.request.geometry, record)
-        sealed = {**record, "symmetry": package.interpretation.symmetry} if earlier_rules else record
-        if (record["manifest_sha256"] != package.request.geometry.manifest_sha256
-                or record["artifact_sha256"] != package.request.geometry.artifact_sha256
-                or _cad_preparation(record) != package.preparation
-                or CadReplayInterpretation.from_record(record).solve_form(earlier_rules=earlier_rules)
-                != package.interpretation.solve_form(earlier_rules=earlier_rules)
-                or solve_model_sha256(sealed) != package.solve_model_sha256
-                or read_verified_import_mesh(record) != package.solver_msh_text):
-            raise ValueError("This WG version cannot reconstruct the CAD run's exact mesh and interpretation. Open it with the exporting version, or send the model again and start a new solve.")
+        sealed = {**record, "symmetry": package.interpretation.symmetry} if other_rules else record
+        form = CadReplayInterpretation.from_record(record).solve_form(other_rules=other_rules)
+        failed = [name for name, differs in (
+            ("manifest_sha256", record["manifest_sha256"] != package.request.geometry.manifest_sha256),
+            ("artifact_sha256", record["artifact_sha256"] != package.request.geometry.artifact_sha256),
+            ("preparation", _cad_preparation(record) != package.preparation),
+        ) if differs]
+        failed += [f"interpretation.{field}" for field in CadReplayInterpretation.model_fields
+                   if getattr(form, field) != getattr(expected_form, field)]
+        if solve_model_sha256(sealed) != package.solve_model_sha256:
+            failed.append("solve_model_sha256")
+        if read_verified_import_mesh(record) != package.solver_msh_text:
+            failed.append("solver_mesh")
+        if failed:
+            raise CadReplayMismatch(CAD_REPLAY_OTHER_RULES if other_rules else CAD_REPLAY_MISMATCH, failed)
 
     # Use the same strict bundle reader and ingest writer as a CAD delivery.
     # No packaged record, cache sidecar, matrix or approval is adopted.
@@ -487,11 +521,24 @@ def _restore_cad_mesh(runtime: Any, store: Any, data_dir: Path, package: CadMesh
         if bundle.manifest_sha256 != package.request.geometry.manifest_sha256:
             raise ValueError("The CAD manifest checksum does not match the recorded request.")
         prep_options = package.preparation.model_dump(mode="json")
-        record = ingest_bundle(root, package.request.geometry.mesh.model_dump(mode="json"), [], store, data_dir,
-            prep_options=prep_options, retained_copy=True, defer_viewport=True,
-            validate_record=validate_record, reuse_existing=True, commit_guard=commit_guard,
-            # A replay tests every plane itself and leaves the store alone.
-            symmetry_verdict_store=False)
+        try:
+            record = ingest_bundle(root, package.request.geometry.mesh.model_dump(mode="json"), [], store, data_dir,
+                prep_options=prep_options, retained_copy=True, defer_viewport=True,
+                validate_record=validate_record, reuse_existing=True, commit_guard=commit_guard,
+                # A replay tests every plane itself and leaves the store alone.
+                symmetry_verdict_store=False)
+        except CadReplayMismatch as exc:
+            # Which comparison failed is the developers' (a real earlier
+            # package refused, or a defect in this check); the user's message
+            # only says what happened and what to do.
+            record_preparation_diagnostic(
+                "cad-replay-mismatch",
+                {"manifest_sha256": package.request.geometry.manifest_sha256,
+                 "package_symmetry_rules": package_rules, "symmetry_rules": SYMMETRY_RULES,
+                 "failed": list(exc.failed)},
+                phase="mesh-replay", names=[str((manifest.get("document") or {}).get("name") or "")],
+            )
+            raise
         suggestion = ensure_frame_suggestion(store, record)
         choice = decide_record_frame(store, record, suggestion)
         if choice is not None:

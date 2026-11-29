@@ -151,15 +151,20 @@ stay out of it), and a replay neither reads nor writes the store. Records
 carry `symmetry_rules` `shared-check-per-plane-v4` (`imported.SYMMETRY_RULES`; a string no
 build wrote before stage 4c, the 4b crossing-faces switch that would have used it never
 shipped). The build has one set of rules and no version branches. Records built before
-carry no rules (before the shared check) or `shared-check-per-plane-v1`..`v3`; a CAD
-replay package exported under them is checked against the mesh it embeds, never rebuilt
-under those rules (`server/jobs/mesh_replay.py`): this build prepares its originals, and
-must give exactly the embedded mesh, the same interpretation and the same symmetry
-decision (`mesh_replay.SYMMETRY_DECISION_FIELDS`: mode, domain, cut, declared and
-reflected planes), while the package's own solve identity must be the one its symmetry
-report gives that record. The candidates and mirror evidence its rules gathered are
-theirs and are not compared. A package this build's rules exported is compared whole,
-as before.
+carry no rules (before the shared check) or `shared-check-per-plane-v1`..`v3`. A CAD replay
+package exported under any rules other than this build's (those, or a newer build's) is
+checked against the mesh it embeds, never rebuilt under its own rules
+(`server/jobs/mesh_replay.py`): this build prepares its originals, and must give exactly the
+embedded mesh, the same interpretation, and the same values of the symmetry report's
+`mode`, `requested_mode`, `domain_planes`, `cut_planes`, `declared_cut_planes` and
+`reflected_planes` (`mesh_replay.SYMMETRY_DECISION_FIELDS`); the package's own solve identity
+must be the one its symmetry report gives that record. The rest of the report (candidates,
+mirror evidence, the `cut` sub-report, the rules string) is not compared. The reopened
+record is this build's: its symmetry report and `solve_model_sha256` are this build's, not
+the package's. When this build's rules mesh the model differently the package is refused
+with its own message (`CAD_REPLAY_OTHER_RULES`), and which comparison failed goes to the
+developer diagnostics (`cad-replay-mismatch`), never to the user. A package this build's
+rules exported is compared whole, as before.
 
 A rejected **auto-cut** gives up WG's own cuts one plane at a time, because
 the whole model is in the STEP (`imported.degrade_wg_cut_candidates`): a

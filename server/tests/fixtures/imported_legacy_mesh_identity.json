@@ -197,5 +197,5 @@
       }
     }
   ],
-  "refrozen": "solid cut on (imported.CUT_SOLIDS_AS_SOLIDS, symmetry rules v3); stage 4b round 2"
+  "refrozen": "solid cut on (symmetry rules v3, still the live solid cut under v4); stage 4b round 2"
 }

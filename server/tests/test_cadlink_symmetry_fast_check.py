@@ -202,7 +202,8 @@ def test_the_live_build_asks_for_the_solid_and_shell_cuts(
         build_imported_mesh, bundle / "assembly.step", manifest, _SIZES,
         options={"symmetry_mode": "auto"}, include_viewport_mesh=False,
     )
-    assert calls and all(call.get("solid_cut") is True and call.get("shell_cut") is True
+    # The solid cut is the mesher's default; the one-shell cut is asked for.
+    assert calls and all(call.get("solid_cut", True) is True and call.get("shell_cut") is True
                          for call in calls)
     assert built["symmetry"]["cut"]["route"] == "solids"
     assert built["symmetry"]["symmetry_rules"] == SYMMETRY_RULES

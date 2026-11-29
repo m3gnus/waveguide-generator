@@ -3663,7 +3663,6 @@ def build_imported_mesh(
                     groups,
                     planes=candidate_planes,
                     known_verdicts={p: known[p] for p in candidate_planes if p in known},
-                    solid_cut=True,
                     shell_cut=True,
                 )
             except RuntimeError as exc:

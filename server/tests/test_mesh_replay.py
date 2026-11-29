@@ -356,7 +356,7 @@ def test_base_v1_fixture_opens_without_changing_historical_checksums(tmp_path):
 
 
 @pytest.mark.parametrize('planes', [('y0',), ('x0', 'y0')])
-def test_cad_reduced_replay_rebuilds_originals_offline_and_solves_exactly(tmp_path, planes):
+def test_cad_reduced_replay_rebuilds_originals_offline_and_solves_exactly(tmp_path, planes, monkeypatch):
     from server.cadlink.intake.ingest import ingest_bundle
     from server.cadlink.intake.readings import ensure_frame_suggestion, decide_record_frame, store_frame_decision
     from test_cadlink_ingest_symmetry import _reduced_bundle, _SIZES
@@ -446,7 +446,9 @@ def test_cad_reduced_replay_rebuilds_originals_offline_and_solves_exactly(tmp_pa
             tampered = deepcopy(earlier)
             tampered['interpretation']['domain_decision']['input_reading'] = 'open-sheet'
             rehash(tampered)
-            await call(app, 'POST', '/api/mesh-replay', tampered, expected=422)
+            from server.jobs.mesh_replay import CAD_REPLAY_MISMATCH
+            failure = await call(app, 'POST', '/api/mesh-replay', tampered, expected=422)
+            assert failure['detail'] == CAD_REPLAY_MISMATCH
             # Checksums are not capabilities: rehashed false physics must fail too.
             changes = [
                 (lambda p: p.update(solver_msh_text=p['solver_msh_text'] + 'changed'), False),
@@ -487,8 +489,13 @@ def test_cad_reduced_replay_rebuilds_originals_offline_and_solves_exactly(tmp_pa
         # prepares the originals, and the embedded mesh, the interpretation and
         # the symmetry decision must be what it makes. The evidence those
         # rules gathered is theirs, bound only by the package's solve identity.
-        from server.jobs.mesh_replay import SYMMETRY_DECISION_FIELDS
+        from server.jobs import mesh_replay
+        from server.jobs.mesh_replay import CAD_REPLAY_OTHER_RULES, SYMMETRY_DECISION_FIELDS
         from server.mesh.imported import SYMMETRY_RULES
+
+        diagnostics = []
+        monkeypatch.setattr(mesh_replay, 'record_preparation_diagnostic',
+                            lambda stage, evidence, **kwargs: diagnostics.append((stage, evidence, kwargs)))
         from server.mesh.prepared_record import solve_model_sha256
 
         app, store, runtime, engine = app_for(tmp_path / 'fresh-earlier')
@@ -507,28 +514,39 @@ def test_cad_reduced_replay_rebuilds_originals_offline_and_solves_exactly(tmp_pa
             mesh = package['solver_msh_text']
             symmetry = package['interpretation']['symmetry']
             assert symmetry['reflected_planes'] == [] and 'z0' not in symmetry['cut_planes']
+            decision_only = ['interpretation.symmetry']
             refused = [
-                as_exported_under(package, None, domain_planes=symmetry['domain_planes'][:-1]),
-                as_exported_under(package, None, reflected_planes=['y0']),
-                as_exported_under(package, None, cut_planes=[*symmetry['cut_planes'], 'z0']),
+                (as_exported_under(package, None, domain_planes=symmetry['domain_planes'][:-1]), decision_only),
+                (as_exported_under(package, None, reflected_planes=['y0']), decision_only),
+                (as_exported_under(package, None, cut_planes=[*symmetry['cut_planes'], 'z0']), decision_only),
             ]
             moved = deepcopy(package)
             moved['solver_msh_text'] = mesh.replace('$EndNodes', '$EndNodes\n', 1)
             moved['solver_sha256'] = _digest(moved['solver_msh_text'])
-            refused.append(as_exported_under(moved, None))
+            refused.append((as_exported_under(moved, None), ['solve_model_sha256', 'solver_mesh']))
             unsealed = as_exported_under(package, None)
             unsealed['interpretation']['symmetry']['sample_points'] = 1
             rehash(unsealed)
-            refused.append(unsealed)
+            refused.append((unsealed, ['solve_model_sha256']))
             tags = as_exported_under(package, None)
             tags['interpretation']['source_tags'] = {'source-hf': 102}
             tags['solve_model_sha256'] = package_solve_identity(tags)
             rehash(tags)
-            refused.append(tags)
-            for wrong in refused:
+            refused.append((tags, ['interpretation.source_tags', 'solve_model_sha256']))
+            assert diagnostics == []
+            for wrong, failed in refused:
                 assert set(SYMMETRY_DECISION_FIELDS) <= set(wrong['interpretation']['symmetry'])
                 failure = await call(app, 'POST', '/api/mesh-replay', wrong, expected=422)
-                assert 'cannot reconstruct' in failure['detail']
+                # Its own message says what happened and what to do; which
+                # comparison failed goes only to the developer diagnostics.
+                assert failure['detail'] == CAD_REPLAY_OTHER_RULES
+                stage, evidence, kwargs = diagnostics.pop()
+                assert (stage, kwargs['phase']) == ('cad-replay-mismatch', 'mesh-replay')
+                assert evidence['failed'] == failed
+                assert evidence['package_symmetry_rules'] is None
+                assert evidence['symmetry_rules'] == SYMMETRY_RULES
+                assert evidence['manifest_sha256'] == package['request']['geometry']['manifest_sha256']
+            assert diagnostics == []
             assert len(store.ingest_records()) == 1
         finally:
             await runtime.shutdown()
@@ -612,7 +630,8 @@ def test_a_cad_replay_exported_before_the_shared_reduced_mesh_check_opens_on_its
             assert decision(package['interpretation']['symmetry'])['domain_planes'] == ['x0', 'y0']
             elsewhere = off_frozen_platform(CAD_HALF_68BDC4662_PLATFORM)
             if elsewhere:
-                assert status == 200 or (status == 422 and b'cannot reconstruct' in raw_response), (status, raw_response)
+                assert status == 200 or (status == 422 and json.loads(raw_response)['detail']
+                                         == mesh_replay.CAD_REPLAY_OTHER_RULES), (status, raw_response)
                 return elsewhere
             assert status == 200, raw_response
             opened = json.loads(raw_response)
