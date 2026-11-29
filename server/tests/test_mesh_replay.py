@@ -32,6 +32,15 @@ def test_parametric_replay_export_checks_geometry_before_reading_file_fields():
         build_mesh_replay(runtime, None, "parametric-run")
 
 
+def test_cad_replay_other_rules_wording_avoids_jargon():
+    from server.jobs.mesh_replay import CAD_REPLAY_OTHER_RULES
+
+    lowered = CAD_REPLAY_OTHER_RULES.lower()
+    assert lowered
+    assert "symmetry rules" not in lowered
+    assert "interpretation" not in lowered
+
+
 def app_for(data_dir):
     store = CadLinkStore.for_data_dir(data_dir)
     engine = RecordingEngine()
@@ -547,6 +556,43 @@ def test_cad_reduced_replay_rebuilds_originals_offline_and_solves_exactly(tmp_pa
                 assert evidence['package_symmetry_rules'] is None
                 assert evidence['symmetry_rules'] == SYMMETRY_RULES
                 assert evidence['manifest_sha256'] == package['request']['geometry']['manifest_sha256']
+            assert diagnostics == []
+            # Pre-check refusals keep their own user message and still record a diagnostic.
+            from server.jobs.runtime.imported_refusals import ImportedSolveRefusal
+
+            openable = as_exported_under(
+                package, 'shared-check-per-plane-v4', candidate_planes=['x0', 'y0'], sample_points=1
+            )
+            setup_message = 'Skipped sources do not match the prepared model.'
+            expected_setup_detail = str(ImportedSolveRefusal('skipped_sources_mismatch', setup_message))
+            with monkeypatch.context() as m:
+                def fail_setup(_geometry, _record):
+                    raise ImportedSolveRefusal('skipped_sources_mismatch', setup_message)
+                m.setattr(runtime, '_validate_imported_model_setup', fail_setup)
+                failure = await call(app, 'POST', '/api/mesh-replay', openable, expected=422)
+            assert failure['detail'] == expected_setup_detail
+            assert len(diagnostics) == 1
+            stage, evidence, kwargs = diagnostics.pop()
+            assert (stage, kwargs['phase']) == ('cad-replay-mismatch', 'mesh-replay')
+            assert evidence['failed'] == ['imported_model_setup']
+            assert evidence['package_symmetry_rules'] == 'shared-check-per-plane-v4'
+            assert evidence['symmetry_rules'] == SYMMETRY_RULES
+            assert evidence['manifest_sha256'] == package['request']['geometry']['manifest_sha256']
+
+            request_message = 'Requested symmetry does not match the prepared model.'
+            with monkeypatch.context() as m:
+                def fail_symmetry(_record, *, requested=None):
+                    raise ValueError(request_message)
+                m.setattr(mesh_replay, '_imported_symmetry_metadata', fail_symmetry)
+                failure = await call(app, 'POST', '/api/mesh-replay', openable, expected=422)
+            assert failure['detail'] == request_message
+            assert len(diagnostics) == 1
+            stage, evidence, kwargs = diagnostics.pop()
+            assert (stage, kwargs['phase']) == ('cad-replay-mismatch', 'mesh-replay')
+            assert evidence['failed'] == ['cad_request']
+            assert evidence['package_symmetry_rules'] == 'shared-check-per-plane-v4'
+            assert evidence['symmetry_rules'] == SYMMETRY_RULES
+            assert evidence['manifest_sha256'] == package['request']['geometry']['manifest_sha256']
             assert diagnostics == []
             assert len(store.ingest_records()) == 1
         finally:

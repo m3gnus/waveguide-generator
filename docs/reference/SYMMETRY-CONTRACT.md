@@ -179,7 +179,7 @@ embedded mesh, the same interpretation, and the same values of the symmetry repo
 must be the one its symmetry report gives that record. The rest of the report (candidates,
 mirror evidence, the `cut` sub-report, the rules string) is not compared. The reopened
 record is this build's: its symmetry report and `solve_model_sha256` are this build's, not
-the package's. When this build's rules mesh the model differently the package is refused
+the package's. When this build's rebuild does not match the saved run, the package is refused
 with its own message (`CAD_REPLAY_OTHER_RULES`), and which comparison failed goes to the
 developer diagnostics (`cad-replay-mismatch`), never to the user. A package this build's
 rules exported is compared whole, as before.

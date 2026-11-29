@@ -91,9 +91,9 @@ CAD_REPLAY_MISMATCH = (
 #: A package another build's symmetry rules exported (an earlier build's, or
 #: a newer one's) whose mesh or decision this build's rules do not reproduce.
 CAD_REPLAY_OTHER_RULES = (
-    "This run was saved by a WG version whose symmetry rules mesh this model differently, "
-    "so this version cannot reopen it exactly. Open it with the version that saved it, "
-    "or send the model again from CAD and start a new solve."
+    "This run was saved by another WG version, and this version's rebuild of the CAD model "
+    "no longer matches the saved run, so it cannot be reopened exactly. "
+    "Open it with the version that saved it, or send the model again from CAD and start a new solve."
 )
 
 
@@ -485,8 +485,14 @@ def _restore_cad_mesh(runtime: Any, store: Any, data_dir: Path, package: CadMesh
     expected_form = package.interpretation.solve_form(other_rules=other_rules)
 
     def validate_record(record: dict[str, Any]) -> None:
-        _validate_cad_request(package.request, record)
-        runtime._validate_imported_model_setup(package.request.geometry, record)
+        try:
+            _validate_cad_request(package.request, record)
+        except ValueError as exc:
+            raise CadReplayMismatch(str(exc), ["cad_request"]) from exc
+        try:
+            runtime._validate_imported_model_setup(package.request.geometry, record)
+        except ValueError as exc:
+            raise CadReplayMismatch(str(exc), ["imported_model_setup"]) from exc
         sealed = {**record, "symmetry": package.interpretation.symmetry} if other_rules else record
         form = CadReplayInterpretation.from_record(record).solve_form(other_rules=other_rules)
         failed = [name for name, differs in (
