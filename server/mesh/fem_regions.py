@@ -271,38 +271,40 @@ def symmetry_surfaces(gmsh: Any, tags: Sequence[int], planes: Sequence[str]) -> 
 
 def verify_region_symmetry(gmsh: Any, region: Mapping[str, Any], boundary: Sequence[int],
                            assigned: Mapping[str, Sequence[int]], planes: Sequence[str],
-                           cut_planes: Sequence[str]) -> None:
-    """Reuse the exterior's trimmed OCC geometry/role mirror test before cutting."""
+                           cut_planes: Sequence[str]) -> dict[str, dict[str, Any]]:
+    """The exterior's one CAD mirror decision, on the region's trimmed OCC geometry, before cutting.
+
+    ``hornlab_mesher.step_prepare.check_cad_mirror_planes``: the same
+    tolerance, span, small-feature check and quiet residual as the auto-cut.
+    Returns the verdicts of the planes WG cuts (each accepted; a refusal
+    raises), which carry the residual a note reports.
+    """
     import numpy as np
-    from hornlab_mesher.step_prepare import evaluate_occ_plane_symmetry, sample_occ_surface_points
-    from hornlab_mesher.symmetry import SYMMETRY_AXIS_FOR_PLANE, TOLERANCES
+    from hornlab_mesher.step_prepare import check_cad_mirror_planes
+    from hornlab_mesher.symmetry import SYMMETRY_AXIS_FOR_PLANE
     if not planes:
-        return
+        return {}
     axes = {plane: SYMMETRY_AXIS_FOR_PLANE[plane] for plane in ("x0", "y0")}
     if len(set(planes)) != len(planes) or any(p not in axes for p in planes):
         raise FemRegionMeshError("FEM symmetry supports only x0, y0, or x0+y0")
-    samples = {tag: sample_occ_surface_points(tag, grid=7) for tag in boundary}
-    stacked = np.concatenate(list(samples.values()))
-    diagonal = float(np.linalg.norm(np.ptp(stacked, axis=0)))
     roles = {tag: WALLS_GROUP_ID for tag in boundary}
     for group, tags in assigned.items():
         roles.update({tag: group for tag in tags})
-    bboxes = {tag: tuple(gmsh.model.getBoundingBox(2, tag)) for tag in boundary}
+    label = region.get("name", region["region_id"])
+    check = check_cad_mirror_planes(boundary, roles, [plane for plane in planes if plane in cut_planes])
+    if check is None:
+        raise FemRegionMeshError(f"FEM region {label!r} has no surface WG can sample")
+    stacked = np.concatenate(list(check.samples.values()))
     for plane in planes:
-        if plane not in cut_planes:
-            if stacked[:, axes[plane]].min() < -1e-5:
-                raise FemRegionMeshError(
-                    f"FEM region {region.get('name', region['region_id'])!r} lies outside the positive author-cut domain on {plane}")
-            continue
-        # The one CAD mirror-matching tolerance, also the straddle span.
-        tolerance = TOLERANCES["fitted"].resolve(diagonal)
-        verdict = evaluate_occ_plane_symmetry(
-            plane, samples=samples, roles=roles, bboxes=bboxes,
-            tolerance=tolerance, span_tolerance=tolerance)
-        if not verdict.accepted:
+        if plane not in cut_planes and stacked[:, axes[plane]].min() < -1e-5:
             raise FemRegionMeshError(
-                f"FEM region {region.get('name', region['region_id'])!r} does not mirror on {plane}: {verdict.reason}",
+                f"FEM region {label!r} lies outside the positive author-cut domain on {plane}")
+    for plane, verdict in check.verdicts.items():
+        if not verdict.get("accepted"):
+            raise FemRegionMeshError(
+                f"FEM region {label!r} does not mirror on {plane}: {verdict.get('reason')}",
                 symmetry_plane=plane)
+    return check.verdicts
 
 
 def fragment_fundamental_domain(gmsh: Any, objects: list[tuple[int, int]],
@@ -422,7 +424,7 @@ def build_fem_region_mesh(
                 )
             except ImportedMeshError as exc:
                 raise FemRegionMeshError(f"normalisation mismatch: exterior replay recipe: {exc}.") from exc
-        verify_region_symmetry(gmsh, region, boundary, assigned, domain_planes, cut_planes)
+        mirror_verdicts = verify_region_symmetry(gmsh, region, boundary, assigned, domain_planes, cut_planes)
         if domain_planes:
             copies = {tag: gmsh.model.occ.copy([(2, tag)])[0][1] for tag in boundary}
             descendants = fragment_fundamental_domain(
@@ -511,6 +513,7 @@ def build_fem_region_mesh(
                 "boundary_surfaces": len(boundary),
                 "wall_surfaces": len(walls),
                 "size_fields": fields,
+                **({"mirror_verdicts": mirror_verdicts} if mirror_verdicts else {}),
             },
         }
     finally:

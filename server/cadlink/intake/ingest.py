@@ -2404,7 +2404,7 @@ def _ingest_bundle(
     # mirrored on the CAD slack) always go through.
     from server.solver.domain_record import LOST_PLANE_KIND
 
-    lost_notes = [
+    record_notes = [
         dict(item) for item in domain_decision.get("findings") or []
         if item.get("kind") != LOST_PLANE_KIND or not all(
             ((domain_decision.get("planes") or {}).get(plane) or {}).get("dropped_by")
@@ -2414,7 +2414,20 @@ def _ingest_bundle(
             (built.get("symmetry_verification") or {}).get("fallback"), Mapping
         )
     ]
-    noted = {plane for item in lost_notes for plane in item.get("lost_planes") or []}
+    noted = {plane for item in record_notes for plane in item.get("lost_planes") or []}
+    # A FEM region mirrored only on the CAD slack says so like the model does.
+    from server.solver.domain_record import fem_region_approximate_finding
+
+    solved_planes = imported_domain_planes({"symmetry": built.get("symmetry")})
+    for region in fem_regions:
+        verdicts = (region.get("stats") or {}).get("mirror_verdicts")
+        region_note = fem_region_approximate_finding(
+            str(region.get("name") or region.get("region_id")), verdicts or {},
+            domain_planes=solved_planes) if verdicts else None
+        if region_note is not None:
+            region_note["region_id"] = region.get("region_id")
+            findings.append({"id": _finding_id(region_note["kind"], {"cache_key": cache_key, **region_note}),
+                             **region_note})
     for note in fem_symmetry_notes:
         if note["plane"] in noted:
             continue
@@ -2480,7 +2493,7 @@ def _ingest_bundle(
     # A plane the model was expected to give and the solve lost
     # (``domain_record.lost_plane_finding``): said where the model's other
     # notes are, never silently.
-    for lost in lost_notes:
+    for lost in record_notes:
         findings.append(
             {"id": _finding_id(lost["kind"], {"cache_key": cache_key, **lost}), **lost}
         )

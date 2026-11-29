@@ -777,3 +777,53 @@ def test_auto_does_not_fallback_for_untyped_mirror_message(tmp_path, monkeypatch
     monkeypatch.setattr(ingest, '_mesh_coupled_regions', fail)
     with pytest.raises(ingest.IngestRefusal, match='parser failure'):
         _ingest(bundle, tmp_path)
+
+
+def _region_mirror_check(build, planes=("x0", "y0")):
+    """``verify_region_symmetry`` on a region model built in the session."""
+    from server.mesh.fem_regions import verify_region_symmetry
+
+    def run():
+        import gmsh
+
+        gmsh.option.setNumber("General.Terminal", 0)
+        gmsh.model.add("region-mirror")
+        try:
+            build(gmsh.model.occ)
+            gmsh.model.occ.synchronize()
+            boundary = [tag for _dim, tag in gmsh.model.getEntities(2)]
+            return verify_region_symmetry(
+                gmsh, {"region_id": "r1", "name": "Chamber"}, boundary, {}, planes, planes)
+        finally:
+            gmsh.model.remove()
+
+    return _run_in_gmsh_session(run)
+
+
+def test_a_fem_region_gets_the_one_cad_mirror_decision_with_its_small_feature_check():
+    """Review B P1: a one-sided 40 x 40 x 5 mm boss on a 600 mm region is
+    within the 1 % slack by distance; the shared decision (R1) refuses it."""
+    from server.mesh.fem_regions import FemRegionMeshError
+
+    def boss(occ):
+        box = occ.addBox(-300.0, -200.0, 0.0, 600.0, 400.0, 200.0)
+        occ.fuse([(3, box)], [(3, occ.addBox(100.0, 50.0, 200.0, 40.0, 40.0, 5.0))])
+
+    with pytest.raises(FemRegionMeshError, match="does not mirror on x0") as refused:
+        _region_mirror_check(boss)
+    assert refused.value.symmetry_plane == "x0"
+
+
+def test_a_fem_region_mirrored_on_the_cad_slack_says_so():
+    from server.solver import domain_record as dr
+
+    verdicts = _region_mirror_check(
+        lambda occ: occ.addBox(-60.0, -40.0, 0.0, 120.4, 80.0, 80.0))
+    assert set(verdicts) == {"x0", "y0"} and all(v["accepted"] for v in verdicts.values())
+    x0 = verdicts["x0"]
+    assert x0["quiet_residual_step_units"] < x0["max_residual_step_units"] < x0["tolerance_step_units"]
+    note = dr.fem_region_approximate_finding("Chamber", verdicts, domain_planes=["x0", "y0"])
+    assert note["kind"] == dr.APPROXIMATE_PLANE_KIND and note["blocking"] is False
+    assert note["approximate_planes"] == ["x0"]
+    assert note["detail"].startswith("The FEM region 'Chamber' mirrors left/right (x = 0) to within 0.4 mm")
+    assert dr.fem_region_approximate_finding("Chamber", verdicts, domain_planes=["y0"]) is None

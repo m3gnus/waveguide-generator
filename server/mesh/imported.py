@@ -3773,12 +3773,25 @@ def build_imported_mesh(
                         face_fraction *= 0.5
                 predicted_area += areas[int(face)] * face_fraction
             predicted_fraction = predicted_area / before_area if before_area else 0.0
-            cut_area_provenance[source_id] = _post_cut_source_area_record(
-                source_id,
-                parent_area_mm2=before_area,
-                retained_child_area_mm2=after_area,
-                predicted_retained_fraction=predicted_fraction,
-            )
+            try:
+                cut_area_provenance[source_id] = _post_cut_source_area_record(
+                    source_id,
+                    parent_area_mm2=before_area,
+                    retained_child_area_mm2=after_area,
+                    predicted_retained_fraction=predicted_fraction,
+                )
+            except ImportedMeshError as exc:
+                if not cut.planes:
+                    raise
+                # A source that does not keep its share of a cut WG chose (a
+                # source a fraction of a millimetre off a plane the mirror test
+                # accepted within its slack) fails that cut, not the model:
+                # every WG cut is an optimisation, so fewer planes are tried.
+                raise SymmetryCutRefused(
+                    str(exc), planes=cut.planes,
+                    verdicts={plane: verdict for plane, verdict in
+                              (cut.report.get("planes") or {}).items() if plane in cut.planes},
+                ) from exc
 
         for group in surface_groups:
             group_id = group["group_id"]

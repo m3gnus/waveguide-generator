@@ -475,7 +475,7 @@ def _restore_cad_mesh(runtime: Any, store: Any, data_dir: Path, package: CadMesh
     # The originals are always prepared by this build. A package this build's
     # symmetry rules exported must come back whole: the same mesh, the same
     # interpretation, the same solve identity. One exported under any other
-    # rules (none recorded, ``-v1``..``-v3``, or a newer build's) is checked
+    # rules (none recorded, ``-v1``..``-v4``, or a newer build's) is checked
     # against the mesh it embeds instead of being rebuilt under the rules that
     # made it: this build's preparation must give exactly that mesh, the same
     # interpretation and the same symmetry decision, and the package's own

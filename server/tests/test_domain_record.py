@@ -765,3 +765,48 @@ def test_a_glitched_cad_return_is_cut_and_its_card_says_the_residual(tmp_path: P
     assert notes[0]["approximate_planes"] == ["x0"]
     assert "left/right (x = 0) to within 0.4 mm" in notes[0]["detail"]
     assert notes[0] == {"id": notes[0]["id"], **decision["findings"][0]}
+
+
+def _box_with_source_disc(path: Path, *, box_shift: float, disc_x: float) -> None:
+    """A solid 600 x 400 x 200 box (x shifted by ``box_shift``) with a 25 mm
+    source disc at (``disc_x``, 0) on its top face (z = 0, radiating +z)."""
+    from server.mesh.gmsh_worker import _run_in_gmsh_session
+
+    def build() -> None:
+        import gmsh
+
+        gmsh.option.setNumber("General.Terminal", 0)
+        gmsh.clear()
+        occ = gmsh.model.occ
+        box = occ.addBox(-300.0 + box_shift, -200.0, -200.0, 600.0, 400.0, 200.0)
+        occ.fragment([(3, box)], [(2, occ.addDisk(disc_x, 0.0, 0.0, 12.5, 12.5))])
+        occ.synchronize()
+        gmsh.write(str(path))
+        gmsh.clear()
+
+    _run_in_gmsh_session(build)
+
+
+@pytest.mark.parametrize(("box_shift", "disc_x"), [(0.3, 0.3), (0.0, 0.3), (0.0, 0.15), (0.0, 0.5)])
+def test_a_source_that_does_not_keep_its_share_of_a_wg_cut_gives_up_that_cut(
+    tmp_path: Path, box_shift: float, disc_x: float,
+) -> None:
+    """Review A P1-1: a box shifted 0.3 mm (x0 accepted within the CAD slack),
+    or a coplanar source disc 0.15-0.5 mm off x = 0 on a centred box: the cut
+    on x0 keeps the wrong share of the source. That fails the cut, not the
+    model: WG gives the cut up and solves fewer planes, never refuses."""
+    pytest.importorskip("gmsh")
+    from test_cadlink_domain_automatic import _bundle, _faces_near, _ingest
+
+    bundle = _bundle(
+        tmp_path, f"share-{box_shift}-{disc_x}",
+        lambda path: _box_with_source_disc(path, box_shift=box_shift, disc_x=disc_x),
+        _faces_near((disc_x, 0.0, 0.0)),
+    )
+    record = _ingest(bundle, tmp_path / "data")
+    decision = record["domain_decision"]
+    assert "x0" not in decision["solver_domain"]["planes"]
+    assert decision["planes"]["x0"]["dropped_by"] == dr.DROPPED_BY_VERIFICATION
+    attempts = record["symmetry_verification"]["fallback"]["attempts"]
+    assert any(item["outcome"] == "cut-refused" and "x0" in item["wg_cut_planes"]
+               and "retained fraction" in item["reason"] for item in attempts)

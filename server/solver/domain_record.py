@@ -769,7 +769,26 @@ def approximate_plane_finding(record: Mapping[str, Any]) -> dict[str, Any] | Non
     """
 
     planes = record.get("planes")
-    planes = planes if isinstance(planes, Mapping) else {}
+    return _approximate_note(planes if isinstance(planes, Mapping) else {}, subject="The model")
+
+
+def fem_region_approximate_finding(
+    name: str, verdicts: Mapping[str, Any], *, domain_planes: Sequence[str],
+) -> dict[str, Any] | None:
+    """The same note for a FEM region whose mirror verdicts (the mesher's
+    ``check_cad_mirror_planes``, as ``verify_region_symmetry`` returns them)
+    passed only on the CAD slack, or None."""
+
+    used = {str(plane) for plane in domain_planes}
+    entries = {
+        plane: _verdict_entry(verdict, used=plane in used, tolerance=None)
+        for plane, verdict in verdicts.items()
+        if plane in SUPPORTED_CUT_PLANES and _occ_verdict(verdict) is not None
+    }
+    return _approximate_note(entries, subject=f"The FEM region {name!r}")
+
+
+def _approximate_note(planes: Mapping[str, Any], *, subject: str) -> dict[str, Any] | None:
     noted: dict[str, float] = {}
     tolerances: list[float] = []
     for plane in ordered_planes(planes):
@@ -796,7 +815,7 @@ def approximate_plane_finding(record: Mapping[str, Any]) -> dict[str, Any] | Non
         "approximate_planes": list(noted),
         "max_residual_mm": {plane: residual for plane, residual in noted.items()},
         "detail": (
-            f"The model mirrors {within}, not exactly{allows}. WG keeps its positive side "
+            f"{subject} mirrors {within}, not exactly{allows}. WG keeps its positive side "
             "and mirrors that exactly."
         ),
     }
@@ -836,6 +855,7 @@ __all__ = [
     "design_assembly_decision",
     "design_expectation",
     "expectation",
+    "fem_region_approximate_finding",
     "file_mesh_decision",
     "geometry_expectation",
     "imported_decision",

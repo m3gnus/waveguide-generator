@@ -85,7 +85,7 @@ export interface DomainDecisionExtras {
 /** The full decision an ingestion record seals. */
 export type DomainDecision = DomainDecisionCore & DomainDecisionExtras;
 
-/** A finding the record raised (`symmetry-plane-lost`): its `detail` is the server's sentence. */
+/** A finding the record raised (`symmetry-plane-lost`, `symmetry-approximate`): its `detail` is the server's sentence. */
 export interface DomainRecordFinding {
   kind: string;
   blocking: boolean;
@@ -121,12 +121,27 @@ export function readDomainRecord(value: unknown): DomainRecord | null {
   return value as unknown as DomainRecord;
 }
 
-/** The sentences of the non-blocking findings a run's record raised. */
-export function domainRecordNotes(value: unknown): string[] {
+/** Findings that only inform (a plane mirrored within the CAD tolerance,
+ * `domain_record.approximate_plane_finding`): shown calmly, never as a warning. */
+const INFORMATIONAL_FINDINGS: ReadonlySet<string> = new Set(['symmetry-approximate']);
+
+function recordNoteTexts(value: unknown, informational: boolean): string[] {
   const record = readDomainRecord(value);
   return (record?.findings ?? [])
-    .filter((finding) => isRecord(finding) && !finding.blocking && typeof finding.detail === 'string')
+    .filter((finding) => isRecord(finding) && !finding.blocking && typeof finding.detail === 'string'
+      && INFORMATIONAL_FINDINGS.has(finding.kind) === informational)
     .map((finding) => finding.detail as string);
+}
+
+/** The sentences of the non-blocking findings a run's record raised that warn
+ * (a lost mirror plane, `domain_record.lost_plane_finding`). */
+export function domainRecordNotes(value: unknown): string[] {
+  return recordNoteTexts(value, false);
+}
+
+/** The sentences of the record's informational findings. */
+export function domainRecordInfoNotes(value: unknown): string[] {
+  return recordNoteTexts(value, true);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

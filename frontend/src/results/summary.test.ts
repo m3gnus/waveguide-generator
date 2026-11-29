@@ -586,6 +586,22 @@ describe('what a CAD run solved', () => {
   });
   const result: ResultPayload = { frequencies: [100, 200], metadata: {} } as ResultPayload;
 
+  it('says calmly, with the domain, that a plane was mirrored within the CAD tolerance', () => {
+    const detail = 'The model mirrors left/right (x = 0) to within 0.4 mm, not exactly (WG allows up to 1.65 mm for a model from CAD). WG keeps its positive side and mirrors that exactly.';
+    const record = {
+      contract: 'domain-decision-v2', producer: 'cad-unlinked',
+      solver_domain: { planes: ['x0', 'y0'], fraction: 'quarter', multiplier: 4 },
+      planes: {}, expected: null,
+      findings: [{ kind: 'symmetry-approximate', blocking: false, approximate_planes: ['x0'], detail }],
+    };
+    const groups = summaryGroups({ result, job: job({
+      cad_source: cadSource(summaryOf(RECOVERED_NEGATIVE_HALF)), domain_decision: record,
+    } as Partial<JobItem>) });
+    expect(row(groups, 'Domain', 'Symmetry')?.value).toBe(detail);
+    expect(groups.find(({ title }) => title === 'Domain')?.tone).toBeUndefined();
+    expect(groups.find(({ title }) => title === 'Diagnostics')).toBeUndefined();
+  });
+
   it('states the recorded domain decision in the run details', () => {
     const groups = summaryGroups({ result, job: job({ cad_source: cadSource(summaryOf(RECOVERED_NEGATIVE_HALF)) }) });
     const domain = groups.find(({ title }) => title === 'Domain');

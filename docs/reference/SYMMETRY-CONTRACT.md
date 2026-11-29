@@ -132,10 +132,16 @@ with OCC's inside count agreeing); a curved face within tolerance is confirmed
 by one OCC projection onto that face; a sample farther than tolerance plus the
 *measured* chord error from every face is a miss; everything else takes the
 exact OCC scan. The `fitted` tolerance is the one mirror-matching tolerance for
-models from CAD (the auto-cut and FEM region models): 1 % of the model's
-bounding diagonal (0.05 % before 29 Nov 2026). The historical file-mesh cut
-(`server/mesh/file_cut.py`, reached only by old packages) keeps 0.05 % and its
-old report, so those packages reproduce their bytes. It is geometric slack, so
+models from CAD: 1 % of the model's bounding diagonal (0.05 % before 29 Nov 2026).
+The auto-cut and FEM region models (`fem_regions.verify_region_symmetry`) both
+decide through the mesher's one helper, `step_prepare.check_cad_mirror_planes`
+(tolerance, span, the small-feature check below, the quiet residual), and a FEM
+region mirrored only on the slack raises the same note. The historical file-mesh
+cut (`server/mesh/file_cut.py`, reached only by old packages) uses the frozen
+pre-v5 rule (`symmetry.CAD_MIRROR_RULE_BEFORE_V5`: 0.05 %, span 0.1 %) and its old
+report keys, so those packages reproduce their bytes. A source that does not keep
+its predicted share of a WG cut (within 1 %) fails that cut, not the model: WG
+gives the cut up and tries fewer planes (`SymmetryCutRefused`). It is geometric slack, so
 a tessellated or slightly glitched CAD model still counts as symmetric; it says
 nothing about acoustics, because the kept positive side is mirrored exactly. A
 model must also reach past it on both sides of a plane before there is a half to
@@ -384,8 +390,10 @@ job already kept.
 When the solve mirrors a CAD plane whose measured residual is above the residual
 it may pass with quietly (a plane accepted only because of the CAD slack, above),
 the record raises a non-blocking `symmetry-approximate` finding naming the plane
-and the measured residual (`domain_record.approximate_plane_finding`); it is
-shown wherever the lost-plane note is.
+and the measured residual (`domain_record.approximate_plane_finding`; the
+residual includes a sharp edge mirrored onto another edge). It is shown with the
+model's findings and, in a run's summary, calmly in the Domain group (not as a
+warning).
 
 When the solve keeps fewer planes than expected, the record raises a
 non-blocking `symmetry-plane-lost` finding only for a loss the user can act on

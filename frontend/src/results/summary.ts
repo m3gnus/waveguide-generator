@@ -1,7 +1,7 @@
 import { engineDisplayName } from '../design/backendSupport';
 import { samplingProvenance } from './sampling';
 import type { JobItem } from '../api/jobsSocket';
-import { decisionSummaryRows, domainRecordNotes, readDomainDecision, readDomainRecord, type DomainDecisionSummary } from '../api/domainDecision';
+import { decisionSummaryRows, domainRecordInfoNotes, domainRecordNotes, readDomainDecision, readDomainRecord, type DomainDecisionSummary } from '../api/domainDecision';
 import { quadrantsForCutPlanes } from '../viewport/symmetryScene';
 import { runDisplayName } from '../prefs/preferences';
 import { channelLabel } from './channelLabel';
@@ -109,7 +109,13 @@ export function summaryGroups(_context: SummaryContext): SummaryGroup[] {
   // the reading, the planes mirrored, any reflection and the frame -- so a
   // result says which model it is the answer for.
   const decision = readDomainDecision<DomainDecisionSummary>(job?.cad_source?.domain_decision);
-  if (decision) group(groups, 'Domain', decisionSummaryRows(decision), decision.refusal ? 'warning' : undefined);
+  // A plane mirrored within the CAD tolerance is information, not a warning
+  // (`domain_record.approximate_plane_finding`): it sits with the domain.
+  const domainRows = [
+    ...(decision ? decisionSummaryRows(decision) : []),
+    ...domainRecordInfoNotes(job?.domain_decision).map((value) => ({ label: 'Symmetry', value })),
+  ];
+  if (domainRows.length) group(groups, 'Domain', domainRows, decision?.refusal ? 'warning' : undefined);
 
   const solve: SummaryRow[] = [];
   const plan = object(resultMetadata.solver_plan) ?? object(object(resultMetadata.symmetry)?.solver_plan)
@@ -457,7 +463,8 @@ export function summaryGroups(_context: SummaryContext): SummaryGroup[] {
   // Merge all three stores explicitly and de-duplicate without changing their
   // server order, so a crossover-validity warning is never silently discarded.
   // A mirror plane the run was expected to keep and lost
-  // (`domain_record.lost_plane_finding`): the server's own sentence.
+  // (`domain_record.lost_plane_finding`): the server's own sentence. The
+  // record's informational notes go with the Domain group above.
   const domainNotes = domainRecordNotes(job?.domain_decision);
   const warningTexts = [...new Set([...runWarnings, ...combineWarnings, ...meshWarnings, ...domainNotes])];
   const warningCount = finite(metadata('warning_count')) ?? warningTexts.length;

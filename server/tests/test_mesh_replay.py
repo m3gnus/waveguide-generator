@@ -500,7 +500,8 @@ def test_cad_reduced_replay_rebuilds_originals_offline_and_solves_exactly(tmp_pa
 
         app, store, runtime, engine = app_for(tmp_path / 'fresh-earlier')
         try:
-            for rules in (None, 'shared-check-per-plane-v1', 'shared-check-per-plane-v3'):
+            for rules in (None, 'shared-check-per-plane-v1', 'shared-check-per-plane-v3',
+                          'shared-check-per-plane-v4'):
                 older = as_exported_under(package, rules, candidate_planes=['x0', 'y0'], sample_points=1)
                 assert older['solve_model_sha256'] != package['solve_model_sha256']
                 opened_older = await call(app, 'POST', '/api/mesh-replay', older)

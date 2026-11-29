@@ -3,6 +3,7 @@ import {
   decisionReading,
   decisionSummaryRows,
   displaySymmetry,
+  domainRecordInfoNotes,
   domainRecordNotes,
   readDomainDecision,
   readDomainRecord,
@@ -65,6 +66,15 @@ describe('the v2 record every solve path writes', () => {
     expect(domainRecordNotes(PARAMETRIC_RECORD)).toEqual([PARAMETRIC_RECORD.findings[0].detail]);
     // A parametric record is no CAD decision: it has no CAD cuts to read.
     expect(readDomainDecision(PARAMETRIC_RECORD)).toBeNull();
+  });
+
+  it('keeps a plane mirrored within the CAD tolerance out of the warnings', () => {
+    const detail = 'The model mirrors left/right (x = 0) to within 0.4 mm, not exactly (WG allows up to 1.65 mm for a model from CAD). WG keeps its positive side and mirrors that exactly.';
+    const record = { ...PARAMETRIC_RECORD, findings: [...PARAMETRIC_RECORD.findings,
+      { kind: 'symmetry-approximate', blocking: false, approximate_planes: ['x0'], detail }] };
+    expect(domainRecordNotes(record)).toEqual([PARAMETRIC_RECORD.findings[0].detail]);
+    expect(domainRecordInfoNotes(record)).toEqual([detail]);
+    expect(domainRecordInfoNotes(PARAMETRIC_RECORD)).toEqual([]);
   });
 
   it('reads nothing from a run saved before the record existed', () => {

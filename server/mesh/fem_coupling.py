@@ -885,6 +885,7 @@ def build_coupled_mesh(
             for name, spec in sizing_groups.items()
         })
         region_data = []
+        mirror_verdicts: dict[str, dict[str, Any]] = {}
         region_sizes: dict[str, tuple[float, float]] = {}
         for path, region in regions:
             # Reset every healing bit: region STEP must remain one solid, as in F6.
@@ -909,7 +910,8 @@ def build_coupled_mesh(
             region_total = replay_solver_placement(gmsh, [(3, volumes[0])], recipe).matrix
             if not np.allclose(region_total, total, atol=1e-12, rtol=0):
                 raise FemRegionMeshError(f"{_label(region)} normalisation mismatch.")
-            verify_region_symmetry(gmsh, region, boundary, assigned, domain_planes, cut_planes)
+            mirror_verdicts[region["region_id"]] = verify_region_symmetry(
+                gmsh, region, boundary, assigned, domain_planes, cut_planes)
             region_data.append((region, volumes, boundary, assigned))
             region_sizes[region["region_id"]] = _solid_size(gmsh, volumes)
         near_contact_problem = _near_contact_problem(
@@ -1302,6 +1304,8 @@ def build_coupled_mesh(
                         groups.get(physical_name(region["region_id"], WALLS_GROUP_ID, "rigid"), ())
                     ),
                     "surface_groups": stats,
+                    **({"mirror_verdicts": mirror_verdicts[region["region_id"]]}
+                       if mirror_verdicts.get(region["region_id"]) else {}),
                 },
             }
         return {
