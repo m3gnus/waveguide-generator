@@ -160,9 +160,11 @@ onto a crease inside a face. Seams and splits within one smooth surface are not
 sharp. A small one-sided feature lying within the tolerance of another edge or
 face of the same orientation (for example a 1.2 mm hole about 1 mm from a bend
 on a 970 mm sheet), or a smooth low-slope one, can pass, and its measured
-residual then raises the `symmetry-approximate` note. A source outline (role
-boundary) offset within the tolerance does not refuse a plane either, but is
-measured and raises the same note. A model of solids is cut as its
+residual then raises the `symmetry-approximate` note. An offset of the outline
+between faces of two different roles (a source's or a surface group's) within
+the tolerance does not refuse a plane either: on an accepted plane its sampled
+offset counts in the residual, and so raises the same note when it is above the
+quiet residual. A model of solids is cut as its
 solids (`solid_cut`); anything else (an open shell, a solid cut that fails) as
 one shell (`shell_cut`: one OCC boolean whose only argument wraps every face, a
 periodic face OCC loses converted to B-splines alone), and face by face only where
