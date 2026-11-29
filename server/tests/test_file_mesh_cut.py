@@ -75,6 +75,7 @@ def test_historical_cut_preserves_facets_groups_winding_and_effective_domain(pla
 
 def test_nonsymmetric_triangulation_uses_native_mirror_rule(monkeypatch):
     import hornlab_mesher.step_prepare as native
+    from server.mesh import file_cut
 
     mesh = full_mesh()
     # Split one facet asymmetrically without changing its geometry or source.
@@ -92,7 +93,11 @@ def test_nonsymmetric_triangulation_uses_native_mirror_rule(monkeypatch):
     monkeypatch.setattr(native, "auto_cut_occ_geometry", call)
     reduced, transform = prepare(mesh, auto_cut=True)
     assert transform["cut_planes"] == ["x0", "y0"]
-    assert seen == [{"planes": ("x0", "y0"), "triangle_surface_mesh": True}]
+    # Historical packages only: the tolerance they were made with, not the
+    # live 1 % CAD tolerance.
+    assert seen == [{"planes": ("x0", "y0"), "triangle_surface_mesh": True,
+                     "tolerance_rel": file_cut.HISTORICAL_FILE_CUT_TOLERANCE_REL}]
+    assert file_cut.HISTORICAL_FILE_CUT_TOLERANCE_REL == 5.0e-4
     assert len(reduced.triangles) < len(mesh.triangles)
 
 

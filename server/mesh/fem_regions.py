@@ -275,7 +275,7 @@ def verify_region_symmetry(gmsh: Any, region: Mapping[str, Any], boundary: Seque
     """Reuse the exterior's trimmed OCC geometry/role mirror test before cutting."""
     import numpy as np
     from hornlab_mesher.step_prepare import evaluate_occ_plane_symmetry, sample_occ_surface_points
-    from hornlab_mesher.symmetry import SPAN_TOLERANCE_REL, SYMMETRY_AXIS_FOR_PLANE, TOLERANCES
+    from hornlab_mesher.symmetry import SYMMETRY_AXIS_FOR_PLANE, TOLERANCES
     if not planes:
         return
     axes = {plane: SYMMETRY_AXIS_FOR_PLANE[plane] for plane in ("x0", "y0")}
@@ -294,10 +294,11 @@ def verify_region_symmetry(gmsh: Any, region: Mapping[str, Any], boundary: Seque
                 raise FemRegionMeshError(
                     f"FEM region {region.get('name', region['region_id'])!r} lies outside the positive author-cut domain on {plane}")
             continue
+        # The one CAD mirror-matching tolerance, also the straddle span.
+        tolerance = TOLERANCES["fitted"].resolve(diagonal)
         verdict = evaluate_occ_plane_symmetry(
             plane, samples=samples, roles=roles, bboxes=bboxes,
-            tolerance=TOLERANCES["fitted"].resolve(diagonal),
-            span_tolerance=SPAN_TOLERANCE_REL * diagonal)
+            tolerance=tolerance, span_tolerance=tolerance)
         if not verdict.accepted:
             raise FemRegionMeshError(
                 f"FEM region {region.get('name', region['region_id'])!r} does not mirror on {plane}: {verdict.reason}",

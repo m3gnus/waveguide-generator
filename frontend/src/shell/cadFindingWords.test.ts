@@ -14,6 +14,12 @@ describe('finding words', () => {
     expect(findingName(finding)).toBe('WG solves this model with less symmetry than expected');
     expect(findingSentence(finding)).toBe(detail);
   });
+  it('names a plane mirrored within the CAD tolerance and keeps the server’s sentence with its residual', () => {
+    const detail = 'The model mirrors left/right (x = 0) to within 0.4 mm, not exactly (WG allows up to 1.65 mm for a model from CAD). WG keeps its positive side and mirrors that exactly.';
+    const finding = { id: 'f', kind: 'symmetry-approximate', blocking: false, approximate_planes: ['x0'], detail } as never;
+    expect(findingName(finding)).toBe('This model is mirrored within the CAD tolerance');
+    expect(findingSentence(finding)).toBe(detail);
+  });
   it('keeps the server’s reason for a model WG cannot judge', () => {
     const finding = { id: 'f', kind: 'stale-detection-unavailable', blocking: false, reason: 'no_document_signature' } as never;
     expect(findingName(finding)).toBe('WG cannot tell whether this model is out of date');

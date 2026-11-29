@@ -355,9 +355,10 @@ DESIGN_HASH_NAN = "sha256:74485b0126616c29f67e48fb9033a771406b9f9f51ce8a0dcedc2e
 # recentred-throat-centre-v1 (0.3.8), and the shared reduced-mesh check with its
 # per-plane degrade (unified symmetry stage 4), and stage 4b's small-feature
 # mirror check and the solid cut (cut_route), and stage 4c's one-shell cut
-# (shell_cut) are deliberate new identities
+# (shell_cut), and step E's one 1 % CAD mirror tolerance (mirror_tolerance_rel)
+# are deliberate new identities
 # (docs/architecture/CAD-OPERATIONS.md, "the same fingerprint also names semantic contracts").
-MESHING_SEMANTICS_FINGERPRINT = "sha256:036eef2dcb62d099a85bd549259894b5017844791175d22be9a7e11535e19b84"
+MESHING_SEMANTICS_FINGERPRINT = "sha256:06596c96a74a976122eb79bec0f024d8fba3dac469ad6a1ce070ca6bf98932aa"
 BASELINE_MESHING_SEMANTICS = "sha256:79aa14dff0812302be2bd64c494913fd39f370466ca80458ce285f6a63c173c8"
 INGEST_NORMALISED = (
     '{"array":[1.5,-0.0],"band":"HF","flt":0.25,'

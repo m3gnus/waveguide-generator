@@ -76,11 +76,14 @@ TAG_NAMESPACE = "wg-import-v1"
 #: (``symmetry["symmetry_rules"]``) and so in every CAD replay package: the
 #: shared reduced-mesh check and per-plane degrade, the fast mirror check with
 #: its one-sided small-feature check, solids cut as solids and anything else
-#: as one shell, the face-by-face cut only as a checked last resort (stage 4c).
-#: Records built before carry no rules or ``shared-check-per-plane-v1``..``v3``;
+#: as one shell, the face-by-face cut only as a checked last resort (stage 4c),
+#: and (v5, step E) one mirror-matching tolerance for CAD models, 1 % of the
+#: model's diagonal (``hornlab_mesher.symmetry.TOLERANCES["fitted"]``), so a
+#: plane refused before may now be cut.
+#: Records built before carry no rules or ``shared-check-per-plane-v1``..``v4``;
 #: a replay of their packages is checked against the mesh it embeds
 #: (``server/jobs/mesh_replay.py``), never rebuilt under those rules.
-SYMMETRY_RULES = "shared-check-per-plane-v4"
+SYMMETRY_RULES = "shared-check-per-plane-v5"
 
 
 def parse_source_physical_name(
@@ -3753,7 +3756,9 @@ def build_imported_mesh(
                 continue
             before_area = sum(areas[face] for face in resolutions[source_id]["surfaces"])
             after_area = sum(float(gmsh.model.occ.getMass(2, face)) for face in cut_groups[source_id])
-            tolerance = float(cut.report.get("tolerance_step_units") or 0.0)
+            # A face lying in a cut plane, within the cut's own band (not
+            # the wider mirror-matching tolerance), keeps its whole area.
+            tolerance = float(cut.report.get("cut_band_step_units") or 0.0)
             predicted_area = 0.0
             for face in resolutions[source_id]["surfaces"]:
                 face_fraction = 1.0

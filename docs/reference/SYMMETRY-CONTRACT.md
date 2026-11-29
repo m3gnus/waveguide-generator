@@ -131,9 +131,22 @@ Only a plane hit is proven there (the perpendicular foot, inside the trim,
 with OCC's inside count agreeing); a curved face within tolerance is confirmed
 by one OCC projection onto that face; a sample farther than tolerance plus the
 *measured* chord error from every face is a miss; everything else takes the
-exact OCC scan. The rule and the `fitted` tolerance are unchanged. It also
+exact OCC scan. The `fitted` tolerance is the one mirror-matching tolerance for
+models from CAD (the auto-cut and FEM region models): 1 % of the model's
+bounding diagonal (0.05 % before 29 Nov 2026). The historical file-mesh cut
+(`server/mesh/file_cut.py`, reached only by old packages) keeps 0.05 % and its
+old report, so those packages reproduce their bytes. It is geometric slack, so
+a tessellated or slightly glitched CAD model still counts as symmetric; it says
+nothing about acoustics, because the kept positive side is mirrored exactly. A
+model must also reach past it on both sides of a plane before there is a half to
+remove. The cut's own band (parentage, coverage, faces lying in a cut plane) stays
+at 0.05 % (`step_prepare.AUTO_CUT_BAND_REL`, reported as `cut_band_step_units`),
+so a plane accepted before is cut exactly as before. A plane accepted with a
+measured residual above 0.05 % of the diagonal (`symmetry.CAD_MIRROR_NOTE_REL`,
+each verdict's `quiet_residual_step_units`) raises a non-blocking
+`symmetry-approximate` note with the residual (below). It also
 refuses a one-sided small feature of any size -- a hole, boss or sharp edge --
-that distance alone would let through: a mirrored sample must land on a face
+that distance alone would let through, at the same tolerance: a mirrored sample must land on a face
 of its role facing the same way (within 60 degrees, by OCC's normal), and every
 sharp edge (faces meeting at more than 30 degrees, free and non-manifold
 edges) must mirror onto an edge or onto a crease inside a face. Seams and
@@ -148,10 +161,9 @@ Verdicts are kept per normalised geometry, not per mesh size
 re-mesh at new sizes does not test again; the record is the same either way
 (only a plane this build already used reads as reused, and the check counts
 stay out of it), and a replay neither reads nor writes the store. Records
-carry `symmetry_rules` `shared-check-per-plane-v4` (`imported.SYMMETRY_RULES`; a string no
-build wrote before stage 4c, the 4b crossing-faces switch that would have used it never
-shipped). The build has one set of rules and no version branches. Records built before
-carry no rules (before the shared check) or `shared-check-per-plane-v1`..`v3`. A CAD replay
+carry `symmetry_rules` `shared-check-per-plane-v5` (`imported.SYMMETRY_RULES`; v5 is the one
+1 % CAD mirror tolerance). The build has one set of rules and no version branches. Records
+built before carry no rules (before the shared check) or `shared-check-per-plane-v1`..`v4`. A CAD replay
 package exported under any rules other than this build's (those, or a newer build's) is
 checked against the mesh it embeds, never rebuilt under its own rules
 (`server/jobs/mesh_replay.py`): this build prepares its originals, and must give exactly the
@@ -368,6 +380,12 @@ record for every path (`JobItem.domain_decision`, beside the existing
 `symmetry` metadata, which stays for replay); for a CAD return that is the
 decision's shared fields with its `decision_sha256`, beside the v1 summary the
 job already kept.
+
+When the solve mirrors a CAD plane whose measured residual is above the residual
+it may pass with quietly (a plane accepted only because of the CAD slack, above),
+the record raises a non-blocking `symmetry-approximate` finding naming the plane
+and the measured residual (`domain_record.approximate_plane_finding`); it is
+shown wherever the lost-plane note is.
 
 When the solve keeps fewer planes than expected, the record raises a
 non-blocking `symmetry-plane-lost` finding only for a loss the user can act on

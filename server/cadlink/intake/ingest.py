@@ -139,6 +139,7 @@ def meshing_semantics() -> dict[str, Any]:
 
     from server.mesh import imported as meshing
     from hornlab_mesher import tessellation
+    from hornlab_mesher.symmetry import TOLERANCES as CAD_MIRROR_TOLERANCES
 
     semantics = {
         "surface_deviation_mm": meshing.IMPORTED_SURFACE_DEVIATION_MM,
@@ -176,6 +177,9 @@ def meshing_semantics() -> dict[str, Any]:
         # Stage 4c: open shells (and a solid cut that fails) cut as one shell:
         # the same faces renumbered, a lost periodic face converted alone.
         "shell_cut": "one-shell-v1",
+        # Step E: one CAD mirror-matching tolerance, 1 % of the diagonal (was
+        # 0.05 %): a model kept whole before may now be a half or a quarter.
+        "mirror_tolerance_rel": CAD_MIRROR_TOLERANCES["fitted"].relative,
     }
     # Rounded: a constant computed at import (``math.log``) may differ in its
     # last bit between platforms' maths libraries, and the fingerprint must not.
@@ -2396,10 +2400,13 @@ def _ingest_bundle(
     # One note per lost plane (``domain_record.lost_plane_finding``). A plane
     # lost only to WG's own failed cut is the viewport's mesh-recovery line
     # (``symmetry-cut-unverified`` below); a FEM refusal of a plane the note
-    # names is said once, by the note.
+    # names is said once, by the note. The record's other notes (a plane
+    # mirrored on the CAD slack) always go through.
+    from server.solver.domain_record import LOST_PLANE_KIND
+
     lost_notes = [
         dict(item) for item in domain_decision.get("findings") or []
-        if not all(
+        if item.get("kind") != LOST_PLANE_KIND or not all(
             ((domain_decision.get("planes") or {}).get(plane) or {}).get("dropped_by")
             == "verification"
             for plane in item.get("lost_planes") or []

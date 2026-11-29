@@ -124,9 +124,10 @@ def test_the_live_build_has_one_set_of_rules() -> None:
     from server.cadlink.intake import ingest
     from server.mesh import imported
 
-    assert imported.SYMMETRY_RULES == "shared-check-per-plane-v4"
+    assert imported.SYMMETRY_RULES == "shared-check-per-plane-v5"
     assert ingest.meshing_semantics()["cut_route"] == "solids-as-solids-v1"
     assert ingest.meshing_semantics()["shell_cut"] == "one-shell-v1"
+    assert ingest.meshing_semantics()["mirror_tolerance_rel"] == 1.0e-2
 
 
 def test_a_corrupt_verdict_store_is_only_a_miss(tmp_path: Path) -> None:

@@ -670,3 +670,98 @@ def test_the_canonical_translation_is_stage_3s_origin_shift(tmp_path: Path) -> N
     assert frame["canonical_translation_mm"] == list(moved)
     assert frame["translation_reason"] == "throat centre"
     assert frame["solver_from_input"] == record["normalisation"]["matrix"]
+
+
+# -- step E: a plane mirrored on the CAD slack ---------------------------------
+
+
+def _cad_symmetry(x0: dict[str, Any], y0: dict[str, Any] | None = None) -> dict[str, Any]:
+    def verdict(**fields: Any) -> dict[str, Any]:
+        return {"accepted": True, "points_tested": 98, "points_off_model": 0, "role_mismatches": 0,
+                "tolerance_step_units": 1.65, "quiet_residual_step_units": 0.0825,
+                "max_residual_step_units": 0.0, "worst_off_model_distance_step_units": None,
+                "feature_mismatches": 0, "reason": "geometry and caller roles mirror within tolerance",
+                **fields}
+
+    return {"requested_mode": "auto", "tolerance_step_units": 1.65,
+            "planes": {"x0": verdict(**x0), "y0": verdict(**(y0 or {}))}}
+
+
+def _cad_record(symmetry: dict[str, Any], solved: tuple[str, ...] = ("x0", "y0")) -> dict[str, Any]:
+    planes = dr.cad_plane_entries(symmetry, domain_planes=list(solved))
+    return dr.decision_record(producer=dr.PRODUCER_CAD_UNLINKED, domain_planes=list(solved),
+                              planes=planes, expected=dr.geometry_expectation(planes))
+
+
+def test_a_plane_mirrored_on_the_cad_slack_raises_a_calm_note_with_its_residual() -> None:
+    record = _cad_record(_cad_symmetry({"max_residual_step_units": 0.4}, {"max_residual_step_units": 1e-6}))
+    assert record["planes"]["x0"]["quiet_residual_mm"] == pytest.approx(0.0825)
+    (finding,) = record["findings"]
+    assert finding == {
+        "kind": dr.APPROXIMATE_PLANE_KIND,
+        "blocking": False,
+        "approximate_planes": ["x0"],
+        "max_residual_mm": {"x0": 0.4},
+        "detail": (
+            "The model mirrors left/right (x = 0) to within 0.4 mm, not exactly (WG allows up to "
+            "1.65 mm for a model from CAD). WG keeps its positive side and mirrors that exactly."
+        ),
+    }
+
+
+def test_both_planes_on_the_slack_share_one_note() -> None:
+    record = _cad_record(_cad_symmetry({"max_residual_step_units": 0.4}, {"max_residual_step_units": 1.2}))
+    (finding,) = record["findings"]
+    assert finding["approximate_planes"] == ["x0", "y0"]
+    assert "left/right (x = 0) to within 0.4 mm and top/bottom (y = 0) to within 1.2 mm" in finding["detail"]
+
+
+def test_no_note_for_a_quiet_residual_an_unused_plane_or_a_rejection() -> None:
+    assert _cad_record(_cad_symmetry({"max_residual_step_units": 0.08}))["findings"] == []
+    # x0 on the slack but not solved mirrored (the user forced full, say): no
+    # approximation in the solve, so no note.
+    unused = _cad_record(_cad_symmetry({"max_residual_step_units": 0.4}), solved=("y0",))
+    assert not any(item["kind"] == dr.APPROXIMATE_PLANE_KIND for item in unused["findings"])
+    rejected = _cad_record(
+        _cad_symmetry({"accepted": False, "max_residual_step_units": 3.0, "points_off_model": 4}),
+        solved=("y0",))
+    assert not any(item["kind"] == dr.APPROXIMATE_PLANE_KIND for item in rejected["findings"])
+
+
+def test_records_without_a_quiet_residual_read_as_before() -> None:
+    """A verdict from before step E (or a parametric one) has no quiet
+    residual: its plane entry has no new key, and it raises no note."""
+
+    symmetry = _cad_symmetry({"max_residual_step_units": 0.4})
+    for verdict in symmetry["planes"].values():
+        del verdict["quiet_residual_step_units"]
+    record = _cad_record(symmetry)
+    assert "quiet_residual_mm" not in record["planes"]["x0"]
+    assert record["findings"] == []
+
+
+def _glitched_box(path: Path) -> None:
+    # A solid box 0.4 mm longer on +x than on -x (a CAD glitch): about 0.24 %
+    # of its 165 mm diagonal, above the old 0.05 %, within the 1 % slack.
+    from test_cadlink_domain_automatic import _box
+
+    _box(path, x=(-60.0, 60.4), discs=[(0.0, 0.0, 10.0)], solid=True)
+
+
+def test_a_glitched_cad_return_is_cut_and_its_card_says_the_residual(tmp_path: Path) -> None:
+    pytest.importorskip("gmsh")
+    from test_cadlink_domain_automatic import _bundle, _faces_near, _ingest
+
+    record = _ingest(_bundle(tmp_path, "glitched", _glitched_box, _faces_near((0.0, 0.0, 0.0))),
+                     tmp_path / "data")
+    decision = record["domain_decision"]
+    assert decision["solver_domain"]["planes"] == ["x0", "y0"]
+    x0 = decision["planes"]["x0"]
+    assert x0["geometry"] == "accepted" and x0["used"] is True
+    assert x0["quiet_residual_mm"] < x0["max_residual_mm"] < x0["tolerance_mm"]
+    assert x0["max_residual_mm"] == pytest.approx(0.4, abs=0.01)
+    notes = [item for item in record["findings"] if item["kind"] == dr.APPROXIMATE_PLANE_KIND]
+    assert len(notes) == 1 and notes[0]["blocking"] is False
+    assert notes[0]["approximate_planes"] == ["x0"]
+    assert "left/right (x = 0) to within 0.4 mm" in notes[0]["detail"]
+    assert notes[0] == {"id": notes[0]["id"], **decision["findings"][0]}

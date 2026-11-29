@@ -54,6 +54,8 @@ const FINDING_TITLE: Record<string, string> = {
   'symmetry-cut-unverified': 'WG could not reduce this model any further',
   // Its detail names the plane lost and why (``domain_record.lost_plane_finding``).
   'symmetry-plane-lost': 'WG solves this model with less symmetry than expected',
+  // Its detail names the plane and the residual (``domain_record.approximate_plane_finding``).
+  'symmetry-approximate': 'This model is mirrored within the CAD tolerance',
 };
 
 export function findingName(finding: CadReturnFinding): string {

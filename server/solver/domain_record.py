@@ -24,7 +24,9 @@ domain in the same record:
 ``findings``
     A non-blocking ``symmetry-plane-lost`` finding when the solve keeps fewer
     planes than expected for a reason the user did not choose, saying in
-    plain words which plane was lost and why.
+    plain words which plane was lost and why; and a non-blocking
+    ``symmetry-approximate`` finding when a CAD plane the solve mirrors passed
+    only because of the CAD mirror slack, with the measured residual.
 
 A CAD return seals this record in its ingestion record (it extends
 ``cad-domain-decision-v1``, whose fields stay as they were, so its readers
@@ -66,7 +68,8 @@ GEOMETRY_NOT_TESTED = "not-tested"
 GEOMETRY_DECLARED = "declared"
 
 #: The design check (``server/solver/symmetry.py``, 2e-4 of the size) and the
-#: CAD check (the mesher's OCC sampling, 5e-4: fitted surfaces).
+#: CAD check (the mesher's OCC sampling, ``hornlab_mesher.symmetry.TOLERANCES``
+#: ``["fitted"]``: 1e-2 of the size since 29 Nov 2026, 5e-4 before).
 TOLERANCE_EXACT = "exact"
 TOLERANCE_FITTED = "fitted"
 
@@ -95,6 +98,7 @@ EXPECTED_BY_GEOMETRY = "geometry"
 EXPECTED_BY_DECLARATION = "declaration"
 
 LOST_PLANE_KIND = "symmetry-plane-lost"
+APPROXIMATE_PLANE_KIND = "symmetry-approximate"
 
 _FRACTION_WORDS = {"full": "the whole model", "half": "a half", "quarter": "a quarter"}
 #: The planes in the user's words (decision 6's "top/bottom mirror").
@@ -140,6 +144,7 @@ def plane_entry(
     dropped_with: Iterable[str] = (),
     role_mismatches: int | None = None,
     feature_mismatches: int | None = None,
+    quiet_residual_mm: float | None = None,
 ) -> dict[str, Any]:
     """One plane's verdict and evidence.
 
@@ -148,12 +153,16 @@ def plane_entry(
     ``role_mismatches`` counts mirrored samples that land on a surface of
     another role (a driver mirrored onto a wall); ``feature_mismatches``
     (only when the mirror test checked small features) counts samples of a
-    one-sided small hole, boss or sharp edge; ``detail`` is the raw
-    evidence, for developers, never a user's sentence.
+    one-sided small hole, boss or sharp edge; ``quiet_residual_mm`` (only
+    for a CAD verdict that carries it) is the residual up to which the plane
+    passes without a note; ``detail`` is the raw evidence, for developers,
+    never a user's sentence.
     """
 
     features = {} if feature_mismatches is None else {
         "feature_mismatches": _count(feature_mismatches)}
+    if quiet_residual_mm is not None:
+        features["quiet_residual_mm"] = _number(quiet_residual_mm)
     return {
         "geometry": geometry,
         "used": bool(used),
@@ -250,8 +259,11 @@ def decision_record(
             "expected": dict(expected) if expected is not None else None,
         }
     )
-    finding = lost_plane_finding(record)
-    record["findings"] = [finding] if finding is not None else []
+    record["findings"] = [
+        finding
+        for finding in (lost_plane_finding(record), approximate_plane_finding(record))
+        if finding is not None
+    ]
     return record
 
 
@@ -356,6 +368,8 @@ def _verdict_evidence(verdict: Mapping[str, Any]) -> dict[str, Any]:
         "role_mismatches": verdict.get("role_mismatches"),
         **({"feature_mismatches": verdict["feature_mismatches"]}
            if verdict.get("feature_mismatches") is not None else {}),
+        **({"quiet_residual_mm": verdict["quiet_residual_step_units"]}
+           if verdict.get("quiet_residual_step_units") is not None else {}),
     }
 
 
@@ -744,6 +758,50 @@ def lost_plane_finding(record: Mapping[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def approximate_plane_finding(record: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The calm note for CAD planes mirrored on the CAD slack, or None.
+
+    A plane the solve mirrors whose measured residual is above the residual
+    it may pass with quietly (``quiet_residual_mm``, the CAD tolerance before
+    29 Nov 2026) was accepted only because the CAD mirror tolerance is wide
+    geometric slack. It is solved as it is -- the kept positive side mirrored
+    exactly -- and this says so, with the measured residual. Never blocking.
+    """
+
+    planes = record.get("planes")
+    planes = planes if isinstance(planes, Mapping) else {}
+    noted: dict[str, float] = {}
+    tolerances: list[float] = []
+    for plane in ordered_planes(planes):
+        entry = planes[plane]
+        if not (isinstance(entry, Mapping) and entry.get("used")
+                and entry.get("geometry") == GEOMETRY_ACCEPTED):
+            continue
+        residual = _number(entry.get("max_residual_mm"))
+        quiet = _number(entry.get("quiet_residual_mm"))
+        if residual is not None and quiet is not None and residual > quiet:
+            noted[plane] = residual
+            tolerance = _number(entry.get("tolerance_mm"))
+            if tolerance is not None:
+                tolerances.append(tolerance)
+    if not noted:
+        return None
+    within = " and ".join(
+        f"{_MIRROR_WORDS[plane]} to within {_mm(residual)}" for plane, residual in noted.items()
+    )
+    allows = f" (WG allows up to {_mm(max(tolerances))} for a model from CAD)" if tolerances else ""
+    return {
+        "kind": APPROXIMATE_PLANE_KIND,
+        "blocking": False,
+        "approximate_planes": list(noted),
+        "max_residual_mm": {plane: residual for plane, residual in noted.items()},
+        "detail": (
+            f"The model mirrors {within}, not exactly{allows}. WG keeps its positive side "
+            "and mirrors that exactly."
+        ),
+    }
+
+
 def _number(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -765,12 +823,14 @@ def _mm(value: Any) -> str:
 
 
 __all__ = [
+    "APPROXIMATE_PLANE_KIND",
     "CAD_V1_CONTRACT",
     "CONTRACT",
     "CONTRACTS",
     "LOST_PLANE_KIND",
     "RECORD_FIELDS",
     "SILENT_LOSSES",
+    "approximate_plane_finding",
     "cad_plane_entries",
     "decision_record",
     "design_assembly_decision",

@@ -17,6 +17,26 @@ if TYPE_CHECKING:
 
 # A cut optimisation bound, independent of import and solver admission limits.
 MAX_FILE_CUT_TRIANGLES = 5_000
+#: The mirror tolerance these historical cuts were made with (5e-4 of the
+#: diagonal, the CAD tolerance before 29 Nov 2026). Only old packages reach
+#: this adapter, and they must reproduce their own report and bytes, so the
+#: live CAD tolerance (1 %) does not apply here.
+HISTORICAL_FILE_CUT_TOLERANCE_REL = 5.0e-4
+#: Report keys the shared cutter added after these packages were made.
+_LATER_REPORT_KEYS = frozenset({"cut_band_step_units"})
+_LATER_VERDICT_KEYS = frozenset({"quiet_residual_step_units"})
+
+
+def _historical_report(report: Mapping[str, Any]) -> dict[str, Any]:
+    """The cutter's report as the packages' build wrote it."""
+    kept = {key: value for key, value in report.items() if key not in _LATER_REPORT_KEYS}
+    if isinstance(kept.get("planes"), Mapping):
+        kept["planes"] = {
+            plane: {key: value for key, value in verdict.items() if key not in _LATER_VERDICT_KEYS}
+            if isinstance(verdict, Mapping) else verdict
+            for plane, verdict in kept["planes"].items()
+        }
+    return kept
 
 
 def file_cut_limit_note(input_triangle_count: int) -> str | None:
@@ -47,8 +67,9 @@ def cut_file_mesh(
     try:
         faces, groups = _load_model(mesh, roles)
         try:
-            cut = auto_cut_occ_geometry(groups, planes=planes, triangle_surface_mesh=True)
-            report = dict(cut.report)
+            cut = auto_cut_occ_geometry(groups, planes=planes, triangle_surface_mesh=True,
+                                        tolerance_rel=HISTORICAL_FILE_CUT_TOLERANCE_REL)
+            report = _historical_report(cut.report)
             if not cut.planes:
                 report["note"] = "The mesh or its source groups do not mirror across the requested planes. Export the half or quarter to solve faster."
                 return mesh, report
