@@ -150,13 +150,19 @@ at 0.05 % (`step_prepare.AUTO_CUT_BAND_REL`, reported as `cut_band_step_units`),
 so a plane accepted before is cut exactly as before. A plane accepted with a
 measured residual above 0.05 % of the diagonal (`symmetry.CAD_MIRROR_NOTE_REL`,
 each verdict's `quiet_residual_step_units`) raises a non-blocking
-`symmetry-approximate` note with the residual (below). It also
-refuses a one-sided small feature of any size -- a hole, boss or sharp edge --
-that distance alone would let through, at the same tolerance: a mirrored sample must land on a face
-of its role facing the same way (within 60 degrees, by OCC's normal), and every
-sharp edge (faces meeting at more than 30 degrees, free and non-manifold
-edges) must mirror onto an edge or onto a crease inside a face. Seams and
-splits within one smooth surface are not sharp. A model of solids is cut as its
+`symmetry-approximate` note with the residual (below). At the same tolerance it
+also refuses a one-sided feature clearly apart from other edges and faces -- a
+boss, pocket or hole whose walls face the wrong way, or whose sharp edges mirror
+onto no edge: a mirrored sample must land on a face of its role facing the same
+way (within 60 degrees, by OCC's normal), and every sharp edge (faces meeting at
+more than 30 degrees, free and non-manifold edges) must mirror onto an edge or
+onto a crease inside a face. Seams and splits within one smooth surface are not
+sharp. A small one-sided feature lying within the tolerance of another edge or
+face of the same orientation (for example a 1.2 mm hole about 1 mm from a bend
+on a 970 mm sheet), or a smooth low-slope one, can pass, and its measured
+residual then raises the `symmetry-approximate` note. A source outline (role
+boundary) offset within the tolerance does not refuse a plane either, but is
+measured and raises the same note. A model of solids is cut as its
 solids (`solid_cut`); anything else (an open shell, a solid cut that fails) as
 one shell (`shell_cut`: one OCC boolean whose only argument wraps every face, a
 periodic face OCC loses converted to B-splines alone), and face by face only where
