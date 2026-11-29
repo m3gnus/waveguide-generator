@@ -2019,10 +2019,10 @@ def _ingest_bundle(
         cache_hit = built is not None
         if built is None:
             # Mirror verdicts this geometry already has (any mesh sizes). A
-            # replay under earlier rules tests every plane, as it was built.
+            # replay tests every plane itself.
             verdict_path = _symmetry_verdict_path(
                 imports_root, _symmetry_verdict_key(bundle, manifest, skipped_source_ids, opts))
-            use_store = symmetry_verdict_store and opts.get("replay_symmetry_rules") is None
+            use_store = symmetry_verdict_store
             known_verdicts = _read_symmetry_verdicts(verdict_path) if use_store else {}
             try:
                 # A returned bundle's assembly.step is external CAD, so it is

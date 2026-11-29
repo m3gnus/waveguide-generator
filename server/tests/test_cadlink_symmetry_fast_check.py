@@ -1,5 +1,6 @@
 """Stage 4b in WG: the mesher's fast mirror check, its small-feature check, the
-stage-4 replay rules, and mirror verdicts kept per geometry across mesh sizes."""
+rules the live build records, and mirror verdicts kept per geometry across mesh
+sizes."""
 
 from __future__ import annotations
 
@@ -116,36 +117,14 @@ def test_sizing_only_options_do_not_move_the_verdict_key() -> None:
         bundle, manifest, [], {**base, "surface_groups": [{**group, "selectors": {"a": 2}}]}) != key
 
 
-def test_each_rules_version_has_one_replay_profile() -> None:
-    """The live build and each earlier rules version, as the replay adapter
-    describes them; rules no build wrote are refused."""
+def test_the_live_build_has_one_set_of_rules() -> None:
+    """Packages written today carry the rules and semantics they are built
+    under. No build meshes under earlier rules any more: a package exported
+    under them is checked against the mesh it embeds (``test_mesh_replay``)."""
     from server.cadlink.intake import ingest
-    from server.mesh import replay_profiles as rp
+    from server.mesh import imported
 
-    assert rp.profile_for(None) is rp.LIVE
-    assert (rp.LIVE.rules, rp.LIVE.legacy, rp.LIVE.replay) == (rp.SHELL_CUT_SYMMETRY_RULES, False, False)
-    assert dict(rp.LIVE.auto_cut_options) == {"solid_cut": True, "shell_cut": True}
-    assert rp.replay_symmetry_rules() == {
-        rp.LEGACY_SYMMETRY_RULES, rp.STAGE4_SYMMETRY_RULES, rp.FACE_CUT_SYMMETRY_RULES,
-        rp.SOLID_CUT_SYMMETRY_RULES}
-    legacy = rp.profile_for(rp.LEGACY_SYMMETRY_RULES)
-    assert (legacy.rules, legacy.legacy, dict(legacy.auto_cut_options)) == (None, True, {"fast_check": False})
-    stage4 = rp.profile_for(rp.STAGE4_SYMMETRY_RULES)
-    assert (stage4.rules, stage4.legacy, dict(stage4.auto_cut_options)) == (
-        rp.STAGE4_SYMMETRY_RULES, False, {"fast_check": False})
-    face_cut = rp.profile_for(rp.FACE_CUT_SYMMETRY_RULES)
-    assert dict(face_cut.auto_cut_options) == {"solid_cut": False, "shell_cut": False}
-    solid_cut = rp.profile_for(rp.SOLID_CUT_SYMMETRY_RULES)
-    assert dict(solid_cut.auto_cut_options) == {"solid_cut": True, "shell_cut": False}
-    assert all(rp.profile_for(r).replay for r in rp.replay_symmetry_rules())
-    with pytest.raises(ValueError, match="unknown replay symmetry rules"):
-        rp.profile_for("made-up")
-    # What a package exported under each rules version replays with.
-    assert rp.replay_rules_for_export(None) == rp.LEGACY_SYMMETRY_RULES
-    assert rp.replay_rules_for_export(rp.STAGE4_SYMMETRY_RULES) == rp.STAGE4_SYMMETRY_RULES
-    assert rp.replay_rules_for_export(rp.FACE_CUT_SYMMETRY_RULES) == rp.FACE_CUT_SYMMETRY_RULES
-    assert rp.replay_rules_for_export(rp.SOLID_CUT_SYMMETRY_RULES) == rp.SOLID_CUT_SYMMETRY_RULES
-    assert rp.replay_rules_for_export(rp.SHELL_CUT_SYMMETRY_RULES) is None
+    assert imported.SYMMETRY_RULES == "shared-check-per-plane-v4"
     assert ingest.meshing_semantics()["cut_route"] == "solids-as-solids-v1"
     assert ingest.meshing_semantics()["shell_cut"] == "one-shell-v1"
 
@@ -179,53 +158,6 @@ def test_the_verdict_key_names_the_geometry_and_not_the_sizes() -> None:
         bundle, manifest, [], {"symmetry_mode": "auto", "surface_groups": [{"group_id": "g"}]})
 
 
-def test_a_stage_4_replay_rebuilds_with_every_sample_projected(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import hornlab_mesher
-
-    from server.mesh.imported import build_imported_mesh
-    from server.mesh.replay_profiles import STAGE4_SYMMETRY_RULES
-
-    pytest.importorskip("gmsh")
-    real = hornlab_mesher.auto_cut_occ_geometry
-    calls: list[dict[str, Any]] = []
-
-    def spy(groups: Any, **kwargs: Any) -> Any:
-        calls.append(kwargs)
-        return real(groups, **kwargs)
-
-    monkeypatch.setattr(hornlab_mesher, "auto_cut_occ_geometry", spy)
-    bundle = _horn_bundle(tmp_path, "round")
-    manifest = json.loads((bundle / "wgreturn.json").read_text(encoding="utf-8"))
-    built = _run_in_gmsh_session(
-        build_imported_mesh, bundle / "assembly.step", manifest, _SIZES,
-        options={"symmetry_mode": "auto", "replay_symmetry_rules": STAGE4_SYMMETRY_RULES},
-        include_viewport_mesh=False,
-        known_symmetry_verdicts={"[]": {"x0": {"accepted": False}}},
-    )
-    assert calls and all(call.get("fast_check") is False for call in calls)
-    assert built["symmetry"]["symmetry_rules"] == STAGE4_SYMMETRY_RULES
-    # A replay tests every plane itself, and keeps no verdict for the cache.
-    assert "reused_verdict_planes" not in built["symmetry"]
-    assert "symmetry_verdict_cache" not in built
-    assert "feature_mismatches" not in built["symmetry"]["planes"]["x0"]
-
-
-def test_an_unknown_replay_rule_is_refused(tmp_path: Path) -> None:
-    from server.mesh.imported import ImportedMeshError, build_imported_mesh
-
-    pytest.importorskip("gmsh")
-    bundle = _horn_bundle(tmp_path, "round")
-    manifest = json.loads((bundle / "wgreturn.json").read_text(encoding="utf-8"))
-    with pytest.raises(ImportedMeshError, match="unknown replay symmetry rules"):
-        _run_in_gmsh_session(
-            build_imported_mesh, bundle / "assembly.step", manifest, _SIZES,
-            options={"symmetry_mode": "auto", "replay_symmetry_rules": "made-up"},
-            include_viewport_mesh=False,
-        )
-
-
 def test_a_plane_lost_to_a_one_sided_small_feature_says_so() -> None:
     from server.solver.domain_record import _plane_loss, cad_plane_entries
 
@@ -253,8 +185,7 @@ def test_the_live_build_asks_for_the_solid_and_shell_cuts(
 
     import hornlab_mesher
 
-    from server.mesh.imported import build_imported_mesh
-    from server.mesh.replay_profiles import LIVE
+    from server.mesh.imported import SYMMETRY_RULES, build_imported_mesh
 
     pytest.importorskip("gmsh")
     real = hornlab_mesher.auto_cut_occ_geometry
@@ -274,64 +205,4 @@ def test_the_live_build_asks_for_the_solid_and_shell_cuts(
     assert calls and all(call.get("solid_cut") is True and call.get("shell_cut") is True
                          for call in calls)
     assert built["symmetry"]["cut"]["route"] == "solids"
-    assert built["symmetry"]["symmetry_rules"] == LIVE.rules
-
-
-def test_a_v2_package_replays_with_the_face_cut(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import hornlab_mesher
-
-    from server.mesh.imported import build_imported_mesh
-    from server.mesh.replay_profiles import FACE_CUT_SYMMETRY_RULES
-
-    pytest.importorskip("gmsh")
-    real = hornlab_mesher.auto_cut_occ_geometry
-    calls: list[dict[str, Any]] = []
-
-    def spy(groups: Any, **kwargs: Any) -> Any:
-        calls.append(kwargs)
-        return real(groups, **kwargs)
-
-    monkeypatch.setattr(hornlab_mesher, "auto_cut_occ_geometry", spy)
-    bundle = _horn_bundle(tmp_path, "round")
-    manifest = json.loads((bundle / "wgreturn.json").read_text(encoding="utf-8"))
-    built = _run_in_gmsh_session(
-        build_imported_mesh, bundle / "assembly.step", manifest, _SIZES,
-        options={"symmetry_mode": "auto", "replay_symmetry_rules": FACE_CUT_SYMMETRY_RULES},
-        include_viewport_mesh=False,
-    )
-    assert calls and all(call.get("solid_cut") is False and call.get("shell_cut") is False
-                         and call.get("fast_check", True) for call in calls)
-    assert built["symmetry"]["symmetry_rules"] == FACE_CUT_SYMMETRY_RULES
-    assert built["symmetry"]["cut"]["route"] == "faces"
-
-
-def test_a_v3_package_replays_with_the_solid_cut_and_no_shell_cut(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import hornlab_mesher
-
-    from server.mesh.imported import build_imported_mesh
-    from server.mesh.replay_profiles import SOLID_CUT_SYMMETRY_RULES
-
-    pytest.importorskip("gmsh")
-    real = hornlab_mesher.auto_cut_occ_geometry
-    calls: list[dict[str, Any]] = []
-
-    def spy(groups: Any, **kwargs: Any) -> Any:
-        calls.append(kwargs)
-        return real(groups, **kwargs)
-
-    monkeypatch.setattr(hornlab_mesher, "auto_cut_occ_geometry", spy)
-    bundle = _horn_bundle(tmp_path, "round")
-    manifest = json.loads((bundle / "wgreturn.json").read_text(encoding="utf-8"))
-    built = _run_in_gmsh_session(
-        build_imported_mesh, bundle / "assembly.step", manifest, _SIZES,
-        options={"symmetry_mode": "auto", "replay_symmetry_rules": SOLID_CUT_SYMMETRY_RULES},
-        include_viewport_mesh=False,
-    )
-    assert calls and all(call.get("solid_cut") is True and call.get("shell_cut") is False
-                         for call in calls)
-    assert built["symmetry"]["symmetry_rules"] == SOLID_CUT_SYMMETRY_RULES
-    assert built["symmetry"]["cut"]["route"] == "solids"
+    assert built["symmetry"]["symmetry_rules"] == SYMMETRY_RULES

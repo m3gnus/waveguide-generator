@@ -148,12 +148,18 @@ Verdicts are kept per normalised geometry, not per mesh size
 re-mesh at new sizes does not test again; the record is the same either way
 (only a plane this build already used reads as reused, and the check counts
 stay out of it), and a replay neither reads nor writes the store. Records
-carry `symmetry_rules` `shared-check-per-plane-v4` (a string no build wrote before stage 4c;
-the 4b crossing-faces switch that would have used it never shipped). How each earlier version
-built (`pre-shared-check`, `v1`'s exact test, `v2`'s face cut, `v3`'s solid cut
-with the face-by-face fallback) lives in one place,
-`server/mesh/replay_profiles.py`; a replay of a package exported under one of
-them rebuilds with that profile, and the live build has no version branches.
+carry `symmetry_rules` `shared-check-per-plane-v4` (`imported.SYMMETRY_RULES`; a string no
+build wrote before stage 4c, the 4b crossing-faces switch that would have used it never
+shipped). The build has one set of rules and no version branches. Records built before
+carry no rules (before the shared check) or `shared-check-per-plane-v1`..`v3`; a CAD
+replay package exported under them is checked against the mesh it embeds, never rebuilt
+under those rules (`server/jobs/mesh_replay.py`): this build prepares its originals, and
+must give exactly the embedded mesh, the same interpretation and the same symmetry
+decision (`mesh_replay.SYMMETRY_DECISION_FIELDS`: mode, domain, cut, declared and
+reflected planes), while the package's own solve identity must be the one its symmetry
+report gives that record. The candidates and mirror evidence its rules gathered are
+theirs and are not compared. A package this build's rules exported is compared whole,
+as before.
 
 A rejected **auto-cut** gives up WG's own cuts one plane at a time, because
 the whole model is in the STEP (`imported.degrade_wg_cut_candidates`): a

@@ -69,6 +69,31 @@ def rehash(package):
     ))
 
 
+def package_solve_identity(package):
+    """The solve identity a CAD package's own fields give its embedded mesh."""
+    from server.mesh.prepared_record import solve_model_sha256
+
+    interpretation = package['interpretation']
+    return solve_model_sha256({
+        'mesh_content_sha256': _digest(package['solver_msh_text']),
+        **{key: interpretation[key] for key in (
+            'normalisation', 'symmetry', 'domain_interpretation', 'source_tags', 'tag_map', 'identity')},
+    })
+
+
+def as_exported_under(package, rules, **symmetry):
+    """``package`` as a build under earlier symmetry ``rules`` sealed it."""
+    earlier = deepcopy(package)
+    earlier['interpretation']['symmetry'].update(symmetry)
+    if rules is None:
+        earlier['interpretation']['symmetry'].pop('symmetry_rules')
+    else:
+        earlier['interpretation']['symmetry']['symmetry_rules'] = rules
+    earlier['solve_model_sha256'] = package_solve_identity(earlier)
+    rehash(earlier)
+    return earlier
+
+
 def test_package_rehydrates_idempotently_in_fresh_workspace_and_uses_ordinary_solve(tmp_path):
     async def scenario():
         app, store, runtime, engine = app_for(tmp_path / "origin")
@@ -457,6 +482,57 @@ def test_cad_reduced_replay_rebuilds_originals_offline_and_solves_exactly(tmp_pa
         finally:
             await runtime.shutdown()
             store.close()
+        # A package exported under earlier symmetry rules is checked against
+        # the mesh it embeds, never rebuilt under those rules: this build
+        # prepares the originals, and the embedded mesh, the interpretation and
+        # the symmetry decision must be what it makes. The evidence those
+        # rules gathered is theirs, bound only by the package's solve identity.
+        from server.jobs.mesh_replay import SYMMETRY_DECISION_FIELDS
+        from server.mesh.imported import SYMMETRY_RULES
+        from server.mesh.prepared_record import solve_model_sha256
+
+        app, store, runtime, engine = app_for(tmp_path / 'fresh-earlier')
+        try:
+            for rules in (None, 'shared-check-per-plane-v1', 'shared-check-per-plane-v3'):
+                older = as_exported_under(package, rules, candidate_planes=['x0', 'y0'], sample_points=1)
+                assert older['solve_model_sha256'] != package['solve_model_sha256']
+                opened_older = await call(app, 'POST', '/api/mesh-replay', older)
+                assert opened_older['record']['msh_text'] == package['solver_msh_text']
+                assert opened_older['record']['symmetry']['symmetry_rules'] == SYMMETRY_RULES
+                assert solve_model_sha256({**opened_older['record'], 'symmetry': older['interpretation']['symmetry']}) \
+                    == older['solve_model_sha256']
+                assert len(store.ingest_records()) == 1
+            assert runtime.store.list_jobs()[1] == 0
+            # Its decision, its embedded mesh and its own seal are checked.
+            mesh = package['solver_msh_text']
+            symmetry = package['interpretation']['symmetry']
+            assert symmetry['reflected_planes'] == [] and 'z0' not in symmetry['cut_planes']
+            refused = [
+                as_exported_under(package, None, domain_planes=symmetry['domain_planes'][:-1]),
+                as_exported_under(package, None, reflected_planes=['y0']),
+                as_exported_under(package, None, cut_planes=[*symmetry['cut_planes'], 'z0']),
+            ]
+            moved = deepcopy(package)
+            moved['solver_msh_text'] = mesh.replace('$EndNodes', '$EndNodes\n', 1)
+            moved['solver_sha256'] = _digest(moved['solver_msh_text'])
+            refused.append(as_exported_under(moved, None))
+            unsealed = as_exported_under(package, None)
+            unsealed['interpretation']['symmetry']['sample_points'] = 1
+            rehash(unsealed)
+            refused.append(unsealed)
+            tags = as_exported_under(package, None)
+            tags['interpretation']['source_tags'] = {'source-hf': 102}
+            tags['solve_model_sha256'] = package_solve_identity(tags)
+            rehash(tags)
+            refused.append(tags)
+            for wrong in refused:
+                assert set(SYMMETRY_DECISION_FIELDS) <= set(wrong['interpretation']['symmetry'])
+                failure = await call(app, 'POST', '/api/mesh-replay', wrong, expected=422)
+                assert 'cannot reconstruct' in failure['detail']
+            assert len(store.ingest_records()) == 1
+        finally:
+            await runtime.shutdown()
+            store.close()
         app, store, runtime, engine = app_for(tmp_path / 'fresh')
         try:
             accepted = await call(app, 'POST', '/api/solve', opened['request'])
@@ -487,26 +563,31 @@ def test_typed_surface_replay_refuses_all_retained_fem_evidence(field, value):
 CAD_HALF_68BDC4662_PLATFORM = 'Darwin-arm64'
 
 
-def test_a_cad_replay_exported_before_the_shared_reduced_mesh_check_still_opens(tmp_path, monkeypatch):
+def test_a_cad_replay_exported_before_the_shared_reduced_mesh_check_opens_on_its_embedded_mesh(tmp_path, monkeypatch):
     """A package from 68bdc4662 (declared planes among the cut candidates, all-or-nothing fallback).
 
     Its declared y0 half had WG cut x0 under the earlier symmetry rules. It
-    carries no ``symmetry_rules``, so it is rebuilt under those rules, and its
-    mesh, symmetry report and solve identity compare equal.
+    carries no ``symmetry_rules``, so it is checked against the mesh it
+    embeds: this build prepares the originals under its own rules, which must
+    give that mesh and make the same symmetry decision, and the package's own
+    solve identity must be the one its symmetry report gives that record.
 
-    A CAD replay is rebuilt by OpenCASCADE and Gmsh, so the exact comparison
-    holds only on the platform that exported the package. Everywhere the
-    rebuild must make the earlier rules' symmetry decisions; this build's
-    rules would leave the declared y0 out of the cut candidates.
+    The symmetry decision is portable and checked everywhere. The mesh bytes
+    are OpenCASCADE's and Gmsh's, so they compare equal only on the platform
+    that exported the package (``server/tests/_frozen_bytes.py``).
     """
 
     pytest.importorskip('gmsh')
     from server.jobs import mesh_replay
+    from server.jobs.mesh_replay import SYMMETRY_DECISION_FIELDS
+    from server.mesh.imported import SYMMETRY_RULES
+    from server.mesh.prepared_record import solve_model_sha256
     from server.tests._frozen_bytes import off_frozen_platform
 
     raw = (Path(__file__).parent / 'fixtures/mesh_replay/cad-half-68bdc4662.wgreplay').read_bytes()
     package = json.loads(raw)
     assert 'symmetry_rules' not in package['interpretation']['symmetry']
+    assert package_solve_identity(package) == package['solve_model_sha256']
     rebuilt = []
     ingest = mesh_replay.ingest_bundle
 
@@ -518,31 +599,32 @@ def test_a_cad_replay_exported_before_the_shared_reduced_mesh_check_still_opens(
 
     monkeypatch.setattr(mesh_replay, 'ingest_bundle', observed_ingest)
 
-    def decisions(symmetry):
-        return {
-            **{key: symmetry.get(key) for key in (
-                'mode', 'requested_mode', 'candidate_planes', 'cut_planes', 'declared_cut_planes',
-                'domain_planes', 'reflected_planes', 'symmetry_rules')},
-            'cut': symmetry['cut']['planes'],
-            'accepted': {plane: entry['accepted'] for plane, entry in symmetry['planes'].items()},
-        }
+    def decision(symmetry):
+        return {key: symmetry.get(key) for key in SYMMETRY_DECISION_FIELDS}
 
     async def scenario():
         app, store, runtime, _engine = app_for(tmp_path)
         try:
+            status, raw_response = await _request(app, 'POST', '/api/mesh-replay', body=package)
+            # Prepared by this build's rules, not the exporting build's.
+            assert rebuilt[0]['symmetry']['symmetry_rules'] == SYMMETRY_RULES
+            assert decision(rebuilt[0]['symmetry']) == decision(package['interpretation']['symmetry'])
+            assert decision(package['interpretation']['symmetry'])['domain_planes'] == ['x0', 'y0']
             elsewhere = off_frozen_platform(CAD_HALF_68BDC4662_PLATFORM)
             if elsewhere:
-                status, raw_response = await _request(app, 'POST', '/api/mesh-replay', body=package)
                 assert status == 200 or (status == 422 and b'cannot reconstruct' in raw_response), (status, raw_response)
-                assert decisions(rebuilt[0]['symmetry']) == decisions(package['interpretation']['symmetry'])
                 return elsewhere
-            opened = await call(app, 'POST', '/api/mesh-replay', package)
-            assert decisions(rebuilt[0]['symmetry']) == decisions(package['interpretation']['symmetry'])
-            assert opened['record']['symmetry'] == package['interpretation']['symmetry']
-            assert opened['record']['solve_model_sha256'] == package['solve_model_sha256']
-            assert opened['record']['symmetry']['domain_planes'] == ['x0', 'y0']
-            # A package this build exports carries the rules, and opens as built.
+            assert status == 200, raw_response
+            opened = json.loads(raw_response)
+            record = opened['record']
+            assert record['msh_text'] == package['solver_msh_text']
+            assert mesh_replay.read_verified_import_mesh(record) == package['solver_msh_text']
+            assert decision(record['symmetry']) == decision(package['interpretation']['symmetry'])
+            assert solve_model_sha256({**record, 'symmetry': package['interpretation']['symmetry']}) \
+                == package['solve_model_sha256']
+            assert opened['request']['geometry']['ingest_id'] == record['ingest_id']
             assert await call(app, 'POST', '/api/mesh-replay', package) == opened
+            assert len(store.ingest_records()) == 1
         finally:
             await runtime.shutdown()
             store.close()

@@ -48,7 +48,6 @@ from server.mesh.builder import (
 )
 from server.mesh.cache import SolverMeshArtifactCache
 from server.mesh.gmsh22 import read_msh
-from server.mesh import replay_profiles
 from server.mesh.integrity import (
     mesh_element_quality_report,
     mesh_integrity_report,
@@ -73,6 +72,15 @@ def measure_surface_deviation(gmsh: Any, **kwargs: Any) -> dict[str, Any]:
 
 
 TAG_NAMESPACE = "wg-import-v1"
+#: The symmetry rules this build meshes under, recorded on every record
+#: (``symmetry["symmetry_rules"]``) and so in every CAD replay package: the
+#: shared reduced-mesh check and per-plane degrade, the fast mirror check with
+#: its one-sided small-feature check, solids cut as solids and anything else
+#: as one shell, the face-by-face cut only as a checked last resort (stage 4c).
+#: Records built before carry no rules or ``shared-check-per-plane-v1``..``v3``;
+#: a replay of their packages is checked against the mesh it embeds
+#: (``server/jobs/mesh_replay.py``), never rebuilt under those rules.
+SYMMETRY_RULES = "shared-check-per-plane-v4"
 
 
 def parse_source_physical_name(
@@ -2819,8 +2827,7 @@ def build_imported_mesh(
     ``known_symmetry_verdicts`` are mirror verdicts an earlier build of this
     very geometry recorded (``result["symmetry_verdict_cache"]``: by healing
     options, then plane), whatever its mesh sizes: the mirror test does not
-    depend on them, so those planes are not tested again. A replay under
-    earlier rules ignores them.
+    depend on them, so those planes are not tested again.
 
     Internal ``options["surface_groups"]`` is an optional list of
     ``{group_id, name, size_mm, selectors, observed}``. Selectors and observed
@@ -2908,25 +2915,13 @@ def build_imported_mesh(
     symmetry_mode = str(options.get("symmetry_mode") or "auto")
     if symmetry_mode not in {"auto", "full"}:
         raise ImportedMeshError("symmetry: symmetryMode must be 'auto' or 'full'")
-    # A portable replay of a package exported before the shared reduced-mesh
-    # check (it carries no ``symmetry_rules``) is rebuilt under that build's
-    # symmetry rules: declared planes still among the cut candidates, and one
-    # fallback to the whole model. Its mesh and record are
-    # then the ones it was exported with (``server/jobs/mesh_replay.py``).
-    # Everything an earlier rules version did differently comes from its
-    # profile (``server/mesh/replay_profiles.py``); the live build has none.
-    try:
-        profile = replay_profiles.profile_for(options.get("replay_symmetry_rules"))
-    except ValueError as exc:
-        raise ImportedMeshError(f"symmetry: {exc}") from None
-    legacy_rules = profile.legacy
     # Mirror verdicts by healing options, then plane: one geometry, one test.
     verdict_cache: dict[tuple[str, ...], dict[str, Any]] = {}
     # (healing, plane) pairs this build has already used: only their reuse is
     # reported, so a build that found its verdicts in the store records
     # exactly what a build that tested them would.
     seen_planes: set[tuple[tuple[str, ...], str]] = set()
-    if known_symmetry_verdicts and not profile.replay:
+    if known_symmetry_verdicts:
         for healing_key, planes in known_symmetry_verdicts.items():
             verdict_cache[symmetry_verdict_healing(healing_key)] = {
                 str(plane): dict(verdict) for plane, verdict in dict(planes).items()
@@ -3650,12 +3645,11 @@ def build_imported_mesh(
             # ``wg_cut_candidates`` is set only by the per-plane degrade in
             # :func:`build_imported_mesh`: the planes WG may still cut after a
             # reduced domain failed (``()`` is none). It narrows, never widens.
-            # A plane the CAD author already cut is never a candidate (a
-            # pre-stage-4 replay keeps testing it, as that build did).
+            # A plane the CAD author already cut is never a candidate.
             base_candidates = tuple(
                 p for p in SUPPORTED_CUT_PLANES
                 if p not in options.get("fem_rejected_symmetry_planes", ())
-                and (legacy_rules or p not in declared_cut_planes)
+                and p not in declared_cut_planes
             ) if symmetry_mode == "auto" else ()
             candidate_planes = tuple(
                 p for p in base_candidates
@@ -3668,12 +3662,9 @@ def build_imported_mesh(
                 cut = auto_cut_occ_geometry(
                     groups,
                     planes=candidate_planes,
-                    **(
-                        {}
-                        if legacy_rules
-                        else {"known_verdicts": {p: known[p] for p in candidate_planes if p in known}}
-                    ),
-                    **profile.auto_cut_options,
+                    known_verdicts={p: known[p] for p in candidate_planes if p in known},
+                    solid_cut=True,
+                    shell_cut=True,
                 )
             except RuntimeError as exc:
                 # The cutter proves the retained portions survive its cut and
@@ -4349,7 +4340,7 @@ def build_imported_mesh(
             if not planned:
                 planned = True
                 first_domain_planes = len(refused_planes) + len(declared)
-                pending = [()] if legacy_rules else degrade_wg_cut_candidates(refused_planes)
+                pending = degrade_wg_cut_candidates(refused_planes)
             continue
         longest_build_s = max(longest_build_s, time.monotonic() - started)
         verification = result.get("symmetry_verification")
@@ -4383,7 +4374,7 @@ def build_imported_mesh(
         if not planned:
             planned = True
             first_domain_planes = len(verification.get("cut_planes") or ())
-            pending = [()] if legacy_rules else degrade_wg_cut_candidates(
+            pending = degrade_wg_cut_candidates(
                 wg_cut, tuple(plane for plane in failed if plane in wg_cut)
             )
         result = None
@@ -4391,11 +4382,10 @@ def build_imported_mesh(
         # Unreachable: the last candidate is always ``()``, which cuts nothing
         # and so can be neither refused by the cutter nor degraded further.
         raise ImportedMeshError("symmetry: no symmetry attempt produced a mesh")
-    if profile.rules is not None:
-        # Which symmetry rules built this record: a replay reads it to tell a
-        # package of this build from one exported before it.
-        result["symmetry"]["symmetry_rules"] = profile.rules
-    if not profile.replay and any(verdict_cache.values()):
+    # Which symmetry rules built this record: a replay reads it to tell a
+    # package of this build from one exported before it.
+    result["symmetry"]["symmetry_rules"] = SYMMETRY_RULES
+    if any(verdict_cache.values()):
         # For the caller's geometry-keyed cache; never part of the record.
         result["symmetry_verdict_cache"] = {
             symmetry_verdict_healing_key(healing): dict(planes)
