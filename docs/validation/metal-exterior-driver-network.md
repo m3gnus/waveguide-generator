@@ -58,13 +58,15 @@ receives the same float32 compiled-system v3 request as BEAT Metal.
 - **Near-field quadrature.** Metal-BEM integrates separated near pairs
   adaptively in float64 (exact inner integrals in real-wavenumber bands);
   touching pairs (shared edge or vertex) use fixed Duffy orders chosen by
-  closeness. BEAT uses fixed rules for separated near pairs. Metal-BEM has no
-  fold test yet: on synthetic fold contacts its fixed orders miss by up to
-  order 1 per pair block (hornlab-metal-bem `docs/near-field-moments.md`,
-  §3). Its advantage is therefore on close parallel walls, not on sharp folds
-  or fins.
+  closeness. BEAT, at its default settings, uses fixed rules for separated
+  near pairs. Since `fb721ba` Metal-BEM applies BEAT's fold test: touching
+  pairs whose faces fold onto each other take exact static inner integrals
+  instead of a fixed Duffy order (hornlab-metal-bem
+  `docs/near-field-moments.md`, §3). Of its golden test pairs, five
+  non-folding contacts of closeness 0.15–0.2 still miss 1e-4 per pair block
+  on Duffy order 10.
 
-## Qualification (26–28 Nov 2026)
+## Qualification (26 Nov – 9 Dec 2026)
 
 **Validated base: hornlab-metal-bem `bc00031`** (multi-source Burton–Miller,
 Taylor-moment cache, exact inner integrals), beat-engine at its WG pin
@@ -73,9 +75,19 @@ Taylor-moment cache, exact inner integrals), beat-engine at its WG pin
 sphere, A, B1, B2, M2 and M3 ran again with Metal-BEM's solver code at
 `bc00031` (from a later commit that changes only tests and documentation): no
 gate outcome changed, and Metal-BEM's results moved by at most 1e-3 (M3 Re Zii)
-and 2e-4 elsewhere. The other cases were not rerun. A pin whose Metal-BEM
-solver code differs from `bc00031` (for example a fold test) needs this
-qualification run again and this record updated in the same pin round.
+and 2e-4 elsewhere. The other cases were not rerun.
+
+**M3 rerun at `bdac407` (9 Dec 2026).** Metal-BEM's solver code at `bdac407`
+is identical to `fb721ba`; the only solver change since `bc00031` is the fold
+test above, which on M3 moves 26 touching pairs to exact statics. WG pins
+`54a9ec9`, an ancestor of `bdac407` with the same solver code (the two later
+commits add tests only). Against the earlier Metal-BEM run of M3 at `d55f6ec`
+(the Taylor-moment cache commit before `bc00031`), Re Zii moved by at most
+2.9e-3 (median 3.8e-4) and motion, current, input impedance, Zii and pressure
+by at most 1.1e-4; no gate outcome changed. The other cases have not been
+rerun on this solver code. A pin whose Metal-BEM solver code differs from
+`bdac407` needs this qualification run again and this record updated in the
+same pin round.
 
 Every engine solved the identical request
 from WG's own builder: BEAT CPU the float64 wire, BEAT Metal and Metal-BEM the
@@ -145,27 +157,70 @@ moving mass stays mass-controlled, so M1 is a parity case, not a loaded one.
 19 mm walls (|Z_rad|/|Z_m| median 2, peak 69), Metal-BEM and BEAT differ by
 up to 17 % (0.95 dB, 8°) in motion, current and input impedance and 7 %
 (0.6 dB, 3°) in pressure, near the horn's resonances, and their radiation
-resistance (Re Zii) differs by factors of 2–6. An energy balance settles which
-is right: the power delivered to the air must equal the power through a far
-sphere. The balance is the ratio of the far-sphere power,
-∫|p|²/(ρc) dS over a 10 m sphere sampled at 84 points (7 polar angles,
-trapezoid rule, × 12 azimuths), to the input power Re(uᴴ Z u) of the driven
-column, at every frequency. At `bc00031` Metal-BEM balances to 0.911–0.996;
-BEAT CPU and BEAT Metal are off by factors of 0.281 to 6.33. (The 26 Nov
-figures, 1.01–1.08 and 0.16–3.5, came from an earlier computation of the
-balance and are superseded.) In the 26 Nov run, raising BEAT's singular-pair
-order from 4 to 12 moved its low-frequency balance toward 1 and at 83–90 Hz
-gave a negative radiation resistance. BEAT's exterior Burton–Miller integrates
-separated near pairs with its fixed 6-point rule, which close parallel walls
-defeat; Metal-BEM integrates them adaptively. M3 therefore records a BEAT
-near-field limitation on close parallel walls, not a Metal-BEM defect. It
-does not show that Metal-BEM is more accurate at sharp folds, where its
-touching pairs use fixed orders (see Known differences).
+resistance (Re Zii) differs by factors of 2–6.
+
+The energy balance checks each solver on its own: the power delivered to the
+air, Re(uᴴ Z u) of the driven column, must equal the power through a far
+sphere, ∫|p|²/(ρc) dS. The far sphere has 4,608 points at 120 m from the
+centre of the model's bounding box: 48 Gauss–Legendre nodes in cos θ times
+96 equally spaced azimuths, exact for |p|² of angular degree below 96. On M3
+and on a quarter sphere this measure agrees to 4 digits with a 480 m sphere,
+a 72 × 144 grid and an exact intensity flux through a sphere just outside the
+model. The measure this record used before (a 10 m sphere sampled at 84
+points: 7 polar angles by the trapezoid rule, × 12 azimuths) reads about
+2.3 % low below 100 Hz (1.7 % at 200 Hz); its figures (Metal-BEM 0.911–0.996
+at `bc00031`, BEAT 0.281–6.33, and the 26 Nov 1.01–1.08 and 0.16–3.5) are
+superseded by these:
+
+| Solver (M3, energy balance on the 120 m sphere) | 20 Hz | 33 Hz | 40 Hz | 45 Hz | 99 Hz | 200 Hz |
+|---|---|---|---|---|---|---|
+| Metal-BEM at `bdac407` (production, float32) | 0.930 | 0.958 | 0.978 | 0.987 | 0.968 | 1.012 |
+| Metal-BEM, float64 assembly and solve (study build) | 0.893 | 0.947 | 0.973 | 0.984 | 0.969 | 1.012 |
+| BEAT CPU, default settings (singular order 4, no near correction; BEAT Metal within 3e-4) | 0.288 | 0.386 | 0.430 | 0.462 | 4.26 | 1.16 |
+| BEAT CPU float64, singular order 12 and 16-term near correction (study configuration) | 1.013 | 1.010 | 1.007 | 1.005 | 0.998 | 1.013 |
+
+Over the 24 swept frequencies (at `bdac407` stored only on the 84-point
+sphere) Metal-BEM's lowest and highest balance fall at 20 and 200 Hz, so it
+spans 0.930–1.012; BEAT CPU at default settings spans 0.288–6.48 (largest at
+90 Hz).
+
+Measured:
+
+- Below about 45 Hz the balance tests Re Zii, not the far field. At 20 Hz
+  Re Zii is about 2e-3 of |Zii|, so a tiny relative error in Z is a large
+  error in Re Zii. At 20 Hz Metal-BEM in float32 and in float64 and BEAT at
+  default settings radiate the same far-field power within 0.6 %, while their
+  Re Zii differ by 4 % (Metal-BEM float32 against float64) and by a factor of
+  3.2 (BEAT default against Metal-BEM).
+- Metal-BEM's shortfall on M3 below 45 Hz is not float32: assembling and
+  solving in float64 makes the 20 Hz balance worse (0.893 against 0.930).
+  BEAT's singular-order-12, near-corrected matrix balances in float64 and
+  still does when rounded once to float32 (1.013 at 20 Hz).
+- BEAT at default settings is far off on M3: it integrates separated near
+  pairs with its fixed 6-point rule, which close parallel walls defeat.
+  Raising only its singular-pair order to 12 (26 Nov run) moved the
+  low-frequency balance toward 1 but gave a negative radiation resistance at
+  83–90 Hz.
+- On smooth sphere meshes (a pulsating sphere, whole, x half and quarter,
+  20–704 Hz) Metal-BEM falls short by a size-dependent amount at 20 Hz:
+  0.984 whole, 0.992 half, 0.996 quarter. This is float32 precision:
+  assembling and solving in float64 brings every sphere and frequency within
+  4e-4 of 1.
+
+Inferred, not yet confirmed: Metal-BEM's M3 shortfall below 45 Hz most likely
+comes from its near and singular-pair integration on the folded thin walls,
+since only BEAT with high-order singular integration and the near correction
+balances there. No mesh-converged reference exists for M3 yet, so a balance
+near 1 does not prove that solution accurate either. M3 therefore records
+that BEAT's default settings are unfit for close parallel walls and that
+production Metal-BEM is 1.3–7 % short of energy balance on this horn below
+45 Hz; it settles neither solver's motion, current or pressure there, and
+its gate failures stand.
 
 `complex_k` (shift 0.005) is not fit for coupled drivers. On the same
 requests it differs from BEAT by up to 1.7 dB and 12° on the box (A–W), 3.6 dB
 and 21° near the recess resonance (M2), and by tens of dB on the folded horn
-(M3), where Burton–Miller balances energy.
+(M3).
 
 Repeat runs of the same request differ only by float32 GPU summation order
 (at most 2.7e-7). Doubling the drive voltage doubles motion, current and pressure
