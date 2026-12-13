@@ -300,7 +300,12 @@ async def export_wglink(
             operation.attach(response)
     # Startup repairs artifacts only. A live request earns the delivery outcome
     # above before this courtesy focus operation.
-    waiting = await asyncio.to_thread(_handoff_waiting_notice, Path(request.app.state.data_dir))
+    data_dir = Path(request.app.state.data_dir)
+    # Before Fusion is raised or started: a WGLink too old to take the request
+    # is brought to the shipped one while Fusion is still closed, so the start
+    # below loads an add-in that can pick it up.
+    await asyncio.to_thread(_activate_wglink_for_send, data_dir)
+    waiting = await asyncio.to_thread(_handoff_waiting_notice, data_dir)
     if waiting is not None:
         result["cadHandoffWaiting"] = waiting
     # The bundle is already on disk and the response is already earned, so
@@ -311,18 +316,94 @@ async def export_wglink(
     return result
 
 
+def _activate_wglink_for_send(data_dir: Path) -> tuple[str, str] | None:
+    """Count this Send as CAD Link use and run one WGLink activation pass.
+
+    Automatic activation waits for durable CAD Link use, and a Send used to
+    record none. An add-in WG did not install -- copied in by hand, or left by
+    an older WG whose shipped add-in cannot pick up a Send -- therefore stayed
+    in Fusion for good, and every Send ended in "restart Fusion", which could
+    not help. The pass is the one the CAD Link panel's install action runs; it
+    changes nothing while Fusion is open, only records the work as pending.
+    """
+
+    from server.cadlink.fusion.addin_update import refresh_and_log
+    from server.cadlink.usage import read_usage, record_usage
+
+    try:
+        if read_usage(data_dir) is None:
+            record_usage(data_dir, "send-to-cad")
+        return refresh_and_log(data_dir)
+    except Exception:  # noqa: BLE001 - the bundle is published; this is a repair
+        logger.warning("WGLink activation before Send to CAD failed", exc_info=True)
+        return None
+
+
+#: The remedy for each activation verdict, when the add-in that last reported
+#: cannot pick up a Send. ``None``: Fusion is closed and its next start loads an
+#: add-in that can, so there is nothing to tell.
+PICKUP_PENDING_MESSAGE = (
+    "WGLink in Fusion is too old to take this model. Close Fusion so WG can update "
+    "WGLink, then open Fusion and send the model again."
+)
+PICKUP_RESTART_MESSAGE = (
+    "WG has updated WGLink, but Fusion is still running the old one. Restart Fusion, "
+    "then send the model again."
+)
+
+
+def _pickup_remedy(activation: tuple[str, str], fusion_open: bool) -> str | None:
+    from server.cadlink.fusion.addin_update import ACTIVATED_VERDICTS
+
+    verdict, detail = activation
+    if verdict in ACTIVATED_VERDICTS or verdict == "current":
+        return PICKUP_RESTART_MESSAGE if fusion_open else None
+    if verdict == "pending":
+        return PICKUP_PENDING_MESSAGE
+    reason = f" ({detail})" if detail else ""
+    return (
+        f"WGLink in Fusion is too old to take this model, and WG could not update it{reason}. "
+        "Install the add-in from the CAD Link panel, restart Fusion, then send the model again."
+    )
+
+
 def _handoff_waiting_notice(data_dir: Path) -> str | None:
     """The remedy when the add-in Fusion runs is too old to take the handoff.
 
-    The handoff is published anyway: the add-in WG installed takes it once
+    The handoff is published anyway: an add-in that can take it does so once
     Fusion loads it. Until then nothing happens in Fusion, so the user is told
     why rather than left waiting.
+
+    Two kinds of add-in cannot take it: one older than the delivery version,
+    and one with automatic coordination off (the default) from before
+    explicit Send pickup (``wgRequestPickup``), such as the add-ins WG 0.3.5
+    and 0.3.6 shipped. The second reports a current delivery version, so the
+    remedy follows what the latest activation pass (``last_refresh``, the
+    one this Send just ran) did about it.
     """
+
+    from server.cadlink.fusion.addin_update import last_refresh
+
+    from server.cadlink.fusion.fusion_status import (
+        FUSION_CLOSED, OBSERVATION_POLICY_COMMAND, fusion_process_state, last_fusion_heartbeat,
+        observation_policy, wg_request_pickup,
+    )
 
     status = read_fusion_status(
         data_dir, current_design_hash="", current_formula="", design_id=None
     )
-    return ADDIN_OUTDATED_MESSAGE if status.get("state") == "addin_outdated" else None
+    if status.get("state") == "addin_outdated":
+        return ADDIN_OUTDATED_MESSAGE
+    report = last_fusion_heartbeat(data_dir)
+    if (
+        report is None
+        or wg_request_pickup(report) is not None
+        or observation_policy(report) != OBSERVATION_POLICY_COMMAND
+    ):
+        return None
+    refresh = last_refresh() or {}
+    activation = (str(refresh.get("verdict") or ""), str(refresh.get("detail") or ""))
+    return _pickup_remedy(activation, fusion_process_state() != FUSION_CLOSED)
 
 
 def mount_exports(application: FastAPI) -> None:

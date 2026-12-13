@@ -2178,6 +2178,14 @@ ships.
     once Fusion has closed, and the startup pass retries it about once a minute, so it does
     not depend on the CAD Link UI being open. Each start re-checks it once confirmed. When
     WG is not running, nothing is promised.
+  - **Send to CAD.** A Send records CAD Link use (`send-to-cad` in
+    `cadlink-in-use.json`) and runs one activation pass before it raises or starts
+    Fusion, so a stale add-in is replaced while Fusion is still closed rather than loaded
+    again. Before this, a Send recorded no use: a WGLink that WG did not install stayed
+    for good. When the add-in that last reported cannot pick up a Send (coordination off
+    and no `wgRequestPickup`, as in the add-ins WG 0.3.5 and 0.3.6 shipped), the Send's
+    `cadHandoffWaiting` names the remedy that pass leaves: close Fusion (pending),
+    restart Fusion (activated while it was open), or why WG could not update it.
   - **Rollback material.** The managed add-in a replacement displaces is kept, marker and
     all, in `activation/<installation key>/previous/`. A hand-copied add-in is not kept.
   - **Fusion's registry** (`JSLoadedScriptsinfo`) is read, never written. A duplicate

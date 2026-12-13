@@ -11,8 +11,8 @@ from typing import Literal
 from server.platform.json_file import json_bytes, write_json_atomic
 from server.platform.paths import data_paths
 
-UsageReason = Literal["setup-task", "install-action", "addin-delivery"]
-_REASONS = {"setup-task", "install-action", "addin-delivery"}
+UsageReason = Literal["setup-task", "install-action", "addin-delivery", "send-to-cad"]
+_REASONS = {"setup-task", "install-action", "addin-delivery", "send-to-cad"}
 
 
 def usage_path(data_dir: Path) -> Path:

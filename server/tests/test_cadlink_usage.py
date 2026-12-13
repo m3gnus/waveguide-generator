@@ -13,7 +13,7 @@ from server.cadlink.operations import PREPARE_AND_SOLVE, RECEIVE_SNAPSHOT
 from server.cadlink.store import CadLinkStore
 
 
-@pytest.mark.parametrize("reason", ["setup-task", "install-action", "addin-delivery"])
+@pytest.mark.parametrize("reason", ["setup-task", "install-action", "addin-delivery", "send-to-cad"])
 def test_record_survives_restart_and_is_per_data_directory(tmp_path, reason):
     usage.record_usage(tmp_path / "data", reason)
     assert usage.read_usage(tmp_path / "data")["reason"] == reason
