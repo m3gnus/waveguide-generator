@@ -224,7 +224,9 @@ class CadPlan:
 #: * ``detuned_mismatch`` -- the nested reading met the target but the detuned
 #:   cross-check did not (the unconfirmed plan);
 #: * ``search_stalled`` -- the search could refine no further;
-#: * ``budget_exhausted`` -- every attempt ran without a probe passing.
+#: * ``budget_exhausted`` -- every attempt ran without a probe passing;
+#: * ``nested_not_converging`` -- a finer probe's nested reading rose above the
+#:   nested pass it was refining, so that pass bounds nothing.
 CAD_FALLBACK_REASONS = (
     "probe_exception",
     "probe_unsampled",
@@ -236,6 +238,7 @@ CAD_FALLBACK_REASONS = (
     "detuned_mismatch",
     "search_stalled",
     "budget_exhausted",
+    "nested_not_converging",
 )
 
 
@@ -1227,6 +1230,7 @@ def plan_cad_resolution(
     best: CadPlan | None = None
     nested: CadPlan | None = None
     stalled = False
+    not_converging = False
     for _ in range(_CAD_ATTEMPTS):
         probe = _with_resolution(config, resolution)
         try:
@@ -1255,6 +1259,25 @@ def plan_cad_resolution(
         deviation, _, _ = measured
         value = deviation.for_fit("cubic", "cubic")
         chord = max(deviation.angular_linear, deviation.axial_linear)
+        if (
+            best is None
+            and nested is not None
+            and resolution < nested.resolution_mm
+            and deviation.nested_cubic is not None
+            and nested.deviation_mm is not None
+            and deviation.nested_cubic > nested.deviation_mm
+        ):
+            # Refining raised the nested reading. A reading that converges only
+            # falls as the grid refines, so the pass was a lucky sample, not a
+            # bound: on a 1.2 m R-OSSE mouth it read 0.008 mm at 4.5 mm and
+            # 0.014 mm at 2.9 mm. Trusting it wrote a 436 x 700 grid -- a 63 MB
+            # Send to CAD bundle and a solid check of over two minutes -- where
+            # the fixed fallback takes seconds. Nothing finer will be accepted
+            # either (the detuned reading never passed), so stop here and take
+            # the fallback a design with no usable reading gets.
+            nested = None
+            not_converging = True
+            break
         if value <= tolerance_mm and deviation.cubic_estimate_is_valid:
             if best is None or resolution > best.resolution_mm:
                 best = CadPlan(resolution, value, resolved=resolved)
@@ -1306,7 +1329,9 @@ def plan_cad_resolution(
         return best
     # Nothing passed inside the attempt budget. The compromise is reported
     # rather than left to the log.
-    if nested is not None:
+    if not_converging:
+        reason = "nested_not_converging"
+    elif nested is not None:
         reason = "detuned_mismatch"
     else:
         reason = "search_stalled" if stalled else "budget_exhausted"

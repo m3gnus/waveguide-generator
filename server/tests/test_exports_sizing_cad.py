@@ -134,6 +134,51 @@ def test_a_nested_pass_finer_than_the_fallback_keeps_its_reading(
     assert plan.warning is not None and "9.6 mm" in plan.warning
 
 
+def test_a_nested_pass_that_a_finer_probe_reads_worse_is_not_trusted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The live 1.2 m R-OSSE: a lucky nested pass, then a finer probe reads higher.
+
+    The search used to keep the pass and write its grid -- 436 x 700, a 63 MB
+    Send to CAD bundle and over two minutes of solid check. A reading that rises
+    under refinement bounds nothing, so the plan is the fixed fallback, and the
+    search stops instead of probing finer.
+    """
+
+    calls = _measure_with(
+        monkeypatch,
+        _reading(1.44, 0.11),
+        _reading(0.41, 0.034),
+        _reading(0.12, 0.008),
+        _reading(0.23, 0.014),
+        _reading(0.05, 0.001),  # never reached
+    )
+    plan = plan_cad_resolution(_config(), tolerance_mm=0.02)
+    assert len(calls) == 4
+    assert plan.resolution_mm == _FALLBACK_CAD_RESOLUTION_MM
+    assert plan.deviation_mm is None
+    assert plan.resolved is None
+    assert plan.warning is not None and "unverified" in plan.warning
+    assert plan.fallback_reason == "nested_not_converging"
+
+
+def test_a_nested_reading_that_holds_under_refinement_keeps_its_pass(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only a rise distrusts the pass: an equal or falling reading keeps it."""
+
+    _measure_with(
+        monkeypatch,
+        _reading(0.2, 0.2, chord=0.9),
+        _reading(0.2, 0.005),
+        _reading(0.2, 0.004),
+    )
+    plan = plan_cad_resolution(_config(), tolerance_mm=0.02)
+    assert plan.resolution_mm == pytest.approx(9.6)
+    assert plan.deviation_mm == pytest.approx(0.005)
+    assert plan.fallback_reason == "detuned_mismatch"
+
+
 def test_no_passing_reading_at_all_takes_the_fixed_fallback_not_the_floor(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -301,6 +346,7 @@ def test_every_fallback_reason_the_planner_can_give_is_listed() -> None:
                 given |= {f"unmeasurable_{value}" for value in literals(node.args[1])}
     assert {"probe_exception", "probe_unsampled", "unmeasurable", "non_nested_grid",
             "detuned_mismatch", "search_stalled", "budget_exhausted",
+            "nested_not_converging",
             "unmeasurable_axial_not_nested"} <= given
     assert given <= set(sizing.CAD_FALLBACK_REASONS), given - set(sizing.CAD_FALLBACK_REASONS)
 
