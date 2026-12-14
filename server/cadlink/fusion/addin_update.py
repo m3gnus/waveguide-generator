@@ -1190,7 +1190,8 @@ def pickup_remedy(verdict: str, detail: str, fusion_open: bool) -> str | None:
 
     if verdict in ACTIVATED_VERDICTS or verdict == "current":
         return PICKUP_RESTART_MESSAGE if fusion_open else None
-    if verdict in {"pending", "awaiting-startup"}:
+    # No pass recorded yet in this process: a Send with Fusion closed runs one.
+    if verdict in {"", "pending", "awaiting-startup"}:
         return PICKUP_PENDING_MESSAGE
     reason = f" ({detail})" if detail else ""
     if verdict == "external":
@@ -1202,6 +1203,11 @@ def pickup_remedy(verdict: str, detail: str, fusion_open: bool) -> str | None:
         return (
             f"{_PICKUP_TOO_OLD}, and automatic WGLink updates are turned off{reason}. "
             "Turn them back on or install WGLink by hand, restart Fusion, then send again."
+        )
+    if verdict == "superseded":
+        return (
+            f"{_PICKUP_TOO_OLD}, and this WG was updated while it ran, so it leaves WGLink to the "
+            "new one. Quit and reopen WG, then send the model again."
         )
     if verdict in {"failed", "unavailable"}:
         return (

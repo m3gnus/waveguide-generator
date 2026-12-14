@@ -109,7 +109,9 @@ def test_an_addin_without_pickup_gets_a_remedy_that_matches_the_activation(monke
     failed = _notice(monkeypatch, tmp_path, "failed", "AddIns is unreadable")
     assert "WG could not update it (AddIns is unreadable)" in failed
     assert "CAD Link panel" in failed
-    for verdict in ("external", "disabled", "failed", "unsupported", "not-detected"):
+    assert _notice(monkeypatch, tmp_path, "", "") == addin_update.PICKUP_PENDING_MESSAGE
+    assert "Quit and reopen WG" in _notice(monkeypatch, tmp_path, "superseded", "x")
+    for verdict in ("external", "disabled", "failed", "unsupported", "not-detected", "superseded"):
         assert "Restart Fusion to update WGLink" not in _notice(monkeypatch, tmp_path, verdict, "x")
 
 
