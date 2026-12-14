@@ -179,6 +179,25 @@ def test_a_nested_reading_that_holds_under_refinement_keeps_its_pass(
     assert plan.fallback_reason == "detuned_mismatch"
 
 
+def test_a_finer_probe_that_passes_outright_is_kept_though_its_nested_reading_rose(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The rise check distrusts a nested pass, never a probe that passes in full."""
+
+    calls = _measure_with(
+        monkeypatch,
+        _reading(0.2, 0.2, chord=0.9),
+        _reading(0.2, 0.005),
+        _reading(0.015, 0.006),
+    )
+    plan = plan_cad_resolution(_config(), tolerance_mm=0.02)
+    assert len(calls) == 3
+    assert plan.deviation_mm == pytest.approx(0.015)
+    assert plan.resolution_mm < 9.6
+    assert plan.fallback_reason != "nested_not_converging"
+    assert plan.resolved is not None
+
+
 def test_no_passing_reading_at_all_takes_the_fixed_fallback_not_the_floor(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

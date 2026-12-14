@@ -580,6 +580,21 @@ def observation_policy(payload: Mapping[str, Any]) -> str:
     )
 
 
+def addin_cannot_pick_up(payload: Mapping[str, Any] | None) -> bool:
+    """Whether the add-in that sent ``payload`` cannot take a Send to CAD.
+
+    With automatic coordination off it only looks for work when WG asks
+    (``wgRequestPickup``); an add-in from before that request, such as those
+    WG 0.3.5 and 0.3.6 shipped, never does, so a Send waits for good.
+    """
+
+    return (
+        payload is not None
+        and wg_request_pickup(payload) is None
+        and observation_policy(payload) == OBSERVATION_POLICY_COMMAND
+    )
+
+
 def addin_declares_inbox_transfer(payload: Mapping[str, Any]) -> bool:
     """Whether this add-in sends Send and Solve through WG's request inbox.
 
@@ -933,6 +948,7 @@ def read_fusion_status(
 
 
 __all__ = [
+    "addin_cannot_pick_up",
     "ADDIN_OUTDATED_MESSAGE",
     "FUSION_STATUS_FILENAME",
     "FUSION_STATUS_MAX_SKEW",

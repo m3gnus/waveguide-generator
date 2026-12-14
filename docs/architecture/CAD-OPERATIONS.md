@@ -2184,8 +2184,11 @@ ships.
     again. Before this, a Send recorded no use: a WGLink that WG did not install stayed
     for good. When the add-in that last reported cannot pick up a Send (coordination off
     and no `wgRequestPickup`, as in the add-ins WG 0.3.5 and 0.3.6 shipped), the Send's
-    `cadHandoffWaiting` names the remedy that pass leaves: close Fusion (pending),
-    restart Fusion (activated while it was open), or why WG could not update it.
+    `cadHandoffWaiting`, and the waiting operation's message, name the remedy that pass
+    leaves (`addin_update.pickup_remedy`): close Fusion and send again (pending; a Send with
+    Fusion closed runs the pass itself and starts Fusion, while the startup pass does not
+    retry a verdict a Send left), restart Fusion (activated while it was open), or, by
+    verdict, why WG leaves the add-in alone.
   - **Rollback material.** The managed add-in a replacement displaces is kept, marker and
     all, in `activation/<installation key>/previous/`. A hand-copied add-in is not kept.
   - **Fusion's registry** (`JSLoadedScriptsinfo`) is read, never written. A duplicate

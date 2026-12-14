@@ -1259,8 +1259,10 @@ def plan_cad_resolution(
         deviation, _, _ = measured
         value = deviation.for_fit("cubic", "cubic")
         chord = max(deviation.angular_linear, deviation.axial_linear)
+        passes = value <= tolerance_mm and deviation.cubic_estimate_is_valid
         if (
             best is None
+            and not passes
             and nested is not None
             and resolution < nested.resolution_mm
             and deviation.nested_cubic is not None
@@ -1274,11 +1276,12 @@ def plan_cad_resolution(
             # Send to CAD bundle and a solid check of over two minutes -- where
             # the fixed fallback takes seconds. Nothing finer will be accepted
             # either (the detuned reading never passed), so stop here and take
-            # the fallback a design with no usable reading gets.
+            # the fallback a design with no usable reading gets. A finer probe
+            # that passes outright is accepted on its own reading instead.
             nested = None
             not_converging = True
             break
-        if value <= tolerance_mm and deviation.cubic_estimate_is_valid:
+        if passes:
             if best is None or resolution > best.resolution_mm:
                 best = CadPlan(resolution, value, resolved=resolved)
             # Once a probe is accepted, a later unmeasurable one keeps the fixed

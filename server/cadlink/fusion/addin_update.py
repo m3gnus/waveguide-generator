@@ -1167,6 +1167,62 @@ def last_refresh() -> dict[str, Any] | None:
     return None if _report is None else dict(_report)
 
 
+#: The add-in will change once Fusion is closed. A Send with Fusion closed runs
+#: the pass itself and starts Fusion with the new add-in, so that is the remedy:
+#: nothing else is promised to retry a verdict a Send left.
+PICKUP_PENDING_MESSAGE = (
+    "WGLink in Fusion is too old to take this model. Close Fusion, then send the model "
+    "again from WG: WG updates WGLink and starts Fusion with it."
+)
+PICKUP_RESTART_MESSAGE = (
+    "WG has updated WGLink, but Fusion is still running the old one. Restart Fusion, "
+    "then send the model again."
+)
+_PICKUP_TOO_OLD = "WGLink in Fusion is too old to take this model"
+
+
+def pickup_remedy(verdict: str, detail: str, fusion_open: bool) -> str | None:
+    """What the user does when Fusion's add-in cannot take a Send, given ``verdict``.
+
+    None when nothing is needed: WG changed the add-in and Fusion, being
+    closed, loads it when it next starts.
+    """
+
+    if verdict in ACTIVATED_VERDICTS or verdict == "current":
+        return PICKUP_RESTART_MESSAGE if fusion_open else None
+    if verdict in {"pending", "awaiting-startup"}:
+        return PICKUP_PENDING_MESSAGE
+    reason = f" ({detail})" if detail else ""
+    if verdict == "external":
+        return (
+            f"{_PICKUP_TOO_OLD}, and another Waveguide Generator installation owns it{reason}. "
+            "Update WGLink from that installation, or remove its WGLink and send again."
+        )
+    if verdict == "disabled":
+        return (
+            f"{_PICKUP_TOO_OLD}, and automatic WGLink updates are turned off{reason}. "
+            "Turn them back on or install WGLink by hand, restart Fusion, then send again."
+        )
+    if verdict in {"failed", "unavailable"}:
+        return (
+            f"{_PICKUP_TOO_OLD}, and WG could not update it{reason}. Install the add-in from "
+            "the CAD Link panel, restart Fusion, then send the model again."
+        )
+    return (
+        f"{_PICKUP_TOO_OLD}, and WG leaves it alone{reason}. Install the current WGLink in "
+        "Fusion by hand, restart Fusion, then send the model again."
+    )
+
+
+def last_pickup_remedy(fusion_open: bool) -> str | None:
+    """``pickup_remedy`` for the verdict this process last reached."""
+
+    report = last_refresh() or {}
+    return pickup_remedy(
+        str(report.get("verdict") or ""), str(report.get("detail") or ""), fusion_open
+    )
+
+
 async def _activate_after_confirmed_start() -> None:
     """The startup pass: wait until this start is confirmed, then run.
 
@@ -1290,6 +1346,8 @@ async def shutdown_addin_refresh() -> None:
 
 __all__ = [
     "ACTIVATED_VERDICTS",
+    "PICKUP_PENDING_MESSAGE",
+    "PICKUP_RESTART_MESSAGE",
     "Activation",
     "REGISTRATION_PROBLEMS",
     "activate_wglink",
@@ -1297,9 +1355,11 @@ __all__ = [
     "build_identity",
     "fusion_registration",
     "installed_commit",
+    "last_pickup_remedy",
     "last_refresh",
     "loaded_addin_identity",
     "pending_path",
+    "pickup_remedy",
     "pinned_commit",
     "poll_activation",
     "read_pending",

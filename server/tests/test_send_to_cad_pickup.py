@@ -179,7 +179,7 @@ def test_last_report_distinguishes_missing_pickup_capability_from_silence(monkey
                                 process_running=False)
     assert status['wgRequestPickup'] == (1 if pickup else None)
     message = _operation(state)['message']
-    assert ('Install the updated' in message) is (not pickup)
+    assert ('WGLink in Fusion is too old to take this model' in message) is (not pickup)
     assert ('Waiting for Fusion' in message) is pickup
 
 

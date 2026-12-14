@@ -339,34 +339,6 @@ def _activate_wglink_for_send(data_dir: Path) -> tuple[str, str] | None:
         return None
 
 
-#: The remedy for each activation verdict, when the add-in that last reported
-#: cannot pick up a Send. ``None``: Fusion is closed and its next start loads an
-#: add-in that can, so there is nothing to tell.
-PICKUP_PENDING_MESSAGE = (
-    "WGLink in Fusion is too old to take this model. Close Fusion so WG can update "
-    "WGLink, then open Fusion and send the model again."
-)
-PICKUP_RESTART_MESSAGE = (
-    "WG has updated WGLink, but Fusion is still running the old one. Restart Fusion, "
-    "then send the model again."
-)
-
-
-def _pickup_remedy(activation: tuple[str, str], fusion_open: bool) -> str | None:
-    from server.cadlink.fusion.addin_update import ACTIVATED_VERDICTS
-
-    verdict, detail = activation
-    if verdict in ACTIVATED_VERDICTS or verdict == "current":
-        return PICKUP_RESTART_MESSAGE if fusion_open else None
-    if verdict == "pending":
-        return PICKUP_PENDING_MESSAGE
-    reason = f" ({detail})" if detail else ""
-    return (
-        f"WGLink in Fusion is too old to take this model, and WG could not update it{reason}. "
-        "Install the add-in from the CAD Link panel, restart Fusion, then send the model again."
-    )
-
-
 def _handoff_waiting_notice(data_dir: Path) -> str | None:
     """The remedy when the add-in Fusion runs is too old to take the handoff.
 
@@ -382,11 +354,9 @@ def _handoff_waiting_notice(data_dir: Path) -> str | None:
     one this Send just ran) did about it.
     """
 
-    from server.cadlink.fusion.addin_update import last_refresh
-
+    from server.cadlink.fusion.addin_update import last_pickup_remedy
     from server.cadlink.fusion.fusion_status import (
-        FUSION_CLOSED, OBSERVATION_POLICY_COMMAND, fusion_process_state, last_fusion_heartbeat,
-        observation_policy, wg_request_pickup,
+        FUSION_CLOSED, addin_cannot_pick_up, fusion_process_state, last_fusion_heartbeat,
     )
 
     status = read_fusion_status(
@@ -394,16 +364,9 @@ def _handoff_waiting_notice(data_dir: Path) -> str | None:
     )
     if status.get("state") == "addin_outdated":
         return ADDIN_OUTDATED_MESSAGE
-    report = last_fusion_heartbeat(data_dir)
-    if (
-        report is None
-        or wg_request_pickup(report) is not None
-        or observation_policy(report) != OBSERVATION_POLICY_COMMAND
-    ):
+    if not addin_cannot_pick_up(last_fusion_heartbeat(data_dir)):
         return None
-    refresh = last_refresh() or {}
-    activation = (str(refresh.get("verdict") or ""), str(refresh.get("detail") or ""))
-    return _pickup_remedy(activation, fusion_process_state() != FUSION_CLOSED)
+    return last_pickup_remedy(fusion_process_state() != FUSION_CLOSED)
 
 
 def mount_exports(application: FastAPI) -> None:

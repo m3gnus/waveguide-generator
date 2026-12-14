@@ -1970,18 +1970,21 @@ def _preparation_context(state: Any, *, workspace_root: Any = _UNRESOLVED) -> Pr
 
 def _fusion_delivery_summary(row: Mapping[str, Any], data_dir: Path,
                              job_store: Any = None) -> dict[str, Any]:
-    from server.cadlink.fusion.fusion_status import last_fusion_heartbeat, observation_policy, wg_request_pickup
+    from server.cadlink.fusion.addin_update import last_pickup_remedy
+    from server.cadlink.fusion.fusion_status import (
+        FUSION_CLOSED, addin_cannot_pick_up, fusion_process_state, last_fusion_heartbeat,
+    )
     summary = operation_summary(row, job_store)
     if summary.get("fusionDelivery") == "waiting":
-        report = last_fusion_heartbeat(data_dir)
-        if report is not None and wg_request_pickup(report) is None and observation_policy(report) == "command":
-            summary["message"] = ("The last reported Fusion add-in cannot pick up Send to CAD requests "
-                                  "with automatic coordination off. Install the updated Fusion add-in "
-                                  "from WG, then restart the add-in in Fusion and send again.")
-        else:
-            summary["message"] = ("Waiting for Fusion to receive this request. Finish any active "
-                                  "Fusion command or edit, then switch to Solid; if it keeps waiting, "
-                                  "start or restart the add-in in Fusion.")
+        remedy = (
+            last_pickup_remedy(fusion_process_state() != FUSION_CLOSED)
+            if addin_cannot_pick_up(last_fusion_heartbeat(data_dir))
+            else None
+        )
+        summary["message"] = remedy or (
+            "Waiting for Fusion to receive this request. Finish any active Fusion command or "
+            "edit, then switch to Solid; if it keeps waiting, start or restart the add-in in Fusion."
+        )
     return summary
 
 

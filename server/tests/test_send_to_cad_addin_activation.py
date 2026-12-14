@@ -92,16 +92,51 @@ def test_the_pass_reaches_a_hand_installed_addin_only_after_a_send(tmp_path):
 def test_an_addin_without_pickup_gets_a_remedy_that_matches_the_activation(monkeypatch, tmp_path):
     _report(tmp_path, pickup=False)
     _fusion(monkeypatch, "running")
-    assert _notice(monkeypatch, tmp_path, "pending", "") == api.PICKUP_PENDING_MESSAGE
-    assert _notice(monkeypatch, tmp_path, "updated", "") == api.PICKUP_RESTART_MESSAGE
-    assert _notice(monkeypatch, tmp_path, "current", "") == api.PICKUP_RESTART_MESSAGE
+    assert _notice(monkeypatch, tmp_path, "pending", "") == addin_update.PICKUP_PENDING_MESSAGE
+    assert _notice(monkeypatch, tmp_path, "awaiting-startup", "") == addin_update.PICKUP_PENDING_MESSAGE
+    assert _notice(monkeypatch, tmp_path, "updated", "") == addin_update.PICKUP_RESTART_MESSAGE
+    assert _notice(monkeypatch, tmp_path, "current", "") == addin_update.PICKUP_RESTART_MESSAGE
     external = _notice(
         monkeypatch, tmp_path, "external",
         "C:\\AddIns\\WGLink is managed by another Waveguide Generator at C:\\Old; left alone",
     )
-    assert external.startswith("WGLink in Fusion is too old to take this model, and WG could not update it (")
-    assert "managed by another Waveguide Generator" in external
-    assert "Restart Fusion to update WGLink" not in external
+    assert "another Waveguide Generator installation owns it (" in external
+    assert "Update WGLink from that installation" in external
+    assert "CAD Link panel" not in external
+    disabled = _notice(monkeypatch, tmp_path, "disabled", "WG2_WGLINK_REFRESH=0")
+    assert "automatic WGLink updates are turned off" in disabled
+    assert "CAD Link panel" not in disabled
+    failed = _notice(monkeypatch, tmp_path, "failed", "AddIns is unreadable")
+    assert "WG could not update it (AddIns is unreadable)" in failed
+    assert "CAD Link panel" in failed
+    for verdict in ("external", "disabled", "failed", "unsupported", "not-detected"):
+        assert "Restart Fusion to update WGLink" not in _notice(monkeypatch, tmp_path, verdict, "x")
+
+
+def test_the_pending_remedy_sends_again_with_fusion_closed(monkeypatch, tmp_path):
+    """Nothing retries a verdict a Send left, so the remedy is the Send itself:
+    with Fusion closed it runs the pass and starts Fusion with the new add-in."""
+
+    _report(tmp_path, pickup=False)
+    _fusion(monkeypatch, "running")
+    remedy = _notice(monkeypatch, tmp_path, "pending", "")
+    assert "Close Fusion, then send the model again from WG" in remedy
+    assert "open Fusion and send" not in remedy
+
+
+def test_a_waiting_operation_names_the_same_remedy_as_the_send(monkeypatch, tmp_path):
+    from server.cadlink import api as cadlink_api
+
+    _report(tmp_path, pickup=False)
+    _fusion(monkeypatch, "running")
+    monkeypatch.setattr(addin_update, "last_refresh", lambda: {"verdict": "pending", "detail": ""})
+    monkeypatch.setattr(cadlink_api, "operation_summary", lambda row, store=None: {"fusionDelivery": "waiting"})
+    summary = cadlink_api._fusion_delivery_summary({}, tmp_path)
+    assert summary["message"] == addin_update.PICKUP_PENDING_MESSAGE == api._handoff_waiting_notice(tmp_path)
+
+    _report(tmp_path, pickup=True)
+    summary = cadlink_api._fusion_delivery_summary({}, tmp_path)
+    assert summary["message"].startswith("Waiting for Fusion to receive this request.")
 
 
 def test_a_closed_fusion_that_now_starts_the_shipped_addin_needs_no_notice(monkeypatch, tmp_path):
