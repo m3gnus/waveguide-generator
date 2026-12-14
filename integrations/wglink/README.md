@@ -110,6 +110,10 @@ The pinned source fits a mirror-symmetric grid's rings through mirrored fit poin
 or half, mirrored; same point count, every corner kept), so the Fusion body keeps the design's
 symmetry on Insert and Update.
 
+The pinned source judges the throat disc at High accuracy rather than by Fusion's low-accuracy
+`face.area`, so Insert no longer refuses a large horn's correct body for a throat face that reads
+a percent or two short.
+
 The current pin is the full commit in [`source.json`](source.json); its `note`
 says what that revision adds. The vendored shared protocol has its own source
 commit and SHA-256 in

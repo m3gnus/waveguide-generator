@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/m3gnus/wglink.git",
-  "commit": "5125f05bf4e96ac3395d4336f926d658caae5728",
+  "commit": "21adad6eccef2899bc0db3014ec2aabc1fb18739",
   "path": "fusion-addins/WGLink/wglink_protocol.py",
   "sha256": "4849eb302874d67daa989c30f9f103bb8d3feb3d21941d4cf6c979fc68d83857",
-  "note": "Vendored byte for byte from source commit 5125f05; bytes unchanged from 986f177."
+  "note": "Vendored byte for byte from source commit 21adad6; bytes unchanged from 986f177."
 }

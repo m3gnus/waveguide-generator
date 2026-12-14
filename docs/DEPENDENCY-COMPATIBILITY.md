@@ -289,3 +289,13 @@ fit (accepted by Magnus, 26 Nov). Ring near-repeats are measured against the rin
 grid that does not mirror gets the same fit points as before. The vendored shared protocol names the
 same commit; its bytes and SHA-256 are unchanged from `986f177`, as are the shared fixtures. The
 paired endpoint oracle keeps its WG capture, add-in capture identity and fixture digests.
+
+WGLink `21adad6eccef2899bc0db3014ec2aabc1fb18739` (add-in 0.3.4) then became the package pin. Insert's throat tag check and
+Send's throat-source match judge a face that reads within 15 % of the throat disc by its area at High
+accuracy (`Design.areaProperties`) instead of `face.area`, Fusion's low-accuracy reading, whose
+error grows with the body. Measured in live Fusion on a 1.2 m R-OSSE horn, the exact 36.79 mm throat
+disc read 1046.99 mm^2 from `face.area` against 1063.31 (1.5 % short, past the 1 % gate), so every
+Insert of that design was refused; at High accuracy it read 1063.30 and the Send applied. Other faces
+keep `face.area`. The vendored shared protocol names the same commit; its bytes and SHA-256 are
+unchanged from `986f177`, as are the shared fixtures. The paired endpoint oracle keeps its WG
+capture, add-in capture identity and fixture digests.
