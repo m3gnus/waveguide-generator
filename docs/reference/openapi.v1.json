@@ -16243,7 +16243,7 @@
   },
   "info": {
     "title": "Waveguide Generator",
-    "version": "0.3.7"
+    "version": "0.3.8"
   },
   "openapi": "3.1.0",
   "paths": {
