@@ -22,8 +22,9 @@ This is not a release announcement or a statement of platform qualification.
   **Scale exactly** or **Resize inputs, keep formulas**.
 - In **Sources and baffle…** (still **Experimental**), wire driver woofers
   together under **Wiring**, in series or parallel, with resistors, inductors
-  and capacitors. Give the HF source or a woofer a **Sketched profile**
-  diaphragm instead of a flat piston or the classic cap.
+  and capacitors. Give a woofer a **Sketched profile** diaphragm, besides
+  **Flat piston** and **ATH cone**, and the HF source a **Sketched** one
+  instead of **Classic**.
 - Choose **Metal-BEM** to solve coupled drivers on exterior models, for CAD
   imports, mesh files and Sources and baffle, on Macs where Metal-BEM is
   available. The per-channel toggle reads **Solve coupled driver**.
