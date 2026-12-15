@@ -156,9 +156,9 @@ This is not a release announcement or a statement of platform qualification.
 - A CAD replay package saved by an earlier version opens only if this version
   rebuilds exactly the mesh it contains. Otherwise WG says so; open it in that
   version or send the model again from CAD.
-- This release has not been checked as an installed app on macOS, Windows or
-  Linux, or end to end in Fusion. That includes the new throat-origin Insert,
-  updating the add-in on Send and **Send to CAD → Stop**.
+- The signed candidate was checked as an installed app on macOS and Windows,
+  including Send to CAD and Solve with live Fusion on the Mac. Linux is covered
+  by automated tests only.
 
 ## Pending and excluded from these notes
 
