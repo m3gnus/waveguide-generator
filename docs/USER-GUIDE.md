@@ -92,9 +92,10 @@ measurement.
 
 Looking changes nothing: opening and closing the workspace leaves your design
 exactly as it was. The first real edit, such as adding a woofer, adds an assembly
-to the design, and from then on you solve it from this workspace rather than the
-toolbar **Solve**. To go back to an ordinary horn, delete the last woofer or press
-**Remove assembly**. Both are one **Undo** step.
+to the design. From then on every **Solve**, here or on the toolbar, builds the
+current revision if needed and solves the assembly, not the horn alone. To go
+back to an ordinary horn, delete the last woofer or press **Remove assembly**.
+Both are one **Undo** step.
 
 The drawing shows the baffle, the mouth, the line where the baffle's edge
 rounding starts, and each woofer, seen from the front with x to the right and y
@@ -105,10 +106,25 @@ Woofers need an enclosure. If the design has none, press **Use an enclosure**.
 Set the enclosure depth and margins under **Baffle** in the side panel; they are
 the same values as in **Mounting**. Press **Add woofer** to add one below the
 mouth, or use its arrow to add one above the mouth or at a free position. Select
-a woofer in the drawing or the list to edit its name, radius, flat piston or ATH
-cone, piston recess, drive and position, and its weight, delay and polarity.
-Delete, or **Remove woofer**, removes it. With **Spacing from**, the spacing sets
-the distance from the other woofer and the position only sets the direction.
+a woofer in the drawing or the list to edit its name, radius, **Diaphragm**
+(**Flat piston**, **ATH cone** or **Sketched profile**), piston recess, **Drive**
+and position, and its weight, delay and polarity. Delete, or **Remove woofer**,
+removes it. With **Spacing from**, the spacing sets the distance from the other
+woofer and the position only sets the direction.
+
+**Drive** is **Fixed velocity (1 m/s RMS)**, **Driver (T/S)** or **Rigid (part of
+the baffle)**, which does not move. Set a driver woofer's driver under **Drivers**
+in Simulation. Driver woofers solve on **Automatic**, BEAT CPU, BEAT Metal or
+Metal-BEM, with adaptive sampling and the ground plane off. While an enabled
+woofer uses **Driver (T/S)**, a **Wiring** section appears: select driver woofers
+and use **Wire woofers…** to put them on one amplifier channel, in series or
+parallel, with resistors, inductors and capacitors. Unwired driver woofers each
+have their own channel. A wired woofer takes its polarity from **Invert** under **Wiring**
+and its DSP from its signal group in Simulation.
+
+The horn's **HF diaphragm** is **Classic** or **Sketched**. A sketched diaphragm,
+for the HF source or a woofer, opens in its own tab beside **Front**; **Edit
+profile** goes there. Solve waits until every sketch is finished or reverted.
 
 A woofer that overlaps the mouth, another woofer or the baffle edge turns red and
 the panel says by how much. The side panel also lists its clearances. A disabled
@@ -124,14 +140,14 @@ a design without an assembly closes the workspace.
 Press **Build** to compile a mesh, or **Solve** to build the current revision and
 solve all enabled, driven sources together, using the design's Simulation settings
 for the sweep and engine. BEMPP cannot solve these assembly meshes. If the mesh is
-over the limit, WG asks before solving it. Drivers and crossovers cannot be set in
-this workspace yet. Close the workspace to use **Results**. Runs from this workspace
+over the limit, WG asks before solving it. Set the drivers and the crossover under
+**Simulation**. Close the workspace to use **Results**. Runs from this workspace
 are marked **Assembly**; selecting one shows its retained mesh and its HF and
 numbered LF channels, and restores its solve setup. To change the assembly, return
 to **Parametric** with the design open.
 
 Result curves and run archives use the normal export actions. Assembly
-geometry export (STEP/STL), wiring, boxes and arrays are later phases. Keep
+geometry export (STEP/STL), boxes and arrays are later phases. Keep
 an exported copy for editable geometry; an assembly run's imported-model view does
 not provide a WG parameter-config export. **STEP solid** and **Send to CAD** carry
 the horn and enclosure only: the woofers and their baffle cutouts are not in the
