@@ -411,7 +411,7 @@ def test_each_extended_verdict_can_fail(extended, case, change, expected):
     assert any(failure.startswith(case) and expected in failure for failure in failures), failures
 
 
-@pytest.mark.parametrize("scenario", ["complete", "missing-network-impedance", "accepted-wiring", "engine-unavailable"])
+@pytest.mark.parametrize("scenario", ["complete", "missing-network-impedance", "accepted-wiring", "engine-unavailable", "no-imports"])
 def test_wired_networks_are_checked_and_compared_and_refused_engines_never_run(tmp_path, monkeypatch, scenario):
     from server.contracts.solve_options import SolveOptions
     from server.jobs import runtime as runtime_module
@@ -434,6 +434,8 @@ def test_wired_networks_are_checked_and_compared_and_refused_engines_never_run(t
                 verdict = {"name": "bempp", "stage": "capability", "solves": False,
                            "code": "imported_feature_unsupported_by_engine",
                            "reason": "it does not implement coupled exterior transducers for imported geometry"}
+                if scenario == "no-imports":
+                    verdict.update(stage="declaration", code="imported_engine_unsupported", reason="no imports")
                 if scenario == "engine-unavailable":
                     verdict.update(stage="availability", code="engine_unavailable", reason="missing library")
                 return {"engine": None, "reason": "Wired woofers need a coupled engine", "engines": [verdict]}
@@ -467,6 +469,10 @@ def test_wired_networks_are_checked_and_compared_and_refused_engines_never_run(t
     assert calls == ["start", "plan beat-cpu", "plan metal", "plan bempp", "shutdown"]
     if scenario in ("accepted-wiring", "engine-unavailable"):
         assert "did not refuse" in solved["wired/bempp"]["findings"][0]
+        return
+    if scenario == "no-imports":
+        assert solved["wired/bempp"]["status"] == "not-applicable"
+        assert not solved["wired/bempp"].get("expected_refusal")
         return
     assert solved["wired/bempp"]["expected_refusal"]
     reference = solved["wired/beat-cpu"]["spectra"][qual.N_LF]

@@ -561,6 +561,12 @@ async def _solve(data_dir: Path, report: Mapping[str, Any], engines: Sequence[st
                                 and verdict.get("code") == "imported_feature_unsupported_by_engine"
                                 and "coupled exterior transducers" in reason):
                             outcome.update(status="not-applicable", reason=reason, expected_refusal=True)
+                        elif (plan["engine"] is None and verdict.get("solves") is False
+                              and verdict.get("stage") == "declaration"
+                              and verdict.get("code") == "imported_engine_unsupported"):
+                            # This engine cannot even take imported geometry. It never
+                            # reached the wiring check, so do not credit it under --require.
+                            outcome.update(status="not-applicable", reason=reason, code=verdict["code"])
                         else:
                             outcome["findings"].append("runtime did not refuse unsupported wiring as expected")
                         solved[f"{name}/{engine}"] = outcome
