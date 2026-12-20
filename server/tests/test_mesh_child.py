@@ -401,7 +401,7 @@ def test_a_job_reaching_mesh_after_child_shutdown_is_interrupted(
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("path", ["/api/solver-mesh", "/api/export/stl"])
+@pytest.mark.parametrize("path", ["/api/solver-mesh", "/api/export/stl", "/api/export/assembly-stl"])
 def test_mesh_http_request_during_child_shutdown_returns_503(path, shared_child) -> None:
     from fastapi import FastAPI
     from server.exports.api import router as export_router
@@ -418,7 +418,11 @@ def test_mesh_http_request_during_child_shutdown_returns_503(path, shared_child)
         payload = {
             "design": {"formula": "OSSE", "L": 120, "a": 45},
         }
-        if path == "/api/export/stl":
+        if path == "/api/export/assembly-stl":
+            from test_design_assembly_record import HORN, assembly, woofer
+
+            payload["design"] = {**HORN, "assembly": assembly(woofer())}
+        if path.startswith("/api/export/"):
             payload["designRevision"] = 0
         body = json.dumps(payload).encode()
         delivered = False

@@ -399,6 +399,18 @@ export function downloadText(text: string, filename: string, type = 'text/plain;
 
 export type StepBody = 'solid' | 'surface';
 
+/**
+ * The design geometry exports. `assembly-stl` is the experimental Sources and
+ * baffle solver mesh; `stl` stays the horn surface it always was.
+ */
+export type GeometryExportKind = 'step' | 'stl' | 'assembly-stl' | 'profiles';
+
+function geometryExportLabel(kind: GeometryExportKind): string {
+  if (kind === 'profiles') return 'Exporting profile CSV';
+  if (kind === 'assembly-stl') return 'Exporting assembly mesh STL';
+  return `Exporting ${kind.toUpperCase()}`;
+}
+
 export interface GeometryExportWrite extends OutputFolderWrite {
   warning?: string;
 }
@@ -424,12 +436,12 @@ export function buildGeometryExport(
   fetcher: typeof fetch,
 ): Promise<GeometryExportFile[]>;
 export function buildGeometryExport(
-  kind: 'step' | 'stl' | 'profiles', design: DesignDocument, designRevision: number,
+  kind: GeometryExportKind, design: DesignDocument, designRevision: number,
   baseName: string, profileKind?: 'profiles' | 'slices', stepBody?: StepBody,
   fetcher?: typeof fetch,
 ): Promise<GeometryExportFile>;
 export async function buildGeometryExport(
-  kind: 'step' | 'stl' | 'profiles',
+  kind: GeometryExportKind,
   design: DesignDocument,
   designRevision: number,
   baseName: string,
@@ -437,7 +449,7 @@ export async function buildGeometryExport(
   stepBody: StepBody = 'solid',
   fetcher: typeof fetch = fetch,
 ): Promise<GeometryExportFile | GeometryExportFile[]> {
-  const start = { kind: 'export' as const, label: `Exporting ${kind === 'profiles' ? 'profile CSV' : kind.toUpperCase()}` };
+  const start = { kind: 'export' as const, label: geometryExportLabel(kind) };
   const build = async (fetcher: typeof fetch, signal?: AbortSignal) => {
     const query = kind === 'profiles'
       ? `?kind=${profileKind ?? 'profiles'}`
@@ -462,7 +474,8 @@ export async function buildGeometryExport(
       return pair.files.map(file => ({ filename: file.filename!, blob: new Blob([file.text!], { type: 'text/csv' }),
         ...(file.warning ? { warning: file.warning } : {}) }));
     }
-    const suffix = kind === 'profiles' ? `_${profileKind ?? 'profiles'}.csv` : `.${kind}`;
+    const suffix = kind === 'profiles' ? `_${profileKind ?? 'profiles'}.csv`
+      : kind === 'assembly-stl' ? '_assembly.stl' : `.${kind}`;
     const filename = responseFilename(response, `${baseName}${suffix}`);
     const built: GeometryExportFile = { filename, blob: await response.blob() };
     return warning ? { ...built, warning } : built;
@@ -481,7 +494,7 @@ export async function buildGeometryExport(
  * already do, and it lets the caller tell the user which folder to look in.
  */
 export async function exportGeometryToOutputFolder(
-  kind: 'step' | 'stl' | 'profiles',
+  kind: GeometryExportKind,
   design: DesignDocument,
   designRevision: number,
   baseName: string,
@@ -491,7 +504,7 @@ export async function exportGeometryToOutputFolder(
   destination?: string,
   confirmReplacements?: ConfirmReplacements,
 ): Promise<GeometryExportWrite> {
-  return activityOperation({ kind: 'export', label: `Exporting ${kind === 'profiles' ? 'profile CSV' : kind.toUpperCase()}` }, fetcher, async (fetcher) => {
+  return activityOperation({ kind: 'export', label: geometryExportLabel(kind) }, fetcher, async (fetcher) => {
     const { filename, blob, warning } = await buildGeometryExport(
       kind, design, designRevision, baseName, profileKind, stepBody, fetcher,
     );

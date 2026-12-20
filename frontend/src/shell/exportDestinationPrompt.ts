@@ -76,6 +76,10 @@ export function askForExportDestination(
 export const EXPORT_CANCELLED_MESSAGE = 'Export cancelled. No files were written.';
 export const EXPORT_OMITS_WOOFERS = 'This file has the horn and enclosure only: the woofers and their baffle cutouts are not in it.';
 export const EXPORT_INNER_SURFACE_ONLY = 'This file has the horn inner surface only, with no enclosure; the woofers and their baffle cutouts are not in it.';
+/** Shown in the Export menu when the design's Sources and baffle assembly is more than the horn. */
+export const EXPORT_OMITS_ASSEMBLY = 'STEP, STL and Profiles CSV omit woofers, baffle cutouts and sketched diaphragms. Choose Assembly mesh STL (experimental) for the full solver mesh.';
+/** Said before and after every assembly mesh STL; the server's file warning says it too. */
+export const ASSEMBLY_STL_NOTICE = 'Experimental: this is the solver mesh at solver resolution, diaphragms included. It has no mechanical mounting holes and is not for fabrication.';
 
 /**
  * What to add to an export's message when it replaced files that were there.

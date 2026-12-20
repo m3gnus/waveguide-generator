@@ -2,7 +2,7 @@ import { activityStore } from '../shell/activity';
 import { readFileSync } from 'node:fs';
 import { failureWords, keepRefusalOriginals, PLAIN_REQUEST_FAILURE } from './httpError';
 import { describe, expect, it, vi } from 'vitest';
-import { chooseDesignFile, exportGeometryToOutputFolder, hydrateDesignDocument, inspectDesignText, openDesignText, resolveDesignExpressions, sendDesignToCad, serializeDesignDocument } from './designIo';
+import { buildGeometryExport, chooseDesignFile, exportGeometryToOutputFolder, hydrateDesignDocument, inspectDesignText, openDesignText, resolveDesignExpressions, sendDesignToCad, serializeDesignDocument } from './designIo';
 import { designForFamily, serializeDesign } from '../stores/design';
 import { setAnchorAngle } from '../design/customProfileEdit';
 import { expectNoJargon } from '../testing/expectNoJargon';
@@ -335,6 +335,21 @@ describe('geometry export requests', () => {
     );
     expect(result.warning).toBe('fine detail was coarsened');
     expect(result.directory).toBe('C:/Output/horn');
+  });
+
+  it('asks the separate assembly route for the assembly mesh STL, named apart from the horn STL', async () => {
+    const urls: string[] = [];
+    const fetcher = (async (url: string) => {
+      urls.push(String(url));
+      return exportResponse('stl', 'application/sla', 'Experimental assembly mesh STL: not for fabrication.');
+    }) as unknown as typeof fetch;
+    const built = await buildGeometryExport('assembly-stl', design, 3, 'horn', undefined, undefined, fetcher);
+    expect(urls).toEqual(['/api/export/assembly-stl']);
+    expect(built.filename).toBe('horn_assembly.stl');
+    expect(built.warning).toBe('Experimental assembly mesh STL: not for fabrication.');
+    const horn = await buildGeometryExport('stl', design, 3, 'horn', undefined, undefined, fetcher);
+    expect(urls.at(-1)).toBe('/api/export/stl');
+    expect(horn.filename).toBe('horn.stl');
   });
 });
 

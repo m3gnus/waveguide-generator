@@ -1102,6 +1102,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/export/assembly-stl": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export Assembly Stl
+         * @description Experimental: the Sources and baffle assembly's full solver mesh, every surface included.
+         *
+         *     Separate from ``/stl``, whose horn-surface file is unchanged. The file
+         *     always carries its warning: solver resolution, diaphragms included, no
+         *     mounting holes, not for fabrication.
+         */
+        post: operations["export_assembly_stl_api_export_assembly_stl_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/export/profiles": {
         parameters: {
             query?: never;
@@ -9828,6 +9852,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DriverDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_assembly_stl_api_export_assembly_stl_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["server__exports__api__ExportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

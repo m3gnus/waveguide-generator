@@ -18866,6 +18866,46 @@
         ]
       }
     },
+    "/api/export/assembly-stl": {
+      "post": {
+        "description": "Experimental: the Sources and baffle assembly's full solver mesh, every surface included.\n\nSeparate from ``/stl``, whose horn-surface file is unchanged. The file\nalways carries its warning: solver resolution, diaphragms included, no\nmounting holes, not for fabrication.",
+        "operationId": "export_assembly_stl_api_export_assembly_stl_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/server__exports__api__ExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Assembly Stl",
+        "tags": [
+          "exports"
+        ]
+      }
+    },
     "/api/export/profiles": {
       "post": {
         "operationId": "export_profiles_api_export_profiles_post",

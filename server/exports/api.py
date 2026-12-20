@@ -21,7 +21,7 @@ from server.platform.cad_launch import focus_cad
 from server.cadlink.fusion.fusion_status import ADDIN_OUTDATED_MESSAGE, read_fusion_status
 
 from .cad_handoff import UPDATE_TARGET_REQUIRED
-from .core import build_profiles, build_step, build_step_solid, build_stl
+from .core import build_assembly_stl, build_profiles, build_step, build_step_solid, build_stl
 from .returned_step import ReturnedStepUnavailable, read_returned_step
 from .wglink_publication import recover_publications
 from .wglink_service import (
@@ -220,6 +220,37 @@ async def export_stl(request: ExportRequest, http_request: Request = None) -> Re
             media_type="application/sla",
             headers=_headers(
                 request, f"{normalize_base_name(request.base_name)}.stl", result.warning, result.data
+            ),
+        )
+        operation.progress("write")
+        operation.attach(response)
+        return response
+
+
+@router.post("/assembly-stl")
+async def export_assembly_stl(request: ExportRequest, http_request: Request = None) -> Response:
+    """Experimental: the Sources and baffle assembly's full solver mesh, every surface included.
+
+    Separate from ``/stl``, whose horn-surface file is unchanged. The file
+    always carries its warning: solver resolution, diaphragms included, no
+    mounting holes, not for fabrication.
+    """
+
+    with request_operation(http_request, ("resolve", "mesh", "check", "write")) as operation:
+        callbacks = {"cancel_cb": operation.check, "progress_cb": operation.progress} if http_request else {}
+        try:
+            result = await build_assembly_stl(request.design, request.model_name, **callbacks)
+        except ClientDisconnected:
+            raise
+        except Exception as exc:
+            raise _export_error(exc, request.design) from exc
+        operation.check()
+        operation.progress("check")
+        response = Response(
+            content=result.data,
+            media_type="application/sla",
+            headers=_headers(
+                request, f"{normalize_base_name(request.base_name)}_assembly.stl", result.warning, result.data
             ),
         )
         operation.progress("write")

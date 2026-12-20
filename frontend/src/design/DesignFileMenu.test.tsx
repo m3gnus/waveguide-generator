@@ -436,6 +436,102 @@ describe('design file export menu', () => {
     expect(itemNamed(label).title).toContain('woofers and their baffle cutouts are not in it');
   });
 
+  describe('assembly mesh STL (experimental)', () => {
+    const LABEL = 'Assembly mesh STL (experimental)';
+    const withWoofer = () => useDesignStore.getState().commitEmbedded({ assembly: addWoofer(emptyAssembly(), { anchor: 'below' }).assembly }, 'step');
+    const OMITS = 'leave out the Sources and baffle assembly';
+    /** Opens the menu once: a second open() would toggle it shut. */
+    function menu() {
+      const items = open();
+      return {
+        offered: items.some(item => item.textContent?.startsWith(LABEL)),
+        notes: items.filter(item => item.getAttribute('role') === 'note').map(item => item.textContent ?? ''),
+      };
+    }
+
+    it('is not offered, and warns of nothing, for a design without an assembly', () => {
+      const { offered, notes } = menu();
+      expect(offered).toBe(false);
+      expect(notes.some(note => note.includes(OMITS))).toBe(false);
+    });
+
+    it('is offered for a parametric design with an assembly, and the other exports warn they leave it out', () => {
+      withWoofer();
+      const { offered, notes } = menu();
+      expect(offered).toBe(true);
+      expect(notes).toContain(
+        'STEP, STL and Profiles CSV omit woofers, baffle cutouts '
+        + 'and sketched diaphragms. Choose Assembly mesh STL (experimental) for the full solver mesh.',
+      );
+    });
+
+    it('is not offered while an imported model is shown', () => {
+      withWoofer();
+      workspaceModeStore.setImportedInput('file');
+      workspaceModeStore.setMode('cad');
+      useImportedModelStore.setState({ input: 'file', prepared: { ingest_id: 'B' } as never });
+      importedMeshStore.setFile({ ingestId: 'B' } as never);
+      const { offered, notes } = menu();
+      expect(offered).toBe(false);
+      expect(notes.some(note => note.includes(OMITS))).toBe(false);
+    });
+
+    it('does not warn about a horn-only assembly, whose exports leave nothing out', () => {
+      useDesignStore.getState().commitEmbedded({ assembly: emptyAssembly() }, 'step');
+      const { offered, notes } = menu();
+      expect(offered).toBe(true);
+      expect(notes.some(note => note.includes(OMITS))).toBe(false);
+    });
+
+    it('says what the file is before and after, and asks the assembly route', async () => {
+      withWoofer();
+      const details: string[] = [];
+      const titles: string[] = [];
+      provideExportDestinationPrompt(async request => {
+        titles.push(request.title); details.push(request.detail ?? '');
+        return { token: 'destination-handle', directory: '/chosen' };
+      });
+      const bodies: string[] = [];
+      vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        requested.push(path);
+        if (path === '/api/export/assembly-stl') {
+          bodies.push(String(init?.body));
+          const response = new Response('stl', { status: 200, headers: { 'X-Export-Warning': 'Experimental assembly mesh STL: not for fabrication.' } });
+          return Object.assign(response, { blob: async () => new Blob(['stl'], { type: 'application/sla' }) });
+        }
+        if (path === '/api/workspace/write-export') {
+          return new Response(JSON.stringify({ directory: 'C:/Output/horn', files: ['horn_assembly.stl'] }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        return new Response('not found', { status: 404 });
+      });
+      const item = itemNamed(LABEL);
+      for (const words of ['solver resolution', 'diaphragms included', 'no mechanical mounting holes', 'not for fabrication']) {
+        expect(item.title).toContain(words);
+      }
+      await act(async () => { item.click(); });
+      expect(titles).toEqual(['Export assembly mesh STL']);
+      expect(details[0]).toContain('_assembly.stl');
+      expect(details[0]).toContain('not for fabrication');
+      // Its own route; the ordinary STL is not asked for.
+      expect(requested.filter(path => path.startsWith('/api/export/'))).toEqual(['/api/export/assembly-stl']);
+      expect(JSON.parse(bodies[0]).design.assembly.woofers).toHaveLength(1);
+      const status = container.querySelector('[role="status"]')?.textContent ?? '';
+      expect(status).toContain('Exported assembly mesh STL from revision');
+      expect(status).toContain('to C:/Output/horn. Warning: Experimental assembly mesh STL: not for fabrication.');
+    });
+
+    it('writes nothing when the destination is cancelled', async () => {
+      withWoofer();
+      provideExportDestinationPrompt(async () => null);
+      const item = itemNamed(LABEL);
+      await act(async () => { item.click(); });
+      expect(requested.filter(path => path.startsWith('/api/export/'))).toEqual([]);
+      expect(container.querySelector('[role="status"]')?.textContent).toBe('Export cancelled. No files were written.');
+    });
+  });
+
   it('asks where a STEP export goes, and writes nothing when that is cancelled', async () => {
     const asked: string[] = [];
     provideExportDestinationPrompt(async (request) => { asked.push(request.title); return null; });

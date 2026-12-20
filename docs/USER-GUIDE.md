@@ -146,14 +146,22 @@ are marked **Assembly**; selecting one shows its retained mesh and its HF and
 numbered LF channels, and restores its solve setup. To change the assembly, return
 to **Parametric** with the design open.
 
-Result curves and run archives use the normal export actions. Assembly
-geometry export (STEP/STL), boxes and arrays are later phases. Keep
+Result curves and run archives use the normal export actions. Assembly STEP
+export, boxes and arrays are later phases. Keep
 an exported copy for editable geometry; an assembly run's imported-model view does
 not provide a WG parameter-config export. **STEP solid** and **Send to CAD** carry
 the horn and enclosure only: the woofers and their baffle cutouts are not in the
 file. **STL** and **STEP inner surface** carry only the horn's inner surface,
 without the enclosure, woofers or baffle cutouts. WG states these omissions at
-the export when woofers are enabled.
+the export when woofers are enabled, and the **Export** menu says so while the
+assembly has woofers or a sketched HF diaphragm.
+
+**File → Export → Assembly mesh STL (experimental)** appears for a Parametric
+design with a Sources and baffle assembly. The file `<design>_assembly.stl`
+contains the full solver mesh in millimetres, including the horn, enclosure,
+woofer cones and sketched diaphragms. Use it to inspect the assembly. It has
+solver resolution and no mechanical mounting holes. Do not use it for fabrication. Finish or revert any open sketch first. The
+**STL** item is unchanged.
 
 ### Optional solve surface deviation
 

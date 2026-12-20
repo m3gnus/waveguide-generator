@@ -472,7 +472,7 @@ def _publish_record(
     return json.loads(row["record_json"])
 
 
-def require_ready_sketches(design: DesignConfig) -> None:
+def require_ready_sketches(design: DesignConfig, *, action: str = "solving") -> None:
     """Refuse draft sketches even when their committed geometry can be reused."""
     assembly = design.root.assembly
     if assembly is None:
@@ -481,7 +481,7 @@ def require_ready_sketches(design: DesignConfig) -> None:
                          *((w.label, w.shape) for w in assembly.woofers)]:
         if sketch.kind == "sketched" and (sketch.status != "valid" or sketch.diaphragm is None
                                           or (sketch.authoring or {}).get("pending") is True):
-            raise AssemblyRefusal(f"Finish or revert the {name} sketch before solving.")
+            raise AssemblyRefusal(f"Finish or revert the {name} sketch before {action}.")
 
 
 async def compile_design_assembly(

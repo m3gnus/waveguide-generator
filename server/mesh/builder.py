@@ -1375,10 +1375,10 @@ def _assembly_preparation(design: DesignConfig) -> tuple[dict[str, Any], dict[st
                 raise
             raise AssemblyRefusal(
                 "The installed mesher cannot build sketched diaphragms. Update Waveguide Generator, "
-                "or revert the diaphragm to its previous preset before solving."
+                "or revert the diaphragm to its previous preset."
             ) from exc
         if FEATURE != "design-sketched-diaphragms-v1":
-            raise AssemblyRefusal("The installed mesher cannot build this diaphragm contract. Update Waveguide Generator before solving.")
+            raise AssemblyRefusal("The installed mesher cannot build this diaphragm contract. Update Waveguide Generator.")
     config = _solver_mesher_config(design)
     config.setdefault("mesh", {})["quadrants"] = FULL_DOMAIN_QUADRANTS
     probe = deepcopy(config)

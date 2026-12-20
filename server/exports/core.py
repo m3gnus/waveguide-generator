@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import AbstractContextManager, nullcontext
 
 from dataclasses import dataclass
@@ -35,7 +36,7 @@ from server.mesh.inner_grid import (
     _prepared_mesher_config,
     validate_export_segments,
 )
-from server.mesh.builder import _triangles_and_tags
+from server.mesh.builder import AssemblyRefusal, _build_assembly_sync, _triangles_and_tags
 from server.mesh.child import AUX_LANE, run_mesh_build
 from server.mesh.gmsh_worker import _preserve_native_windows_path
 from server.platform.temp_session import spawned_directory_root, temporary_directory_root
@@ -938,6 +939,70 @@ async def build_stl(design: DesignConfig, model_name: str = "MWG Horn", *, cance
     return result
 
 
+#: Said with every assembly mesh STL: nothing in the file itself says it.
+ASSEMBLY_STL_NOTICE = (
+    "Experimental assembly mesh STL: this is the solver mesh at solver resolution, "
+    "with every surface the solve sees, including the diaphragm and source surfaces. "
+    "It has no mechanical mounting holes and is not for fabrication."
+)
+ASSEMBLY_STL_CUT_REFUSAL = (
+    "Assembly mesh STL exports the full model only. The mesher returned an incomplete domain. "
+    "Rebuild the assembly and report this design if the issue persists."
+)
+
+
+def assembly_stl(built: Mapping[str, Any], model_name: str = "MWG Horn") -> StlResult:
+    """Serialize a built assembly artifact as it is, every surface tag included.
+
+    ``built`` is what the design mesher returned for the assembly, metres in
+    its horn-throat frame. Nothing is filtered, re-meshed or repaired: the
+    triangles are the solver's, so the diaphragm and source patches are in it.
+    """
+
+    from server.mesh.file_import import parse_file_mesh
+
+    stats = built.get("stats") or {}
+    if stats.get("domain_multiplier") != 1:
+        raise AssemblyRefusal(ASSEMBLY_STL_CUT_REFUSAL)
+    if stats.get("units") != "m":
+        raise AssemblyRefusal("Assembly mesh units could not be verified as metres. Rebuild the assembly and try again.")
+    # Use the same MSH reader as the assembly producer before its frame transform.
+    mesh = parse_file_mesh(str(built["msh_text"]))
+    present = sorted({int(tag) for tag in np.unique(mesh.tags)})
+    declared = {int(tag) for tag in ((built.get("metadata") or {}).get("source_tags") or {}).values()}
+    missing = sorted(declared - set(present))
+    if missing:
+        raise RuntimeError(
+            "The assembly mesh is missing source surfaces "
+            f"(tags {', '.join(str(tag) for tag in missing)}). Rebuild the assembly and check the sources."
+        )
+    data = binary_stl(mesh.points, mesh.triangles, mesh.tags, model_name, keep_tags=tuple(present))
+    warnings = [ASSEMBLY_STL_NOTICE, *(str(item) for item in stats.get("warnings") or [])]
+    return StlResult(data=data, warning=" ".join(warnings))
+
+
+async def build_assembly_stl(
+    design: DesignConfig, model_name: str = "MWG Horn", *, cancel_cb: Any = None, progress_cb: Any = None,
+) -> StlResult:
+    """Export a design's Sources and baffle assembly as its solver mesh, in STL.
+
+    Experimental and opt-in. The artifact is the one a design assembly solve
+    compiles (``_build_assembly_sync``, ``build_assembly_mesh``'s body), built
+    in the killable export child; it is always the full model.
+    """
+
+    from server.cadlink.intake.design_assembly import require_ready_sketches
+
+    if design.root.assembly is None:
+        raise AssemblyRefusal(AssemblyRefusal.NO_ASSEMBLY)
+    require_ready_sketches(design, action="exporting")
+    built = await _export_child(_build_assembly_sync, design, cancel_cb, progress_cb)
+    result = await asyncio.to_thread(assembly_stl, built, model_name)
+    if cancel_cb is not None:
+        cancel_cb()
+    return result
+
+
 def profile_csv(inner_points_mm: np.ndarray, kind: str) -> str:
     """Format one v1 Fusion CSV artifact from a phi-major inner point grid."""
 
@@ -994,10 +1059,13 @@ def build_profiles(design: DesignConfig, kind: str, *, cancel_cb: Any = None, pr
 
 
 __all__ = [
+    "ASSEMBLY_STL_NOTICE",
     "StepSolidResult",
     "StepSurfaceResult",
     "StlResult",
+    "assembly_stl",
     "binary_stl",
+    "build_assembly_stl",
     "build_profiles",
     "build_step",
     "build_step_solid",
