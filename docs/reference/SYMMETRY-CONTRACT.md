@@ -188,8 +188,12 @@ must be the one its symmetry report gives that record. The rest of the report (c
 mirror evidence, the `cut` sub-report, the rules string) is not compared. The reopened
 record is this build's: its symmetry report and `solve_model_sha256` are this build's, not
 the package's. When this build's rebuild does not match the saved run, the package is refused
-with its own message (`CAD_REPLAY_OTHER_RULES`), and which comparison failed goes to the
-developer diagnostics (`cad-replay-mismatch`), never to the user. A package this build's
+with its own message (`CAD_REPLAY_OTHER_RULES`), which names neither symmetry nor a version
+(the mesh may also differ by mesher platform), and which comparison failed goes to the
+developer diagnostics (`cad-replay-mismatch`), never to the user. A rebuilt record refused
+before the comparison (its request, model setup, retained interpretation or preparation
+settings) keeps its own message and is recorded there too. A retained record that fails
+these checks is only not reused, and records nothing. A package this build's
 rules exported is compared whole, as before.
 
 A rejected **auto-cut** gives up WG's own cuts one plane at a time, because

@@ -39,6 +39,10 @@ def test_cad_replay_other_rules_wording_avoids_jargon():
     assert lowered
     assert "symmetry rules" not in lowered
     assert "interpretation" not in lowered
+    # A differing mesh may come from the platform or the originals, not only
+    # from a build's rules: the message blames neither symmetry nor a version.
+    assert "symmetry" not in lowered
+    assert "version" not in lowered
 
 
 def app_for(data_dir):
@@ -594,7 +598,58 @@ def test_cad_reduced_replay_rebuilds_originals_offline_and_solves_exactly(tmp_pa
             assert evidence['symmetry_rules'] == SYMMETRY_RULES
             assert evidence['manifest_sha256'] == package['request']['geometry']['manifest_sha256']
             assert diagnostics == []
+
+            # The record's own retained interpretation and preparation settings
+            # are refused the same way: their message, and a diagnostic.
+            interpretation_message = 'This CAD run has no complete retained interpretation.'
+            preparation_message = 'Replay cannot carry preparation overrides yet.'
+
+            def fail_interpretation(_record):
+                raise ValueError(interpretation_message)
+
+            def fail_preparation(_record):
+                raise ValueError(preparation_message)
+
+            def unavailable_mesh(_record):
+                raise mesh_replay.ImportedMeshArtifactError("private path to a missing mesh")
+
+            for target, name, replacement, message, failed in (
+                (mesh_replay, 'read_verified_import_mesh', unavailable_mesh,
+                 mesh_replay.CAD_REPLAY_OTHER_RULES, ['solver_mesh']),
+                (mesh_replay.CadReplayInterpretation, 'from_record', fail_interpretation,
+                 interpretation_message, ['retained_interpretation']),
+                (mesh_replay, '_cad_preparation', fail_preparation, preparation_message, ['cad_preparation']),
+            ):
+                with monkeypatch.context() as m:
+                    m.setattr(target, name, replacement)
+                    failure = await call(app, 'POST', '/api/mesh-replay', openable, expected=422)
+                assert failure['detail'] == message
+                # The retained record's miss is silent; only the rebuild's refusal is recorded.
+                assert len(diagnostics) == 1
+                stage, evidence, kwargs = diagnostics.pop()
+                assert (stage, kwargs['phase']) == ('cad-replay-mismatch', 'mesh-replay')
+                assert evidence['failed'] == failed
+                assert evidence['package_symmetry_rules'] == 'shared-check-per-plane-v4'
+            assert diagnostics == []
             assert len(store.ingest_records()) == 1
+
+            # A refusal of the retained record alone is a reuse miss, not a
+            # failure: the rebuild opens the run and nothing is recorded.
+            refusals = []
+            retained_id = json.loads(store.ingest_records()[0])['ingest_id']
+            read_preparation = mesh_replay._cad_preparation
+
+            def refuse_retained_once(record):
+                if not refusals:
+                    refusals.append(record['ingest_id'])
+                    raise ValueError(preparation_message)
+                return read_preparation(record)
+
+            with monkeypatch.context() as m:
+                m.setattr(mesh_replay, '_cad_preparation', refuse_retained_once)
+                await call(app, 'POST', '/api/mesh-replay', openable)
+            assert refusals == [retained_id]
+            assert diagnostics == []
         finally:
             await runtime.shutdown()
             store.close()

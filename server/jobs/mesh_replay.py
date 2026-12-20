@@ -30,7 +30,7 @@ from server.cadlink.intake.isolation import ChildRefusal
 from server.jobs.models import ImportedGeometrySource, SolveRequest
 from server.jobs.runtime.core import _solved_under_legacy_axial
 from server.jobs.runtime.cad_lane import _imported_symmetry_metadata
-from server.mesh.artifact import read_verified_import_mesh
+from server.mesh.artifact import ImportedMeshArtifactError, read_verified_import_mesh
 from server.mesh.file_import import FileMesh, MAX_MESH_BYTES, mesh_text, parse_file_mesh, prepare_file_mesh
 from server.jobs.request_cancellation import ClientDisconnected, RequestCancellation
 from server.jobs.operation_progress import request_operation
@@ -88,12 +88,14 @@ CAD_REPLAY_MISMATCH = (
     "This WG version cannot reconstruct the CAD run's exact mesh and interpretation. "
     "Open it with the exporting version, or send the model again and start a new solve."
 )
-#: A package another build's symmetry rules exported (an earlier build's, or
-#: a newer one's) whose mesh or decision this build's rules do not reproduce.
+#: A package exported under other rules (an earlier build's, or a newer
+#: one's) whose mesh or decision this build's preparation does not reproduce.
+#: The cause may be the rules, the mesher's platform or the originals, so the
+#: message names none of them.
 CAD_REPLAY_OTHER_RULES = (
-    "This run was saved by another WG version, and this version's rebuild of the CAD model "
-    "no longer matches the saved run, so it cannot be reopened exactly. "
-    "Open it with the version that saved it, or send the model again from CAD and start a new solve."
+    "Preparing this run's CAD model here does not give the saved mesh and settings, "
+    "so the run cannot be reopened exactly. "
+    "Open it where it was saved, or send the model again from CAD and start a new solve."
 )
 
 
@@ -493,18 +495,30 @@ def _restore_cad_mesh(runtime: Any, store: Any, data_dir: Path, package: CadMesh
             runtime._validate_imported_model_setup(package.request.geometry, record)
         except ValueError as exc:
             raise CadReplayMismatch(str(exc), ["imported_model_setup"]) from exc
+        try:
+            form = CadReplayInterpretation.from_record(record).solve_form(other_rules=other_rules)
+        except ValueError as exc:
+            raise CadReplayMismatch(str(exc), ["retained_interpretation"]) from exc
+        try:
+            preparation = _cad_preparation(record)
+        except ValueError as exc:
+            raise CadReplayMismatch(str(exc), ["cad_preparation"]) from exc
         sealed = {**record, "symmetry": package.interpretation.symmetry} if other_rules else record
-        form = CadReplayInterpretation.from_record(record).solve_form(other_rules=other_rules)
         failed = [name for name, differs in (
             ("manifest_sha256", record["manifest_sha256"] != package.request.geometry.manifest_sha256),
             ("artifact_sha256", record["artifact_sha256"] != package.request.geometry.artifact_sha256),
-            ("preparation", _cad_preparation(record) != package.preparation),
+            ("preparation", preparation != package.preparation),
         ) if differs]
         failed += [f"interpretation.{field}" for field in CadReplayInterpretation.model_fields
                    if getattr(form, field) != getattr(expected_form, field)]
         if solve_model_sha256(sealed) != package.solve_model_sha256:
             failed.append("solve_model_sha256")
-        if read_verified_import_mesh(record) != package.solver_msh_text:
+        try:
+            actual_mesh = read_verified_import_mesh(record)
+        except ImportedMeshArtifactError:
+            # Do not expose the local artifact path in a replay refusal.
+            actual_mesh = None
+        if actual_mesh is None or actual_mesh != package.solver_msh_text:
             failed.append("solver_mesh")
         if failed:
             raise CadReplayMismatch(CAD_REPLAY_OTHER_RULES if other_rules else CAD_REPLAY_MISMATCH, failed)
