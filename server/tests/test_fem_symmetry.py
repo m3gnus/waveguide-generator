@@ -622,6 +622,23 @@ def test_author_y_cut_with_auto_x_mirror_keeps_supported_quarter(tmp_path):
     assert record["domain_decision"]["solver_domain"]["planes"] == ["x0", "y0"]
 
 
+def test_failed_auto_x_never_discards_an_authored_y_cut(tmp_path, monkeypatch):
+    from server.cadlink.intake import ingest
+
+    bundle, _, _ = symmetry_bundle(tmp_path / "returns", ("y0",), authored=True)
+    attempts = []
+
+    def reject_x(*args, **kwargs):
+        attempts.append(args[2]["symmetry"]["domain_planes"])
+        raise ingest.IngestRefusal("stage 7 meshing", "FEM x mirror failed", symmetry_plane="x0")
+
+    monkeypatch.setattr(ingest, "_mesh_coupled_regions", reject_x)
+    with pytest.raises(ingest.IngestRefusal, match="only a horizontal symmetry cut") as caught:
+        _ingest(bundle, tmp_path)
+    assert caught.value.symmetry_plane == "y0"
+    assert attempts == [["x0", "y0"]]
+
+
 def test_union_snap_cap_preserves_genuine_small_vertex_in_metre_mesh():
     from dataclasses import replace
     from server.tests.test_fem_engine_route import region_input
@@ -722,6 +739,14 @@ def test_auto_fallback_uses_typed_plane_and_resets_deadline(tmp_path, monkeypatc
     bundle, _, _ = symmetry_bundle(tmp_path / 'returns', sealed=True)
     original = ingest._mesh_coupled_regions
     deadlines = []
+    exterior_attempts = []
+    build = ingest.build_imported_mesh_isolated
+
+    def exterior(*args, **kwargs):
+        exterior_attempts.append(tuple(kwargs["options"].get("fem_rejected_symmetry_planes", ())))
+        return build(*args, **kwargs)
+
+    monkeypatch.setattr(ingest, "build_imported_mesh_isolated", exterior)
 
     def mesh(*args, **kwargs):
         deadlines.append(kwargs['deadline'])
@@ -732,8 +757,10 @@ def test_auto_fallback_uses_typed_plane_and_resets_deadline(tmp_path, monkeypatc
     monkeypatch.setattr(ingest, '_mesh_coupled_regions', mesh)
     record = _ingest(bundle, tmp_path)
     assert record['symmetry']['domain_planes'] == []
-    assert len(deadlines) == 3
-    assert deadlines[0] < deadlines[1] < deadlines[2]
+    # Only the quarter and whole model. Never build an unusable y-only half.
+    assert len(deadlines) == 2
+    assert deadlines[0] < deadlines[1]
+    assert exterior_attempts == [(), ("x0", "y0")]
     x0 = record['domain_decision']['planes']['x0']
     assert x0['dropped_by'] == 'fem' and 'Localized geometry verdict' in x0['detail']
     # Said once on the model card, by the lost-plane note.

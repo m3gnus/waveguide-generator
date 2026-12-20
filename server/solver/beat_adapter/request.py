@@ -13,7 +13,7 @@ import numpy as np
 
 from server.solver.acoustics import BEAT_AIR_DENSITY_KG_PER_M3, BEAT_SOUND_SPEED_M_PER_S
 from server.contracts.conventions import SOLVER_TIME_CONVENTION
-from server.contracts.geometry import PLANE_BY_QUADRANTS
+from server.contracts.geometry import BEAT_NATIVE_PLANES, PLANE_BY_QUADRANTS
 from server.solve_request import DriveChannel
 from server.solver.beat_runtime.paths import PROVIDER_ID
 from server.solver.context import SolverContext
@@ -70,7 +70,7 @@ def validate_imported_request(compiled: CompiledRequest, native_plane: str | Non
     have not been qualified for these CAD returns. Removing a limit requires
     qualification, rather than changing a second preflight implementation.
     """
-    if native_plane == "xz":
+    if native_plane not in BEAT_NATIVE_PLANES:
         raise ValueError(
             "This return is a y-only half, mirrored on y = 0. BEAT mirrors "
             "across x = 0, or across x = 0 and y = 0, and has no y-only "
@@ -322,7 +322,7 @@ def build_parametric_request(
     if context.sim_type != 2:
         raise ValueError("Exterior adapter cannot represent a coupled infinite baffle")
     plane = PLANE_BY_QUADRANTS[context.quadrants]
-    if plane in {"xz", "xy"}:
+    if plane not in BEAT_NATIVE_PLANES:
         raise ValueError(
             "BEAT native symmetry supports 'yz' half and 'yz+xz' "
             f"quarter domains; {plane!r} is not "

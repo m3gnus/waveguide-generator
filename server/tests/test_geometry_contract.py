@@ -183,3 +183,11 @@ assert mesher_supports_stretch() is False
 """
     completed = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
     assert completed.returncode == 0, completed.stderr
+
+
+@pytest.mark.parametrize("quadrants, cuts, native, mode, axes, domains", DOMAINS)
+def test_beat_reduction_matches_advertised_domains(quadrants, cuts, native, mode, axes, domains):
+    expected = quadrants != 12
+    assert geometry.beat_supports_cut_planes(iter(cuts)) is expected
+    assert (native in geometry.BEAT_NATIVE_PLANES) is expected
+    assert bool(set(domains).intersection(geometry.BEAT_SYMMETRY_DOMAINS)) is expected

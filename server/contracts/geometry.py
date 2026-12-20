@@ -56,6 +56,18 @@ SYMMETRY_DOMAINS_BY_QUADRANTS = {
     for quadrants, mode in MODE_BY_QUADRANTS.items()
 }
 
+# BEAT's qualified mirrors in advertised order. Keep mesh fallback,
+# registry capabilities and the final adapter checks on the same table.
+BEAT_QUADRANTS = (1234, 14, 1)
+BEAT_NATIVE_PLANES = tuple(PLANE_BY_QUADRANTS[q] for q in BEAT_QUADRANTS)
+BEAT_SYMMETRY_DOMAINS = tuple(MODE_BY_QUADRANTS[q].replace("_", "-") for q in BEAT_QUADRANTS)
+
+
+def beat_supports_cut_planes(planes: Iterable[str]) -> bool:
+    """Repeated evidence for a plane is equivalent to one declaration."""
+    return QUADRANTS_BY_CUT_PLANES.get(frozenset(planes)) in BEAT_QUADRANTS
+
+
 # WG allocates a separate source-tag namespace for imported CAD; these are
 # deliberately not the parametric source tags owned by hornlab_mesher.tags.
 FIRST_SOURCE_TAG = 101

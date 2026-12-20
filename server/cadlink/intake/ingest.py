@@ -21,7 +21,7 @@ from typing import Any
 
 from server.platform.json_file import staged_json, write_json_atomic
 from server.contracts.canonical import canonical_normalized_bytes as _canonical
-from server.contracts.geometry import DOMAIN_FRACTION_BY_PLANE_COUNT
+from server.contracts.geometry import DOMAIN_FRACTION_BY_PLANE_COUNT, beat_supports_cut_planes
 
 from server.cadlink.intake.isolated import (
     build_coupled_mesh_isolated,
@@ -2256,25 +2256,32 @@ def _ingest_bundle(
             # a fallback. Only a failed FEM mirror on a WG candidate is optional.
             plane = exc.symmetry_plane
             candidates = set((built.get("symmetry") or {}).get("cut_planes") or ())
+            protected = set(options["declared_cut_planes"]) | set(applied_planes)
             if (plane not in candidates or options.get("symmetry_mode", "auto") != "auto"
-                    or plane in set(options["declared_cut_planes"]) | set(applied_planes)):
+                    or plane in protected):
                 raise
-            reason = str(exc)
-            # The verdict of the pass this refusal undoes: the re-mesh below
-            # no longer tests the plane, and the domain decision keeps it.
-            verdict = ((built.get("symmetry") or {}).get("planes") or {}).get(plane)
-            fem_rejected[str(plane)] = {
-                "reason": reason,
-                "verdict": verdict,
-                # A top/bottom-only half after the left/right plane went: the
-                # FEM solve cannot use it alone (``_refuse_fem_domain``).
-                "dropped_with": [
-                    earlier for earlier in fem_rejected if plane == "y0" and earlier == "x0"
-                ],
-            }
-            fem_symmetry_notes.append({"plane": plane, "reason": reason})
+            # A failed x mirror on a WG-cut quarter would leave a y-only
+            # half. Reject that unsupported domain before another STEP import.
+            # An author cut is immutable, even when it cannot be solved.
+            losses = {plane: str(exc)}
+            remaining = (candidates - {plane}) | protected
+            if not beat_supports_cut_planes(remaining):
+                limit = _horizontal_fem_refusal(_fem_labels(manifest["scope"]["fem_regions"]))
+                if "y0" in protected:
+                    raise limit from exc
+                losses["y0"] = str(limit)
+            verdicts = (built.get("symmetry") or {}).get("planes") or {}
+            for lost, reason in losses.items():
+                fem_rejected[lost] = {
+                    "reason": reason,
+                    "verdict": verdicts.get(lost),
+                    "dropped_with": [
+                        earlier for earlier in fem_rejected if lost == "y0" and earlier == "x0"
+                    ],
+                }
+                fem_symmetry_notes.append({"plane": lost, "reason": reason})
             options["fem_rejected_symmetry_planes"] = [
-                *options.get("fem_rejected_symmetry_planes", ()), plane]
+                *options.get("fem_rejected_symmetry_planes", ()), *losses]
             built, cache_key, cache_hit, mesh_path = mesh_for(options, include_viewport=not defer_viewport)
             if not applied_planes:
                 observations = observe_record_mesh(built)
@@ -2853,6 +2860,21 @@ FEM_REGIONS_WALL_TIME_S = MESH_BUDGET.wall_time_s
 _FEM_TIMEOUT_MESSAGE = "preparing the FEM regions took too long. Simplify these regions in CAD, then send the model again."
 
 
+def _horizontal_fem_refusal(labels: str) -> IngestRefusal:
+    return IngestRefusal("stage 6 symmetry", f"{labels}: This solve cannot use only a horizontal symmetry cut. "
+                            "Send the whole model, or include the vertical symmetry cut "
+                            "when preparing it.", symmetry_plane="y0", user_worded=True)
+
+
+def _fem_labels(regions: list[dict[str, Any]]) -> str:
+    return "; ".join(
+        f"FEM region {region['name']!r}" + "".join(
+            f", group {group['name']!r}" for group in region["surface_groups"]
+            if group["kind"] == "interface"
+        ) for region in regions
+    )
+
+
 def _refuse_fem_domain(manifest: Mapping[str, Any], options: Mapping[str, Any], planes: Any, *,
                        final_domain: bool = True) -> str:
     """Check declarations early, then engine coverage after AUTO chooses its cuts."""
@@ -2874,18 +2896,12 @@ def _refuse_fem_domain(manifest: Mapping[str, Any], options: Mapping[str, Any], 
     # Shared moving groups are retained here: the CAD declaration does not
     # carry WG's driver spec. Admission checks multi-region channels against
     # the chosen electrodynamic drivers before any solve can start.
-    labels = "; ".join(
-        f"FEM region {region['name']!r}" + "".join(
-            f", group {group['name']!r}" for group in region["surface_groups"]
-            if group["kind"] == "interface"
-        ) for region in regions
-    )
+    labels = _fem_labels(regions)
+    planes = set(planes)
     if any(p not in {"x0", "y0"} for p in planes):
         raise IngestRefusal("stage 7 meshing", f"{labels}: FEM regions cannot use this symmetry cut. Send the whole model, or cut it only on the horizontal or vertical centre plane.", user_worded=True)
-    if final_domain and set(planes) == {"y0"}:
-        raise IngestRefusal("stage 6 symmetry", f"{labels}: This solve cannot use only a horizontal symmetry cut. "
-                            "Send the whole model, or include the vertical symmetry cut "
-                            "when preparing it.", symmetry_plane="y0", user_worded=True)
+    if final_domain and not beat_supports_cut_planes(planes):
+        raise _horizontal_fem_refusal(labels)
     return labels
 
 

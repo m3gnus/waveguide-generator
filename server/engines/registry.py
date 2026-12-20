@@ -16,7 +16,7 @@ import os
 import threading
 from typing import Any, Callable, Literal, Mapping, Sequence
 
-from server.contracts.geometry import SYMMETRY_DOMAINS_BY_QUADRANTS
+from server.contracts.geometry import BEAT_SYMMETRY_DOMAINS, SYMMETRY_DOMAINS_BY_QUADRANTS
 from server.platform.warmup import BackgroundWarmup
 
 
@@ -158,7 +158,7 @@ def _symmetry_domains(name: str) -> tuple[str, ...]:
     if name in {"metal", "bempp"}:
         return ("full", "half", "quarter")
     if name == "beat" or name.startswith("beat-"):
-        return ("full", "half-yz", "quarter")
+        return BEAT_SYMMETRY_DOMAINS
     return ("full",)
 
 

@@ -35,6 +35,7 @@ from server.contracts.geometry import (
     SUPPORTED_CUT_PLANES as SUPPORTED_CUT_PLANES,
     SYMMETRY_PLANE_AXIS as REFLECTION_AXIS,
     SYMMETRY_PLANE_AXIS as DOMAIN_PLANE_AXIS,
+    beat_supports_cut_planes,
     imported_symmetry_from_cut_planes,
 )
 
@@ -442,7 +443,8 @@ def degrade_wg_cut_candidates(
     [()]
     """
 
-    planes = tuple(plane for plane in SUPPORTED_CUT_PLANES if plane in set(wg_cut_planes))
+    requested = set(wg_cut_planes)
+    planes = tuple(plane for plane in SUPPORTED_CUT_PLANES if plane in requested)
     failed = set(failed_planes)
     kept = tuple(plane for plane in planes if plane not in failed)
     if failed and kept:
@@ -455,7 +457,7 @@ def degrade_wg_cut_candidates(
     # solve can re-prepare it for an engine that cannot mirror it. BEAT has no
     # top/bottom-only half, so until then a quarter that keeps only y0 would
     # be refused by BEAT where the whole model solves everywhere.
-    return [candidate for candidate in candidates if candidate != ("y0",)]
+    return [candidate for candidate in candidates if beat_supports_cut_planes(candidate)]
 
 
 class RoleResolutionError(ImportedMeshError):
