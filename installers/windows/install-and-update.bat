@@ -15,13 +15,58 @@ rem installer to %TEMP%, run the copy, and pass the repository root explicitly.
 rem git may then rewrite the repository freely. Exit code 10 means "code was
 rem updated, relaunch with the new installer", which we do from a fresh copy.
 rem
+rem This file is in the checkout too, so the same pull can rewrite it while it
+rem waits for install.bat, and it would then resume at a meaningless offset
+rem itself. So before anything can update the code, it copies itself into a
+rem directory created for this run under %TEMP% and starts that copy WITHOUT
+rem call. That transfers control: cmd never reads this file again, so git may
+rem rewrite it. The variables set here survive the transfer, and the copy
+rem recognises itself by the full path recorded in WG_ENTRY_STAGED_BAT, so it
+rem never stages again; a copy that somehow lost them would look for the
+rem checkout two levels above %TEMP%, not find it, and stop.
+rem
 rem Delayed expansion is off and control flow is flat, so that a repository
 rem under "C:\My ! Projects (2)" neither loses characters nor closes a block
 rem early. See the header of install.bat.
 setlocal EnableExtensions DisableDelayedExpansion
 
+if defined WG_ENTRY_STAGED_BAT if /i "%~f0"=="%WG_ENTRY_STAGED_BAT%" goto staged
+
 set "WG_ROOT=%~dp0..\.."
 for %%i in ("%WG_ROOT%") do set "WG_ROOT=%%~fi"
+if not exist "%WG_ROOT%\scripts\install.bat" goto missing_installer
+
+rem mkdir fails on a directory that already exists, so a name another run is
+rem using is skipped rather than shared.
+set "WG_ENTRY_STAGE_TRIES=0"
+:stage_entry
+set /a WG_ENTRY_STAGE_TRIES+=1 >nul
+if %WG_ENTRY_STAGE_TRIES% GTR 20 goto entry_stage_failed
+set "WG_ENTRY_STAGE_DIR=%TEMP%\wg2-entry-%RANDOM%%RANDOM%"
+for %%i in ("%WG_ENTRY_STAGE_DIR%") do set "WG_ENTRY_STAGE_DIR=%%~fi"
+mkdir "%WG_ENTRY_STAGE_DIR%" >nul 2>&1
+if errorlevel 1 goto stage_entry
+set "WG_ENTRY_STAGED_BAT=%WG_ENTRY_STAGE_DIR%\%~nx0"
+copy /y "%~f0" "%WG_ENTRY_STAGED_BAT%" >nul
+if errorlevel 1 goto entry_copy_failed
+rem No call, and nothing after it on this line: see the header.
+"%WG_ENTRY_STAGED_BAT%" %*
+rem Reached only if cmd could not start the copy at all.
+goto entry_copy_failed
+
+:entry_stage_failed
+echo ERROR: Could not create a private folder in "%TEMP%".
+echo        Check that it exists and is writable.
+exit /b 1
+
+:entry_copy_failed
+del /f /q "%WG_ENTRY_STAGED_BAT%" >nul 2>&1
+rmdir "%WG_ENTRY_STAGE_DIR%" >nul 2>&1
+echo ERROR: Could not stage this script in "%TEMP%".
+echo        Check that it exists and is writable.
+exit /b 1
+
+:staged
 set "WG_ARGS=%*"
 
 rem Did the caller ask us not to start the app? Detected by substring
@@ -33,8 +78,6 @@ set "WG_NO_LAUNCH_REQUESTED="
 if not defined WG_ARGS goto args_scanned
 if not "%WG_ARGS:--no-launch=%"=="%WG_ARGS%" set "WG_NO_LAUNCH_REQUESTED=1"
 :args_scanned
-
-if not exist "%WG_ROOT%\scripts\install.bat" goto missing_installer
 
 rem Keep a transcript. Double-clicking a .bat gives a console that closes on
 rem exit, so without this the failure a user needs to report is simply gone.
@@ -48,7 +91,7 @@ if defined APPDATA if exist "%APPDATA%\WaveguideGenerator2\" if not exist "%APPD
 if not exist "%WG_LOG_DIR%" mkdir "%WG_LOG_DIR%" >nul 2>&1
 if not exist "%WG_LOG_DIR%" set "WG_LOG_DIR=%TEMP%"
 set "WG_LOG=%WG_LOG_DIR%\install.log"
-echo Logging to: %WG_LOG%
+echo Logging to: "%WG_LOG%"
 echo.
 
 call :run_installer %WG_ARGS%
@@ -67,7 +110,7 @@ set "RESULT=1"
 :report
 echo.
 if not "%RESULT%"=="0" goto failed
-echo Install log: %WG_LOG%
+echo Install log: "%WG_LOG%"
 if defined WG_NO_LAUNCH_REQUESTED goto finish
 rem install.bat was told --no-launch so that the server does not run inside the
 rem transcript pipeline below, where its output would be teed into a growing
@@ -76,10 +119,10 @@ echo.
 echo Starting Waveguide Generator...
 call "%WG_ROOT%\launchers\windows\launch-wg.bat"
 set "RESULT=%ERRORLEVEL%"
-if "%RESULT%"=="0" exit /b 0
+if "%RESULT%"=="0" goto leave
 rem Exit 2 is the documented "another instance already owns the lock" answer,
 rem not a failure: serve.py has already opened the browser on the running one.
-if "%RESULT%"=="2" exit /b 2
+if "%RESULT%"=="2" goto leave
 rem Anything else goes through :finish so the window stays open long enough to
 rem read. launchers\windows\launch-wg.bat's own pause tests whether cmd's command line names
 rem *itself*, which it does not when it is reached through this script.
@@ -88,7 +131,7 @@ goto finish
 :failed
 echo ===============================================================
 echo Install failed with error code %RESULT%.
-echo Full log: %WG_LOG%
+echo Full log: "%WG_LOG%"
 echo ===============================================================
 echo Include that log when reporting the problem. It contains no
 echo credentials; it does contain the project path.
@@ -97,17 +140,30 @@ echo credentials; it does contain the project path.
 rem Only pause when launched by double-click. When a console was already
 rem attached, cmdcmdline contains the script path with /c, and pausing would
 rem block a scripted or CI run.
-echo %CMDCMDLINE% | find /i "%~nx0" >nul 2>&1
+rem Read the command line as data. Echoing it into a pipe would parse
+rem metacharacters in a double-quoted Explorer command line again.
+setlocal EnableDelayedExpansion
+set "WG_START_COMMAND=!cmdcmdline!"
+set WG_START_COMMAND | find /i "%~nx0" >nul 2>&1
 if not errorlevel 1 pause
-exit /b %RESULT%
+endlocal
+
+:leave
+rem The staged copy removes itself. `(goto)` ends this batch first and the rest
+rem of the line, already expanded, runs in the caller's context, so cmd never
+rem goes looking for the next line of a file that is gone. rmdir without /s
+rem removes only an empty directory and so cannot take anything else with it.
+rem exit /b no longer applies once this batch has ended; a child cmd's exit
+rem code becomes the caller's ERRORLEVEL instead.
+(goto) 2>nul & del /f /q "%WG_ENTRY_STAGED_BAT%" >nul 2>&1 & rmdir "%WG_ENTRY_STAGE_DIR%" >nul 2>&1 & "%ComSpec%" /d /c exit %RESULT%
 
 :missing_installer
 echo ERROR: Could not find scripts\install.bat in the project checkout.
-echo        Expected project folder: %WG_ROOT%
+echo        Expected project folder: "%WG_ROOT%"
 exit /b 1
 
 :run_installer
-set "WG_TMP_INSTALLER=%TEMP%\wg2-install-%RANDOM%%RANDOM%.bat"
+set "WG_TMP_INSTALLER=%WG_ENTRY_STAGE_DIR%\install.bat"
 copy /y "%WG_ROOT%\scripts\install.bat" "%WG_TMP_INSTALLER%" >nul
 if errorlevel 1 goto stage_failed
 rem Preserve each caller argument as one environment value. Interpolating %%*
@@ -142,6 +198,7 @@ del "%WG_TMP_INSTALLER%" >nul 2>&1
 exit /b %RUN_RESULT%
 
 :stage_failed
+del /q "%WG_TMP_INSTALLER%" >nul 2>&1
 echo ERROR: Could not stage the installer in "%TEMP%".
 echo        Check that it exists and is writable.
 exit /b 1

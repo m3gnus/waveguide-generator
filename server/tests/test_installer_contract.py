@@ -107,7 +107,7 @@ def _transcript(stream: str | bytes | None) -> str:
     return stream.strip() or "(empty)"
 
 
-def run_installer_subprocess(command: list[str], **kwargs) -> subprocess.CompletedProcess:
+def run_installer_subprocess(command: list[str] | str, **kwargs) -> subprocess.CompletedProcess:
     """Run an installer subprocess, and make a timeout say what it was doing.
 
     ``subprocess.run`` hangs the partial transcript off ``TimeoutExpired``
@@ -124,7 +124,8 @@ def run_installer_subprocess(command: list[str], **kwargs) -> subprocess.Complet
         pytest.fail(
             "\n".join(
                 (
-                    f"{Path(command[0]).name} did not finish within {expired.timeout:g}s.",
+                    f"{Path(command[0]).name if isinstance(command, list) else 'cmd.exe'}"
+                    f" did not finish within {expired.timeout:g}s.",
                     f"command: {command}",
                     f"stdout:\n{_transcript(expired.stdout)}",
                     f"stderr:\n{_transcript(expired.stderr)}",
@@ -761,6 +762,124 @@ def test_the_windows_entry_point_runs_from_non_ascii_user_paths(tmp_path: Path):
     assert sentinel.is_file(), "the staged installer did not receive the Unicode repository path"
 
 
+def test_the_windows_entry_point_hands_over_to_a_private_copy_before_updating():
+    """The pull that rewrites install.bat can rewrite the entry point too.
+
+    The entry point waits inside the PowerShell tee while install.bat pulls,
+    then cmd re-reads it at the old byte offset. So it must stop executing the
+    checkout's copy first: start a staged copy without ``call`` (a transfer,
+    not a subroutine), in a directory made for this run, before any installer
+    runs. The copy must recognise itself so it never stages again, and every
+    way out of it must remove it.
+    """
+
+    source = batch_code(read(BATCH_ENTRY_POINT))
+    handoff = re.search(r'^"%WG_ENTRY_STAGED_BAT%" %\*$', source, re.MULTILINE)
+    assert handoff is not None, "control must transfer to the staged copy, alone on its line"
+    assert not re.search(r'\bcall\s+"%WG_ENTRY_STAGED_BAT%"', source, re.IGNORECASE), (
+        "call would return into the checkout's copy after the pull has rewritten it"
+    )
+    assert handoff.start() < source.index("call :run_installer")
+
+    guard = source.index('if /i "%~f0"=="%WG_ENTRY_STAGED_BAT%" goto staged')
+    assert guard < source.index('mkdir "%WG_ENTRY_STAGE_DIR%"') < handoff.start()
+    assert 'set "WG_ENTRY_STAGE_DIR=%TEMP%\\wg2-entry-' in source
+    assert "if errorlevel 1 goto stage_entry" in source, (
+        "a stage directory that already exists belongs to someone else"
+    )
+
+    staged = source.split("\n:staged\n", 1)[1].split("\n:leave\n", 1)[0]
+    assert "exit /b" not in staged, "the staged copy must leave through :leave to remove itself"
+    leave = source.split("\n:leave\n", 1)[1].split("\n:missing_installer\n", 1)[0]
+    assert re.search(
+        r'^\(goto\) 2>nul & del /f /q "%WG_ENTRY_STAGED_BAT%"[^\n]*'
+        r'& rmdir "%WG_ENTRY_STAGE_DIR%"[^\n]*& "%ComSpec%" /d /c exit %RESULT%$',
+        leave,
+        re.MULTILINE,
+    )
+    assert "rmdir /s" not in leave.lower()
+    assert r'set "WG_TMP_INSTALLER=%WG_ENTRY_STAGE_DIR%\install.bat"' in source
+    assert "echo %CMDCMDLINE%" not in source
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="exercises cmd.exe and Windows PowerShell")
+@pytest.mark.parametrize("exit_code", [0, 1, 2, 10])
+def test_the_windows_entry_point_survives_the_pull_rewriting_it(tmp_path: Path, exit_code: int):
+    """Regression for the entry point resuming inside its own rewritten file.
+
+    The probe installer plays the part of an update: on the first run it
+    overwrites the checkout's install-and-update.bat with a longer file in
+    which every line fails, and asks for a relaunch with exit 10. An entry
+    point still executing that file resumes in those lines; a staged one
+    performs the relaunch with --after-pull and then removes its copies.
+    The paths carry the characters cmd is most likely to mangle.
+    """
+
+    root = tmp_path / "Wävé ! & (gen) 'x'" / "waveguide-generator"
+    entry = root / "installers" / "windows" / BATCH_ENTRY_POINT.name
+    entry.parent.mkdir(parents=True)
+    shutil.copy2(BATCH_ENTRY_POINT, entry)
+
+    rewritten = b"@echo off\r\n" + b"exit /b 77\r\n" * 4000
+    (root / "rewritten-entry.bat").write_bytes(rewritten)
+    rollback = b"exit /b 78\r\n" * 4100
+    (root / "rollback.bat").write_bytes(rollback)
+    scripts = root / "scripts"
+    scripts.mkdir()
+    (scripts / "install.bat").write_text(
+        "@echo off\n"
+        'if not exist "%~2\\scripts\\install.bat" exit /b 91\n'
+        'if "%~4"=="--after-pull" goto after_pull\n'
+        'copy /y "%~2\\rewritten-entry.bat" "%~2\\installers\\windows\\install-and-update.bat" >nul\n'
+        "if errorlevel 1 exit /b 92\n"
+        "exit /b 10\n"
+        ":after_pull\n"
+        'break > "%~2\\after-pull-ok"\n'
+        'if not "' + str(exit_code) + '"=="0" copy /y "%~2\\rollback.bat" "%~2\\installers\\windows\\install-and-update.bat" >nul\n'
+        f"exit /b {exit_code}\n",
+        encoding="utf-8",
+        newline="\r\n",
+    )
+
+    temp = tmp_path / "Têmp ! & (stage)"
+    temp.mkdir()
+    environment = os.environ.copy()
+    environment["TEMP"] = str(temp)
+    environment["APPDATA"] = str(tmp_path / "Dâtà & (log)")
+    Path(environment["APPDATA"]).mkdir()
+    comspec = environment.get("COMSPEC", "cmd.exe")
+
+    # Exercise both Explorer launch and a caller that consumes ERRORLEVEL.
+    command = f'"{comspec}" /d /s /c ""{entry}" --no-launch"'
+    if exit_code == 2:
+        # Use the short TEMP spelling on volumes where short names are enabled.
+        (root / "caller.bat").write_text(
+            '@echo off\n'
+            'for %%i in ("%TEMP%") do set "TEMP=%%~si"\n'
+            'call "installers\\windows\\install-and-update.bat" --no-launch\n'
+            'exit /b %errorlevel%\n',
+            encoding="ascii", newline="\r\n",
+        )
+        command = f'"{comspec}" /d /s /c caller.bat'
+    completed = run_installer_subprocess(
+        command,
+        cwd=root,
+        env=environment,
+        input="\n",  # satisfy the double-click pause heuristic under cmd /c
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=False,
+    )
+
+    transcript = completed.stdout + completed.stderr
+    assert entry.read_bytes() == (rollback if exit_code else rewritten), "the probe did not rewrite the entry point"
+    assert completed.returncode == (1 if exit_code == 10 else exit_code), transcript
+    assert "is not recognized" not in transcript, transcript
+    assert (root / "after-pull-ok").is_file(), "the relaunch after the update did not run"
+    assert not list(temp.glob("wg2-entry-*")), "the staged entry point was left behind"
+
+
 def test_the_windows_entry_point_passes_forwarded_arguments_as_values():
     """Caller arguments must not become part of the PowerShell program text.
 
@@ -853,6 +972,7 @@ def test_the_windows_installer_skips_microsoft_store_python_aliases():
 # ---------------------------------------------------------------------------
 
 PATH_VARIABLES = ("WG_ROOT", "WG_LOG", "WG_LOG_DIR", "CD", "TEMP", "WG_TMP_INSTALLER",
+                  "WG_ENTRY_STAGE_DIR", "WG_ENTRY_STAGED_BAT",
                   "BOOTSTRAP_PYTHON", "DATA_DIR", "SPA_ARCHIVE", "WGLINK_ARCHIVE",
                   "WGLINK_TARGET", "CANDIDATE", "APPDATA")
 
