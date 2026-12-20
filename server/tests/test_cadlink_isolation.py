@@ -189,7 +189,7 @@ def test_the_shipped_mesher_child_never_enables_parallel_occ(
 
 
 def test_occ_parallel_preserves_small_fixture_mesh_arrays() -> None:
-    """Portable qualification evidence for enabling OCCParallel on Windows."""
+    """Small Boolean control. The real STEP comparison is in test_cadlink_ingest_symmetry."""
 
     gmsh = pytest.importorskip("gmsh")
     import numpy as np

@@ -2436,3 +2436,37 @@ def _child_orients_from_parent(record: dict[str, Any]) -> bool:
 
     postprocess = record["mesh"]["metadata"]["postprocess"]
     return postprocess.get("reduced_orientation") == "mirrored-parent"
+
+
+def test_parallel_occ_matches_serial_through_the_real_step_child(tmp_path, monkeypatch):
+    """Same STEP bytes, independent isolated sessions, no mesh cache."""
+    from server.cadlink.intake import isolated
+    from server.cadlink.intake.ingest import read_snapshot
+
+    import gmsh  # noqa: F401 - missing gmsh must fail the qualification
+    bundle = read_snapshot(_horn_bundle(tmp_path, "round"))
+
+    task = isolated.isolated_step_task
+    modes = []
+
+    def build(mode):
+        def run(*args, **kwargs):
+            modes.append(mode)
+            return task(*args, entrypoint=f"server.tests.{mode}_occ_child", **kwargs)
+
+        monkeypatch.setattr(isolated, "isolated_step_task", run)
+        return isolated.build_imported_mesh_isolated(
+            bundle.assembly_path, bundle.manifest, _SIZES,
+            expected_sha256=bundle.artifact_sha256,
+            expected_size_bytes=bundle.artifact_size_bytes,
+        )
+
+    serial = build("serial")
+    assert serial["symmetry"]["cut_planes"] == ["x0", "y0"]
+    assert serial["symmetry_verification"]["verified"]
+    for _ in range(2):
+        parallel = build("parallel")
+        for key in ("msh_text", "viewport_msh_text", "transformed_geometry_hash",
+                    "tag_allocation", "symmetry", "symmetry_verification"):
+            assert parallel[key] == serial[key], key
+    assert modes == ["serial", "parallel", "parallel"]
