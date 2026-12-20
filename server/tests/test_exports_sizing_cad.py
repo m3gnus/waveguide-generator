@@ -454,3 +454,43 @@ def test_a_non_nested_reference_that_is_no_finer_is_unmeasurable(
     why: list[str] = []
     assert measure_deviation({}, 8, 4, why) is None
     assert why == ["reference_not_finer"]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("tmax", [0.8, 1.2])
+def test_freestanding_rosse_avoids_the_unverified_floor_grid(tmax: float, tmp_path) -> None:
+    """Both the straight and curled 6 mm walls used to time out in OCC.
+
+    Exercise the real graded stations. Check the plan before building the solid
+    so a regression fails here instead of spending minutes in the boolean cut.
+    """
+    from server.design.textcfg import parse
+    from server.exports.cad_geometry import resolve_cad_geometry, write_cad_step
+
+    design = parse(f"""R-OSSE = {{
+ R = 150
+ r0 = 12.7
+ a = 60
+ a0 = 15.5
+ k = 1
+ r = 0.4
+ m = 0.85
+ b = 0.2
+ q = 1
+ tmax = {tmax}
+}}
+Mesh.Quadrants = 1234
+Mesh.AngularSegments = 64
+Mesh.LengthSegments = 32
+ABEC.SimType = 2
+Mesh.WallThickness = 6
+Mesh.RearShape = 1
+""").design
+    cad = resolve_cad_geometry(design)
+    # The stalled search produced 1.0–1.3 mm grids on these two designs.
+    assert cad.plan.resolution_mm > 1.3
+    path = tmp_path / "horn.step"
+    assert write_cad_step(cad, path).body == "solid"
+    assert "MANIFOLD_SOLID_BREP" in path.read_text(encoding="utf-8")
+    if cad.plan.fallback_reason:
+        assert cad.plan.warning and "Check fine surface detail" in cad.plan.warning
