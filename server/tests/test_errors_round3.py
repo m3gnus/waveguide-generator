@@ -266,8 +266,17 @@ def test_all_authored_ingest_refusals_pass_the_shared_guard():
 
     # Exercise every authored user_worded sentence, including formatted region
     # names. Dynamic scope-owner messages are covered by its admission tests.
+    # A sentence kept in a private module-level constant (so that several
+    # raise sites share it) is checked as its real text, not as a sample name.
+    # Only private names, so a function's own variable is never mistaken for one.
+    constants = {}
+
     class ExampleNames(ast.NodeTransformer):
         def visit_FormattedValue(self, node):
+            if (isinstance(node.value, ast.Name) and node.value.id.startswith("_")
+                    and isinstance(getattr(ingest, node.value.id, None), str)):
+                constants[node.value.id] = getattr(ingest, node.value.id)
+                return ast.copy_location(ast.Constant(constants[node.value.id]), node)
             return ast.copy_location(ast.Constant("Sample model"), node)
 
     seen = 0
@@ -301,7 +310,10 @@ def test_all_authored_ingest_refusals_pass_the_shared_guard():
             user_text_violations(message),
         )
         seen += 1
-    assert seen >= 14
+    # 13 sites since the two FEM deadline refusals became one shared helper;
+    # the floor only proves the walk found the refusals.
+    assert seen >= 13
+    assert "_FEM_TIMEOUT_MESSAGE" in constants
 
 
 @pytest.mark.parametrize("path", ["/api/models/assembly/context", "/api/models/assembly/compile"])
