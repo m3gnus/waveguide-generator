@@ -27,9 +27,7 @@ import {
   askToReplaceExports,
   replacedNotice,
   EXPORT_CANCELLED_MESSAGE,
-  EXPORT_OMITS_WOOFERS,
-  EXPORT_INNER_SURFACE_ONLY,
-  EXPORT_OMITS_ASSEMBLY,
+  assemblyOmissions,
   ASSEMBLY_STL_NOTICE,
 } from '../shell/exportDestinationPrompt';
 import { designHasEnabledWoofers } from '../stores/assembly';
@@ -187,11 +185,11 @@ export function DesignFileMenu() {
   const copyReason = parameterExportReason(model, 'mwg_config');
   const geometryReason = parameterExportReason(model, 'step');
   const design = useDesignStore((state) => state.design);
-  const omitsWoofers = designHasEnabledWoofers(design) ? ` ${EXPORT_OMITS_WOOFERS}` : '';
-  const innerSurfaceOnly = omitsWoofers ? ` ${EXPORT_INNER_SURFACE_ONLY}` : '';
-  // The assembly mesh is the parametric design's own; imported models have none.
   const hasAssembly = model.kind === 'parametric' && Boolean(design.assembly);
-  const omitsAssembly = hasAssembly && (designHasEnabledWoofers(design) || design.assembly?.hf_source?.kind === 'sketched');
+  const { solidNotice, innerSurfaceOnly, profileNotice, menuNotice } = assemblyOmissions(
+    hasAssembly && designHasEnabledWoofers(design),
+    hasAssembly && design.assembly?.hf_source?.kind === 'sketched',
+  );
   const revision = useDesignStore((state) => state.designRevision);
   const designName = useDocumentStore((state) => state.designName);
   const moveIdentity = useDocumentStore((state) => state.identity);
@@ -507,7 +505,7 @@ export function DesignFileMenu() {
   async function exportOne(kind: 'step' | 'stl', stepBody: StepBody = 'solid') {
     await act(async () => {
       assertCurrentModelExport(model, kind);
-      const exportNotice = kind === 'step' && stepBody === 'solid' ? omitsWoofers : innerSurfaceOnly;
+      const exportNotice = kind === 'step' && stepBody === 'solid' ? solidNotice : innerSurfaceOnly;
       const destination = await askForExportDestination({
         title: `Export ${kind.toUpperCase()}`,
         detail: `${designNameSlug(designName)}.${kind} from revision ${revision}.${exportNotice}`,
@@ -560,7 +558,7 @@ export function DesignFileMenu() {
       // a single request so neither can be answered without the other.
       const destination = await askForExportDestination({
         title: 'Export profiles',
-        detail: 'Profile and slice CSV files.',
+        detail: `Profile and slice CSV files.${profileNotice}`,
       });
       if (!destination) { setMessage(EXPORT_CANCELLED_MESSAGE); return; }
       assertCurrentModelExport(model, 'fusion_csv');
@@ -590,7 +588,7 @@ export function DesignFileMenu() {
       // The coordinator owns the send: it derives open-vs-update, attaches the
       // expected-document guard, and parks on the two-way conflict dialog.
       const result = await cadWorkspace.getSnapshot().sendWgToFusion();
-      if (result) setSendNote({ requestId: result.cadHandoffRequestId ?? null, text: omitsWoofers });
+      if (result) setSendNote({ requestId: result.cadHandoffRequestId ?? null, text: solidNotice });
       else setMessage('Both WG and Fusion changed — choose a direction in the dialog.');
     });
   }
@@ -660,16 +658,16 @@ export function DesignFileMenu() {
         {geometryReason && <div className="design-menu-item" role="note">Imported models cannot export geometry or profiles. Switch to Parametric to export them.</div>}
         {copyReason && !geometryReason && <div className="design-menu-item" role="note">{copyReason}</div>}
         <button role="menuitem" className="design-menu-item" disabled={busy || Boolean(copyReason)} title={copyReason} onClick={() => void exportCopy()}><span>Design file</span><kbd>cfg</kbd></button>
-        {omitsAssembly && <div className="design-menu-item" role="note">{EXPORT_OMITS_ASSEMBLY}</div>}
+        {menuNotice && <div className="design-menu-item" role="note">{menuNotice}</div>}
         {/* The .wglink bundle and its handoff are Fusion's transport; Onshape
             sends live in the CAD Link panel and go through its own adapter. */}
-        {cadApplication === 'fusion360' && <button role="menuitem" className="design-menu-item" disabled={busy || Boolean(geometryReason) || Boolean(cadSendLimit)} onClick={() => void sendToCad()} title={geometryReason ?? cadSendLimit ?? `Save this CAD model (.wglink) in the selected workspace.${omitsWoofers}`}><span>Send to CAD</span><span>.wglink</span></button>}
+        {cadApplication === 'fusion360' && <button role="menuitem" className="design-menu-item" disabled={busy || Boolean(geometryReason) || Boolean(cadSendLimit)} onClick={() => void sendToCad()} title={geometryReason ?? cadSendLimit ?? `Save this CAD model (.wglink) in the selected workspace.${solidNotice}`}><span>Send to CAD</span><span>.wglink</span></button>}
         {cadApplication === 'fusion360' && !geometryReason && cadSendLimit && <div className="design-menu-item" role="note">{cadSendLimit}</div>}
-        <button role="menuitem" className="design-menu-item" disabled={busy || Boolean(geometryReason)} onClick={() => void exportOne('step')} title={geometryReason ?? `Closed solid with walls and enclosure — imports straight into Fusion 360 or Onshape.${omitsWoofers}`}><span>STEP solid</span><span>.step</span></button>
+        <button role="menuitem" className="design-menu-item" disabled={busy || Boolean(geometryReason)} onClick={() => void exportOne('step')} title={geometryReason ?? `Closed solid with walls and enclosure — imports straight into Fusion 360 or Onshape.${solidNotice}`}><span>STEP solid</span><span>.step</span></button>
         <button role="menuitem" className="design-menu-item" disabled={busy || Boolean(geometryReason)} onClick={() => void exportOne('step', 'surface')} title={geometryReason ?? `Inner acoustic surface only, for thickening or lofting yourself.${innerSurfaceOnly}`}><span>STEP inner surface</span><span>.step</span></button>
         <button role="menuitem" className="design-menu-item" disabled={busy || Boolean(geometryReason)} title={parameterExportReason(model, 'stl') ?? (innerSurfaceOnly.trim() || undefined)} onClick={() => void exportOne('stl')}><span>STL</span><span>.stl</span></button>
         {hasAssembly && <button role="menuitem" className="design-menu-item" disabled={busy} title={ASSEMBLY_STL_NOTICE} onClick={() => void exportAssemblyStl()}><span>Assembly mesh STL (experimental)</span><span>.stl</span></button>}
-        <button role="menuitem" className="design-menu-item" disabled={busy || Boolean(geometryReason)} title={parameterExportReason(model, 'fusion_csv')} onClick={() => void exportProfiles()}><span>Profiles CSV</span><span>2 files</span></button>
+        <button role="menuitem" className="design-menu-item" disabled={busy || Boolean(geometryReason)} title={parameterExportReason(model, 'fusion_csv') ?? (profileNotice.trim() || undefined)} onClick={() => void exportProfiles()}><span>Profiles CSV</span><span>2 files</span></button>
       </div>}
       {!copyReason && <>
         <div className="design-menu-divider"/>

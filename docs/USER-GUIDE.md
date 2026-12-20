@@ -152,9 +152,10 @@ an exported copy for editable geometry; an assembly run's imported-model view do
 not provide a WG parameter-config export. **STEP solid** and **Send to CAD** carry
 the horn and enclosure only: the woofers and their baffle cutouts are not in the
 file. **STL** and **STEP inner surface** carry only the horn's inner surface,
-without the enclosure, woofers or baffle cutouts. WG states these omissions at
-the export when woofers are enabled, and the **Export** menu says so while the
-assembly has woofers or a sketched HF diaphragm.
+without the enclosure, woofers or baffle cutouts. These exports also omit a
+sketched HF diaphragm. The **Export** menu and the
+STEP, STL and Profiles CSV prompts warn about enabled woofers and sketched HF
+diaphragms when present.
 
 **File → Export → Assembly mesh STL (experimental)** appears for a Parametric
 design with a Sources and baffle assembly. The file `<design>_assembly.stl`

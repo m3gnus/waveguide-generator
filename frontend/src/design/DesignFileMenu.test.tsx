@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { jobsSocket, type JobsSnapshot } from '../api/jobsSocket';
 import { preferencesStore } from '../prefs/preferences';
 import { toSolveDesign } from '../jobs/actions';
-import { addWoofer, emptyAssembly } from '../stores/assembly';
+import { expandedPreset } from '../sketch/adapters/presetTestSupport';
+import { addWoofer, emptyAssembly, HF_RADIATOR_ID } from '../stores/assembly';
 import { NATIVE_FAMILIES, resetDesignStore, serializeDesign, useDesignStore, type DesignDocument } from '../stores/design';
 import { resetDocumentStore, useDocumentStore } from '../stores/document';
 import { resetSolveOptionsStore, useSolveOptionsStore } from '../stores/solveOptions';
@@ -398,6 +399,19 @@ describe('design file export menu', () => {
     expect(requested.filter((path) => path.startsWith('/api/export/'))).toEqual(['/api/export/step?body=surface']);
   });
 
+  it.each(['STEP solid', 'STEP inner surface', 'STL', 'Profiles CSV'])('warns about just the HF sketch at %s export', async label => {
+    useDesignStore.getState().commitEmbedded({ assembly: { ...emptyAssembly(), hf_source: {
+      radiator_id: HF_RADIATOR_ID, kind: 'sketched', diaphragm: expandedPreset('flat', { radius_mm: 12.7 }),
+    } } }, 'step');
+    const details: string[] = [];
+    provideExportDestinationPrompt(async request => { details.push(request.detail ?? ''); return null; });
+    const item = itemNamed(label);
+    expect(item.title).toContain('sketched HF diaphragm');
+    await act(async () => { item.click(); });
+    expect(details).toEqual([expect.stringContaining('sketched HF diaphragm')]);
+    expect(details[0]).not.toContain('woofer');
+  });
+
   it('says at a STEP export that enabled woofers are not in the file', async () => {
     const assembly = addWoofer(emptyAssembly(), { anchor: 'below' }).assembly;
     useDesignStore.getState().commitEmbedded({ assembly }, 'step');
@@ -460,9 +474,23 @@ describe('design file export menu', () => {
       const { offered, notes } = menu();
       expect(offered).toBe(true);
       expect(notes).toContain(
-        'STEP, STL and Profiles CSV omit woofers, baffle cutouts '
-        + 'and sketched diaphragms. Choose Assembly mesh STL (experimental) for the full solver mesh.',
+        'STEP, STL and Profiles CSV omit woofers and baffle cutouts. Choose Assembly mesh STL (experimental) for the full solver mesh.',
       );
+    });
+
+    it.each([true, false])('lists the HF sketch and only enabled woofers (enabled=%s)', enabled => {
+      const assembly = addWoofer(emptyAssembly(), { anchor: 'below' }).assembly;
+      useDesignStore.getState().commitEmbedded({ assembly: { ...assembly,
+        woofers: assembly.woofers!.map(woofer => ({ ...woofer, enabled })),
+        hf_source: { radiator_id: HF_RADIATOR_ID, kind: 'sketched', diaphragm: expandedPreset('flat', { radius_mm: 12.7 }) },
+      } }, 'step');
+      const items = open();
+      const note = items.find(item => item.getAttribute('role') === 'note' && item.textContent?.includes('sketched HF'));
+      for (const text of [note?.textContent, ...['Profiles CSV', 'Send to CAD'].map(label =>
+        items.find(item => item.textContent?.startsWith(label))?.title)]) {
+        expect(text).toContain('sketched HF diaphragm');
+        expect(text?.includes('woofers')).toBe(enabled);
+      }
     });
 
     it('is not offered while an imported model is shown', () => {
