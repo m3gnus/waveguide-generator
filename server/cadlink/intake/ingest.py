@@ -2049,6 +2049,8 @@ def _ingest_bundle(
             except (ImportedMeshDependencyError, MeshTooLarge, SolverMemoryTooLarge):
                 raise
             except ChildRefusal as exc:
+                if deadline is not None and exc.details.get("budget_exhausted") is True:
+                    raise _fem_timeout(_fem_labels(manifest["scope"]["fem_regions"])) from exc
                 # A refusal from a child that ran is already in the server log with
                 # its exit and output tail; the user's refusal keeps stage and wording.
                 raise IngestRefusal(
@@ -2866,9 +2868,13 @@ FEM_REGIONS_WALL_TIME_S = MESH_BUDGET.wall_time_s
 _FEM_TIMEOUT_MESSAGE = "preparing the FEM regions took too long. Simplify these regions in CAD, then send the model again."
 
 
+def _fem_timeout(labels: str) -> IngestRefusal:
+    return IngestRefusal("stage 7 meshing", f"{labels}: {_FEM_TIMEOUT_MESSAGE}", user_worded=True)
+
+
 def _check_fem_deadline(deadline: float, labels: str) -> None:
     if time.monotonic() >= deadline:
-        raise IngestRefusal("stage 7 meshing", f"{labels}: {_FEM_TIMEOUT_MESSAGE}", user_worded=True)
+        raise _fem_timeout(labels)
 
 
 def _horizontal_fem_refusal(labels: str) -> IngestRefusal:

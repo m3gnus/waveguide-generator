@@ -858,7 +858,8 @@ def test_a_fem_region_mirrored_on_the_cad_slack_says_so():
     assert note["detail"].startswith("The FEM region 'Chamber' mirrors left/right (x = 0) to within 0.4 mm")
     assert dr.fem_region_approximate_finding("Chamber", verdicts, domain_planes=["y0"]) is None
 
-def test_expired_fem_budget_stops_exterior_retry(tmp_path, monkeypatch):
+@pytest.mark.parametrize("during_retry", [False, True])
+def test_expired_fem_budget_stops_exterior_retry(tmp_path, monkeypatch, during_retry):
     from types import SimpleNamespace
     from server.cadlink.intake import ingest
 
@@ -866,12 +867,17 @@ def test_expired_fem_budget_stops_exterior_retry(tmp_path, monkeypatch):
     clock = [0.0]
     monkeypatch.setattr(ingest, "time", SimpleNamespace(monotonic=lambda: clock[0], time=ingest.time.time))
 
+    def timeout(*args, **kwargs):
+        if not during_retry:
+            pytest.fail("started an exterior retry after the deadline")
+        raise ingest.ChildRefusal("stage 7 meshing", "child timeout", details={"budget_exhausted": True})
+
     def exhaust(*args, **kwargs):
-        clock[0] = kwargs["deadline"]
-        monkeypatch.setattr(ingest, "build_imported_mesh_isolated",
-                            lambda *a, **k: pytest.fail("started an exterior retry after the deadline"))
+        if not during_retry:
+            clock[0] = kwargs["deadline"]
+        monkeypatch.setattr(ingest, "build_imported_mesh_isolated", timeout)
         raise ingest.IngestRefusal("stage 7 meshing", "mirror failed", symmetry_plane="x0")
 
     monkeypatch.setattr(ingest, "_mesh_coupled_regions", exhaust)
-    with pytest.raises(ingest.IngestRefusal, match="preparing the FEM regions took too long"):
+    with pytest.raises(ingest.IngestRefusal, match="FEM region .*preparing the FEM regions took too long"):
         _ingest(bundle, tmp_path)
