@@ -143,6 +143,9 @@ _INGEST_ID = re.compile(r"^wgi_[0-9A-HJKMNP-TV-Z]{26}$")
 #: that empties this map costs one rebuild, never a wrong answer.
 _DEFERRED_VIEWPORTS: dict[str, asyncio.Task[Any]] = {}
 # Automatic solver-frame surveys in flight, by snapshot (``_schedule_frame_suggestion``).
+
+# Avoid scheduling duplicate background tasks. Foreground reads share the
+# survey itself in ensure_frame_suggestion.
 _FRAME_SUGGESTIONS: dict[str, asyncio.Task[Any]] = {}
 
 #: Every ingestion waiting for a shared content-addressed build.  The task is
@@ -359,8 +362,8 @@ def _schedule_frame_suggestion(store: CadLinkStore, record: Mapping[str, Any]) -
     """Survey an unlinked import for its solver frame without holding the response.
 
     Part of the import command (M1e): the suggestion is cached per snapshot, so
-    the frame card reads it. The card's own read computes it if this has not
-    finished yet; the survey is deterministic, so doing both costs time only.
+    the frame card reads it. A card read while this survey runs waits for its
+    answer rather than surveying again (``ensure_frame_suggestion``).
     """
 
     snapshot = str(record.get("manifest_sha256") or "")

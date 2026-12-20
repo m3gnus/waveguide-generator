@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+import threading
 from typing import Any
 
 from fastapi import FastAPI
@@ -105,6 +106,72 @@ def test_the_suggestion_is_computed_once_per_snapshot_and_algorithm(tmp_path: Pa
     fresh = ensure_frame_suggestion(store, record)
     assert fresh["status"] == "unavailable" and "Pick the front" in fresh["reason"]
     assert store.get_frame_suggestion(record["manifest_sha256"], "frame-infer-test") is None
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_concurrent_surveys_of_one_snapshot_survey_it_once(tmp_path: Path, monkeypatch, fails) -> None:
+    """The import's background survey and the card's read, racing: the mesh is surveyed once."""
+
+    from server.cadlink.intake import readings
+
+    store = CadLinkStore(tmp_path / "cadlink.db")
+    record = _record(tmp_path, "+x")
+    original = frame_infer.infer_record_frame
+    surveyed: list[str] = []
+    started = threading.Event()
+    second_looked = threading.Event()
+    wait = readings.Future.result
+
+    def wait_for_survey(future, timeout=None):
+        second_looked.set()
+        return wait(future, timeout=timeout)
+
+    def infer_record_frame(*args: Any, **kwargs: Any) -> Any:
+        surveyed.append(threading.current_thread().name)
+        if threading.current_thread().name == "first":
+            started.set()
+            # Still surveying when the second command finds nothing cached.
+            assert second_looked.wait(10)
+        if fails:
+            raise ValueError("unreadable survey")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(readings.Future, "result", wait_for_survey)
+    monkeypatch.setattr(frame_infer, "infer_record_frame", infer_record_frame)
+    results: dict[str, Any] = {}
+
+    def command() -> None:
+        results[threading.current_thread().name] = ensure_frame_suggestion(store, record)
+
+    first = threading.Thread(target=command, name="first")
+    first.start()
+    assert started.wait(10)
+    second = threading.Thread(target=command, name="second")
+    second.start()
+    first.join(60)
+    second.join(60)
+    assert not first.is_alive() and not second.is_alive()
+    assert surveyed == ["first"]
+    assert second_looked.is_set()
+    if fails:
+        assert results["first"]["status"] == "unavailable"
+    else:
+        assert results["first"]["status"] == "automatic" and results["first"]["axis"] == "+x"
+    assert results["second"] == results["first"]
+    assert readings._SURVEYS == {}
+    store.close()
+
+
+def test_a_survey_that_could_not_run_is_tried_again_by_the_next_command(tmp_path: Path, monkeypatch) -> None:
+    store = CadLinkStore(tmp_path / "cadlink.db")
+    record = _record(tmp_path, "+x")
+    text = Path(record["mesh_store_path"]).read_text(encoding="utf-8")
+    Path(record["mesh_store_path"]).write_text("damaged", encoding="utf-8")
+    assert ensure_frame_suggestion(store, record)["status"] == "unavailable"
+    Path(record["mesh_store_path"]).write_text(text, encoding="utf-8")
+    again = ensure_frame_suggestion(store, record)
+    assert again["status"] == "automatic" and again["axis"] == "+x"
+    store.close()
 
 
 def test_an_unsurveyable_record_preselects_wgs_fallback_and_never_asks(tmp_path: Path) -> None:

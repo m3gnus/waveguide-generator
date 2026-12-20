@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from concurrent.futures import Future, TimeoutError as FutureTimeout
+from copy import deepcopy
 import logging
+import threading
 from typing import Any, TYPE_CHECKING
 
 import numpy as np
@@ -606,6 +609,13 @@ def _cached_suggestion(store: CadLinkStore, record: Mapping[str, Any]) -> dict[s
     return store.get_frame_suggestion(snapshot, ALGORITHM_VERSION)
 
 
+# Share concurrent work only for the same store and ingestion. A failed
+# survey of one retained mesh says nothing about a new copy of the snapshot.
+_SURVEYS: dict[tuple[int, str, str, str], Future[dict[str, Any]]] = {}
+_SURVEY_GUARD = threading.Lock()
+_SURVEY_WAIT_SECONDS = 10.0
+
+
 def ensure_frame_suggestion(
     store: CadLinkStore, record: Mapping[str, Any]
 ) -> dict[str, Any] | None:
@@ -615,17 +625,53 @@ def ensure_frame_suggestion(
     snapshot and the algorithm version, so a new algorithm recomputes and a
     confirmation is never touched. A survey that could not run is returned
     but not cached, so the next command tries again. None for a linked record.
+
+    An import and a simultaneous card read share the result, including a
+    transient failure. A stalled background survey cannot block the card
+    indefinitely. After the wait budget the card runs its own survey.
     """
 
     if not record_is_unlinked(record):
         return None
-    from server.mesh.artifact import read_verified_import_mesh
-
-    from server.cadlink.interpretation.frame_infer import STATUS_UNAVAILABLE, infer_record_frame, unavailable
+    from server.cadlink.interpretation.frame_infer import ALGORITHM_VERSION
 
     cached = _cached_suggestion(store, record)
     if cached is not None:
         return cached
+    snapshot = _snapshot(record)
+    if not snapshot:
+        return _survey_record(store, record)
+    key = (id(store), snapshot, ALGORITHM_VERSION, str(record.get("ingest_id") or ""))
+    with _SURVEY_GUARD:
+        pending = _SURVEYS.get(key)
+        if pending is None:
+            _SURVEYS[key] = own = Future()
+    if pending is not None:
+        try:
+            return deepcopy(pending.result(timeout=_SURVEY_WAIT_SECONDS))
+        except FutureTimeout:
+            return _survey_record(store, record)
+    try:
+        # A previous owner may have completed after our first cache read.
+        cached = _cached_suggestion(store, record)
+        result = cached if cached is not None else _survey_record(store, record)
+        own.set_result(deepcopy(result))
+        return result
+    except BaseException as exc:
+        own.set_exception(exc)
+        raise
+    finally:
+        with _SURVEY_GUARD:
+            del _SURVEYS[key]
+
+
+def _survey_record(store: CadLinkStore, record: Mapping[str, Any]) -> dict[str, Any]:
+    """Survey this record's mesh; cache the answer unless the survey could not run."""
+
+    from server.mesh.artifact import read_verified_import_mesh
+
+    from server.cadlink.interpretation.frame_infer import STATUS_UNAVAILABLE, infer_record_frame, unavailable
+
     frame = record_frame(record)
     allowed = _record_allowed(frame) if frame is not None else ()
     try:
@@ -751,9 +797,7 @@ def frame_preview(store: CadLinkStore, record: Mapping[str, Any]) -> dict[str, A
                 "previewFromRecord": (solver_from_assembly @ assembly_from_record).tolist(),
             }
         )
-    suggestion = _cached_suggestion(store, record) if frame is not None else None
-    if frame is not None and suggestion is None:
-        suggestion = ensure_frame_suggestion(store, record)
+    suggestion = ensure_frame_suggestion(store, record) if frame is not None else None
     confirmed_axis = confirmed["axis"] if confirmed is not None else None
     carried = carried_axis(row, requirement) if confirmed is None else None
     # A person's choice first (``manual_choice``), else WG's own decision.
