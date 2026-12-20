@@ -496,11 +496,16 @@ def spectra(results, channel_ids, driver_ids, combined_id):
     against unit acceleration), so only like quantities are compared.
     """
 
-    def basis(channel):
-        metadata = channel.get("metadata") if isinstance(channel.get("metadata"), Mapping) else {}
+    def basis(channel, seen=()):
+        metadata = channel.get("metadata") if isinstance(channel, Mapping) else None
+        metadata = metadata if isinstance(metadata, Mapping) else {}
         members = metadata.get("derived_from_channels")
         if metadata.get("source_normalization") is None and isinstance(members, list):
-            return "+".join(sorted(str(basis(results["channels"].get(member, {}))) for member in members))
+            # An unreadable or cyclic member is an unknown basis, never a crash.
+            return "+".join(sorted(
+                "unknown" if not isinstance(member, str) or member in seen
+                else str(basis(results["channels"].get(member), (*seen, member)))
+                for member in members))
         return metadata.get("source_normalization")
 
     output = {}
@@ -645,7 +650,14 @@ async def _solve(data_dir: Path, report: Mapping[str, Any], engines: Sequence[st
                 outcome["comparison_skipped"] = "Geometry, excitation, processing or solver options differ from BEAT CPU."
                 continue
             delta = compare_spectra(reference, outcome["spectra"])
-            if delta is None:
+            bases = {key: (reference[key].get("basis"), spectrum.get("basis"))
+                     for key, spectrum in outcome["spectra"].items() if key in reference}
+            if delta is None and any(ours != theirs for ours, theirs in bases.values()):
+                outcome["comparison_skipped"] = (
+                    "Pressure is per a different source basis than BEAT CPU's: "
+                    + "; ".join(f"{key}: {theirs} vs {ours}" for key, (ours, theirs) in sorted(bases.items())
+                                if ours != theirs) + ".")
+            elif delta is None:
                 outcome["comparison_skipped"] = "Channels, quantities or frequencies differ from BEAT CPU."
             else:
                 outcome["difference_from_beat_cpu"] = delta

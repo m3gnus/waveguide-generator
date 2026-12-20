@@ -319,6 +319,10 @@ def test_spectra_per_unit_velocity_are_never_compared_with_spectra_per_unit_acce
     same = qual.compare_spectra(velocity, results("native_rms_velocity"))
     assert same["combined"] == {"max_abs_spl_db": 0, "max_abs_phase_deg": 0}
 
+    odd = good_results()
+    odd["channels"]["combined"]["metadata"]["derived_from_channels"] = ["combined", "absent", 7, ["x"]]
+    assert "unknown" in qual.spectra(odd, [], [], "combined")["combined"]["basis"]  # a cycle or bad id never raises
+
 
 def test_live_requests_are_comparable_only_with_the_same_drive_and_observations(report):
     for name, case in report["cases"].items():
