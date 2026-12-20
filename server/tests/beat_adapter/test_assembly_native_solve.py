@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from server.contracts.conventions import engineering_to_solver
+from server.contracts.conventions import ENGINEERING_PHASE_CONVENTION, engineering_to_solver
 from server.jobs.models import SolveRequest
 from server.solver import beat_transducer_imported as jobs
 from server.solver.beat_adapter.observations import build_observations
@@ -386,6 +386,13 @@ def test_wired_solve_and_stored_recombine_share_network_math(solid, record, monk
     prepared = prepare_network_bases(bundle["results_by_id"], solve_request.geometry)
     diagnostics = prepared.diagnostics({W1: np.ones(3)})
     assert network["impedance"]["real"] == diagnostics["networks"][network_id]["input_impedance_ohm"]["real"]
+    assert network["metadata"]["impedance_quantity"] == "electrical_input_impedance"
+    assert network["metadata"]["impedance_units"] == "ohms"
+    assert network["metadata"]["impedance_drive"] == "rms_voltage"
+    assert network["metadata"]["source_normalization"] == "native_rms_voltage"
+    assert network["metadata"]["impedance_phase_convention"] == ENGINEERING_PHASE_CONVENTION
+    assert network["metadata"]["drive"] == {"voltage_v": solve_request.geometry.drive_voltage_v, "rg_ohm": 0.0}
+    assert "acoustic_impedance" not in network
     assert set(network["metadata"]["wiring"]["drivers"]) == {W1, W2}
     spec = request(w2_driver=True, processing={W1: {}, W2: {}}).geometry.combine
     stored = {key: value for key, value in result.items() if not key.startswith("_")}

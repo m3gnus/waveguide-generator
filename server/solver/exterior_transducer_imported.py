@@ -42,7 +42,7 @@ from .imported_channels import (
     imported_validity_metadata,
     scale_channel_result,
 )
-from .result_mapping import build_solver_response, json_safe_native_value
+from .result_mapping import build_solver_response, electrical_drive_metadata, json_safe_native_value
 
 
 def enabled(channels: Sequence) -> bool:
@@ -343,12 +343,7 @@ def package_sweep(
             response["metadata"]["acoustic_impedance_note"] = "Sd not determined; enter Sd to get acoustic impedance"
         response["impedance"] = impedance
         response["metadata"].update(
-            impedance_units="ohms",
-            impedance_quantity="electrical_input_impedance",
-            impedance_drive="rms_voltage",
-            impedance_phase_convention=ENGINEERING_PHASE_CONVENTION,
-            source_normalization="native_rms_voltage",
-            drive={"voltage_v": geometry.drive_voltage_v, "rg_ohm": 0.0},
+            **electrical_drive_metadata(geometry.drive_voltage_v),
             driver={
                 **({"spec": channel.exterior_transducer.model_dump(mode="json")}
                    if channel.exterior_transducer.version == 2 else {}),
@@ -429,11 +424,10 @@ def package_sweep(
                     metadata={"solver_backend": solver_engine["engine"], "solver_engine": dict(solver_engine),
                               "drive_channel_id": group.id, "label": group.label,
                               "derived_from_channels": group.driver_ids(),
-                              "phase_time_convention": PHASE_TIME_CONVENTION, "wiring": diagnostics,
-                              "impedance_units": "ohms", "impedance_quantity": "electrical_input_impedance",
-                              "impedance_drive": "rms_voltage", "source_normalization": "native_rms_voltage",
-                              "drive": {"voltage_v": geometry.drive_voltage_v, "rg_ohm": 0.0},
-                              "impedance_phase_convention": ENGINEERING_PHASE_CONVENTION})
+                              "phase_time_convention": PHASE_TIME_CONVENTION, "wiring": diagnostics})
+                # The generic response initializes acoustic impedance metadata.
+                # Override it together with the network's electrical spectrum.
+                response["metadata"].update(electrical_drive_metadata(geometry.drive_voltage_v))
                 response["impedance"] = {"frequencies": frequencies.tolist(), **electrical}
                 response.pop("acoustic_impedance", None)
                 channels[group.id] = response

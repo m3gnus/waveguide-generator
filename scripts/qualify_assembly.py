@@ -15,6 +15,15 @@ composition the model Solve uses (``compose_solve_request``):
   driver: the BEAT v3 request carries the horn as a prescribed ideal source
   beside the woofers' voltage ports, in one coupled request.
 
+``--extended`` adds two cases:
+
+- ``sketched-diaphragm``: a sketched cone woofer at fixed velocity whose
+  surround moves against its cone; every request must carry the record's
+  signed patch weights. It needs a mesher that builds sketched diaphragms.
+- ``wired-lf``: two driven woofers wired through a series inductor, with the
+  design's own crossover. Coupled engines receive the network and report its
+  input impedance; the other engines are refused, as the app refuses them.
+
 The geometry phase runs anywhere the design mesher does. The solve phase is
 opt-in (``--solve``): it runs each case on every engine available here,
 through the job runtime, and checks what comes back. Valid solves retain the
@@ -24,6 +33,7 @@ Metal and a provisioned BEAT runtime:
 
     python scripts/qualify_assembly.py --json assembly.json
     python scripts/qualify_assembly.py --solve --require beat-cpu --require metal --json assembly.json
+    python scripts/qualify_assembly.py --extended --solve --require beat-cpu --json assembly.json
 """
 
 from __future__ import annotations
@@ -52,6 +62,7 @@ W1 = "00000000-0000-4000-8000-00000000a001"
 W2 = "00000000-0000-4000-8000-00000000a002"
 G_HF = "00000000-0000-4000-8000-00000000b001"
 G_LF = "00000000-0000-4000-8000-00000000b002"
+N_LF = "00000000-0000-4000-8000-00000000c001"
 
 HORN: dict[str, Any] = {
     "formula": "R-OSSE", "R": 100, "r0": 12.7, "a0": 15.5, "a": 25, "k": 2, "m": 0.85,
@@ -74,6 +85,18 @@ QUALIFIED_ENGINES = ("beat-cpu", "beat-metal", "metal", "bempp")
 COUPLED_ENGINES = frozenset({"beat-cpu", "beat-metal", "metal"})
 FREQUENCIES_HZ = (200.0, 500.0, 1000.0, 2000.0)
 
+#: Both woofers in parallel behind a series inductor (SI values).
+WIRING: dict[str, Any] = {"id": N_LF, "label": "LF network", "network": {"kind": "series", "children": [
+    {"kind": "L", "value": 0.0015},
+    {"kind": "parallel", "children": [{"kind": "driver", "radiator_id": W1}, {"kind": "driver", "radiator_id": W2}]},
+]}}
+#: The design's saved crossover: the combine wire, by signal group id.
+CROSSOVER: dict[str, Any] = {"members": [G_LF, G_HF], "reference": G_HF, "channels": {
+    G_LF: {"lp": {"family": "lr", "order": 4, "fc_hz": 600}, "gain": {"mode": "manual", "db": -3},
+           "delay": {"mode": "manual", "ms": 0}},
+    G_HF: {"hp": {"family": "lr", "order": 4, "fc_hz": 600}, "gain": {"mode": "manual", "db": 0},
+           "delay": {"mode": "manual", "ms": 0.1}},
+}}
 
 def _woofer(identity: str, placement: Mapping[str, Any], *, shape: Mapping[str, Any] | None = None,
             radius_mm: float = 80.0) -> dict[str, Any]:
@@ -93,8 +116,20 @@ def _assembly(woofers: Sequence[Mapping[str, Any]], members: Sequence[Mapping[st
     return assembly
 
 
-def cases() -> dict[str, dict[str, Any]]:
-    """The qualification designs, by case name."""
+def _sketched_shape() -> dict[str, Any]:
+    """A cone diaphragm drawn in the source editor; its surround moves against the cone."""
+
+    from hornlab_mesher.source_contour import ContourDrive, cone
+    from server.source_editor import canonical_document
+
+    contour = cone(75, 25, cap_radius_mm=20, cap_height_mm=6, surround_width_mm=5, surround_depth_mm=-1)
+    drive = ContourDrive("motor", tuple((segment.id, -0.25 if segment.id == "surround" else 1.0)
+                                        for segment in contour.segments if segment.role == "moving"), "axial")
+    return {"kind": "sketched", "diaphragm": canonical_document(contour, drive)}
+
+
+def cases(*, extended: bool = False) -> dict[str, dict[str, Any]]:
+    """The qualification designs, by case name; ``extended`` appends the sketched and wired cases."""
 
     below = {"anchor": "below", "gap_mm": 10}
     spaced = {"anchor": "free", "x_mm": 0, "y_mm": -400, "spacing_to": {"radiator_id": W1, "distance_mm": 175}}
@@ -110,6 +145,12 @@ def cases() -> dict[str, dict[str, Any]]:
             drivers={W1: DRIVER, W2: DRIVER},
         ),
     }
+    if extended:
+        assemblies["sketched-diaphragm"] = _assembly([_woofer(W1, below, shape=_sketched_shape())])
+        assemblies["wired-lf"] = {
+            **_assembly([_woofer(W1, below), _woofer(W2, spaced)], drivers={W1: DRIVER, W2: DRIVER}),
+            "wiring_groups": [copy.deepcopy(WIRING)], "crossover": {"enabled": True, "spec": copy.deepcopy(CROSSOVER)},
+        }
     return {name: {**copy.deepcopy(HORN), "assembly": assembly} for name, assembly in assemblies.items()}
 
 
@@ -185,15 +226,21 @@ def solve_setup(record: Mapping[str, Any], assembly: Mapping[str, Any], engine: 
     """The setup the front end sends for one engine, with its explanation if drivers fall back.
 
     Drivers bind to radiators by identity. Engines without coupled exterior
-    drivers solve every radiator at its prescribed velocity, and say so.
+    drivers solve every radiator at its prescribed velocity, and say so; a
+    wired design retains its drivers so the runtime can check eligibility.
     """
 
     drivers = assembly.get("drivers") or {}
-    coupled = engine in COUPLED_ENGINES
+    wiring = assembly.get("wiring_groups") or []
+    coupled = engine in COUPLED_ENGINES or bool(wiring)
     channels = []
     for excitation in record["excitations"]:
         channel: dict[str, Any] = {"id": excitation["id"], "source_ids": list(excitation["source_ids"]),
                                    "motion": excitation["motion"]}
+        weights = excitation.get("patch_weights") or {}
+        # Unit weights are the default; signed sketch weights must reach the request.
+        if any(weight != 1.0 for weight in weights.values()):
+            channel["patch_weights"] = dict(weights)
         if coupled and excitation["id"] in drivers:
             channel["exterior_transducer"] = {**drivers[excitation["id"]]["exterior_transducer"], "motion_axis": MOTION_AXIS}
         channels.append(channel)
@@ -211,7 +258,12 @@ def solve_setup(record: Mapping[str, Any], assembly: Mapping[str, Any], engine: 
                                 "driver_groups": groups}
     if any("exterior_transducer" in channel for channel in channels):
         geometry["drive_voltage_v"] = 2.83
-    if len(groups) == 2:
+    if wiring:
+        geometry["wiring_groups"] = copy.deepcopy(list(wiring))
+    crossover = assembly.get("crossover") or {}
+    if crossover.get("enabled") and crossover.get("spec"):
+        geometry["combine"] = copy.deepcopy(crossover["spec"])
+    elif len(groups) == 2:
         hf, lf = groups[0]["id"], groups[1]["id"]
         geometry["combine"] = {"members": [lf, hf], "reference": hf, "channels": {
             lf: {"lp": {"family": "lr", "order": 4, "fc_hz": 800}},
@@ -257,17 +309,26 @@ def coupled_plan(record: Mapping[str, Any], request: Any, engine: str = "beat-cp
     }
 
 
-def geometry_phase(data_dir: Path, engines: Sequence[str] = QUALIFIED_ENGINES) -> dict[str, Any]:
-    """Compile every case and compose every engine's request; nothing is solved."""
+def geometry_phase(data_dir: Path, engines: Sequence[str] = QUALIFIED_ENGINES, *, extended: bool = False) -> dict[str, Any]:
+    """Compile every case and compose every engine's request; nothing is solved.
+
+    A design the producer refuses (an older mesher and a sketch) is reported,
+    not skipped; so is each engine the app refuses for a case.
+    """
 
     from server.cadlink.store import CadLinkStore
+    from server.mesh.builder import AssemblyRefusal
 
     store = CadLinkStore.for_data_dir(data_dir)
     store.initialize()
-    report: dict[str, Any] = {"cases": {}}
+    report: dict[str, Any] = {"cases": {}, "refused": {}}
     try:
-        for revision, (name, dump) in enumerate(cases().items(), start=1):
-            record = compile_case(store, data_dir, dump, revision=revision)
+        for revision, (name, dump) in enumerate(cases(extended=extended).items(), start=1):
+            try:
+                record = compile_case(store, data_dir, dump, revision=revision)
+            except AssemblyRefusal as exc:
+                report["refused"][name] = str(exc)
+                continue
             entry: dict[str, Any] = {"record": record, "dump": dump, "inventory": inventory(record), "requests": {}}
             if name == "horn-only":
                 entry["horn_only_identity"] = horn_only_identity(record, dump)
@@ -277,7 +338,7 @@ def geometry_phase(data_dir: Path, engines: Sequence[str] = QUALIFIED_ENGINES) -
                 summary: dict[str, Any] = {"setup": setup, "notice": notice, "request": request,
                                            "transducer_channels": [channel.id for channel in request.geometry.drive_channels
                                                                    if channel.exterior_transducer is not None]}
-                if summary["transducer_channels"]:
+                if summary["transducer_channels"] and engine in COUPLED_ENGINES:
                     summary["coupled_plan"] = coupled_plan(record, request, engine)
                 entry["requests"][engine] = summary
             report["cases"][name] = entry
@@ -289,7 +350,10 @@ def geometry_phase(data_dir: Path, engines: Sequence[str] = QUALIFIED_ENGINES) -
 def geometry_verdicts(report: Mapping[str, Any]) -> list[str]:
     """Every geometry-phase failure, as a sentence; empty when the phase passes."""
 
-    failures = []
+    from server.design.schema import AssemblyWiringGroup
+    from server.solve_request import ChannelCombineSpec
+
+    failures = [f"{name}: the design did not compile: {reason}" for name, reason in report.get("refused", {}).items()]
     for name, entry in report["cases"].items():
         identity = entry.get("horn_only_identity")
         if identity is not None:
@@ -299,13 +363,32 @@ def geometry_verdicts(report: Mapping[str, Any]) -> list[str]:
         wanted = [HF_RADIATOR_ID, *(woofer["id"] for woofer in assembly["woofers"] if woofer.get("enabled", True))]
         if entry["inventory"]["excitations"] != wanted:
             failures.append(f"{name}: excitations {entry['inventory']['excitations']} are not the radiators {wanted}")
+        wiring = [AssemblyWiringGroup.model_validate(group) for group in assembly.get("wiring_groups") or []]
+        crossover = assembly.get("crossover") or {}
+        weights = {excitation["id"]: excitation.get("patch_weights") or dict.fromkeys(excitation["source_ids"], 1.0)
+                   for excitation in entry["record"]["excitations"]}
+        for woofer in assembly["woofers"]:
+            shape = woofer.get("shape", {})
+            if shape.get("kind") == "sketched" and woofer.get("enabled", True):
+                expected = {f"{woofer['id']}/{key}": value
+                            for key, value in shape["diaphragm"]["drive"]["weights"].items()}
+                if weights.get(woofer["id"]) != expected:
+                    failures.append(f"{name}: compiled patch weights differ from the sketch drive")
         for engine, summary in entry["requests"].items():
+            geometry = summary["request"].geometry
+            if list(geometry.wiring_groups) != wiring:
+                failures.append(f"{name}/{engine}: the wiring networks are not the design's")
+            if crossover.get("enabled") and crossover.get("spec") and geometry.combine != ChannelCombineSpec.model_validate(crossover["spec"]):
+                failures.append(f"{name}/{engine}: the combined result is not the design's crossover")
+            for channel in geometry.drive_channels:
+                if (channel.patch_weights or dict.fromkeys(channel.source_ids, 1.0)) != weights.get(channel.id):
+                    failures.append(f"{name}/{engine}: patch weights of {channel.id} are not the compiled excitation's")
             drivers = set((assembly.get("drivers") or {}))
-            if engine in COUPLED_ENGINES and set(summary["transducer_channels"]) != drivers:
+            if (engine in COUPLED_ENGINES or wiring) and set(summary["transducer_channels"]) != drivers:
                 failures.append(f"{name}/{engine}: drivers {sorted(drivers)} are not all coupled")
-            if engine not in COUPLED_ENGINES and summary["transducer_channels"]:
+            if not wiring and engine not in COUPLED_ENGINES and summary["transducer_channels"]:
                 failures.append(f"{name}/{engine}: a prescribed-velocity engine was sent exterior drivers")
-            if drivers and engine not in COUPLED_ENGINES and not summary["notice"]:
+            if drivers and not wiring and engine not in COUPLED_ENGINES and not summary["notice"]:
                 failures.append(f"{name}/{engine}: the prescribed-velocity fallback is not explained")
             wanted_processing = {member["radiator_id"]: {"weight": float(member.get("weight", 1.0)),
                                                          "delay_ms": float(member.get("delay_ms", 0.0)),
@@ -470,6 +553,18 @@ async def _solve(data_dir: Path, report: Mapping[str, Any], engines: Sequence[st
                     # The same read-only capability/admission owner as the app.
                     # Installed modules alone do not establish support for this case.
                     plan = await runtime.plan_imported(request)
+                    if getattr(request.geometry, "wiring_groups", None) and engine not in COUPLED_ENGINES:
+                        verdict = next((item for item in plan.get("engines", []) if item["name"] == engine), {})
+                        reason = verdict.get("reason") or ""
+                        if (plan["engine"] is None and verdict.get("solves") is False
+                                and verdict.get("stage") == "capability"
+                                and verdict.get("code") == "imported_feature_unsupported_by_engine"
+                                and "coupled exterior transducers" in reason):
+                            outcome.update(status="not-applicable", reason=reason, expected_refusal=True)
+                        else:
+                            outcome["findings"].append("runtime did not refuse unsupported wiring as expected")
+                        solved[f"{name}/{engine}"] = outcome
+                        continue
                     if plan["engine"] != engine:
                         outcome.update(status="not-applicable", reason=plan["reason"], code=plan.get("code"))
                         solved[f"{name}/{engine}"] = outcome
@@ -488,18 +583,21 @@ async def _solve(data_dir: Path, report: Mapping[str, Any], engines: Sequence[st
                         results = await runtime.get_results(job_id)
                         combine = request.geometry.combine
                         polar = request.options.polar_config
-                        channel_ids = [channel.id for channel in request.geometry.drive_channels]
+                        # A wiring network is a result channel with its own input impedance.
+                        # Measurement harnesses reuse this loop with requests that predate wiring.
+                        networks = [group.id for group in getattr(request.geometry, "wiring_groups", None) or []]
+                        channel_ids = [channel.id for channel in request.geometry.drive_channels] + networks
+                        driver_ids = [*summary["transducer_channels"], *networks]
                         combined_id = getattr(combine, "id", None)
                         outcome["findings"] = result_findings(
                             results,
                             channel_ids=channel_ids,
-                            driver_ids=summary["transducer_channels"],
+                            driver_ids=driver_ids,
                             combined_id=combined_id,
                             frequencies_hz=request.options.frequencies_hz, polar_axes=polar.enabled_axes,
                             angle_count=polar.angle_range[2])
                         if not outcome["findings"] and on_result is None:
-                            outcome["spectra"] = spectra(
-                                results, channel_ids, summary["transducer_channels"], combined_id)
+                            outcome["spectra"] = spectra(results, channel_ids, driver_ids, combined_id)
                         if on_result is not None:
                             outcome["measurement"] = await on_result(runtime, job_id, results, request)
                     elif not outcome["findings"]:
@@ -551,6 +649,7 @@ def public_report(report: Mapping[str, Any], solved: Mapping[str, Any] | None, f
                    if "coupled_plan" in summary else {}),
             } for engine, summary in entry["requests"].items()},
         } for name, entry in report["cases"].items()},
+        **({"refused": dict(report["refused"])} if report.get("refused") else {}),
         **({"solves": dict(solved)} if solved is not None else {}),
     }
 
@@ -558,6 +657,8 @@ def public_report(report: Mapping[str, Any], solved: Mapping[str, Any] | None, f
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--solve", action="store_true", help="also solve every case on the engines available here")
+    parser.add_argument("--extended", action="store_true",
+                        help="also qualify a sketched diaphragm and wired LF drivers with their crossover")
     parser.add_argument("--require", action="append", default=[], choices=QUALIFIED_ENGINES,
                         help="fail unless this engine is available (repeatable)")
     parser.add_argument("--timeout", type=float, default=1800.0, help="seconds allowed per solve")
@@ -577,7 +678,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 def _run(args: argparse.Namespace, session_path: Path) -> int:
     with tempfile.TemporaryDirectory(prefix="wg-qualify-assembly-", dir=session_path) as folder:
         data_dir = Path(folder)
-        report = geometry_phase(data_dir)
+        report = geometry_phase(data_dir, extended=args.extended)
         failures = geometry_verdicts(report)
         solved = None
         if args.solve:
@@ -591,7 +692,7 @@ def _run(args: argparse.Namespace, session_path: Path) -> int:
                     key = f"{name}/{engine}"
                     if key not in solved:
                         solved[key] = {"status": "unavailable", "reason": status.get(engine, "not detected"), "findings": []}
-                    if engine in args.require and solved[key]["status"] != "complete":
+                    if engine in args.require and solved[key]["status"] != "complete" and not solved[key].get("expected_refusal"):
                         failures.append(f"{key}: required engine did not complete this case ({solved[key]['status']})")
             failures += [f"{key}: {finding}" for key, outcome in solved.items() for finding in outcome["findings"]]
         evidence = public_report(report, solved, failures)

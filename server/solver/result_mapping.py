@@ -1389,6 +1389,20 @@ __all__ = [
 ]
 
 
+def electrical_drive_metadata(voltage: float) -> dict:
+    """Describe the electrical spectrum shared by drivers and their networks."""
+    from server.contracts.conventions import ENGINEERING_PHASE_CONVENTION
+
+    return {
+        "impedance_units": "ohms",
+        "impedance_quantity": "electrical_input_impedance",
+        "impedance_drive": "rms_voltage",
+        "impedance_phase_convention": ENGINEERING_PHASE_CONVENTION,
+        "source_normalization": "native_rms_voltage",
+        "drive": {"voltage_v": voltage, "rg_ohm": 0.0},
+    }
+
+
 def map_coupled_transducer_response(response, sweep, request, channel, spec):
     """Add the exterior route's voltage driver contract to a FEM channel."""
     from server.contracts.conventions import ENGINEERING_PHASE_CONVENTION, SOLVER_TIME_CONVENTION, solver_to_engineering
@@ -1450,10 +1464,7 @@ def map_coupled_transducer_response(response, sweep, request, channel, spec):
     response["impedance"] = electrical
     driver_spec = spec.exterior_transducer.model_dump(mode="json")
     response["metadata"].update(
-        impedance_units="ohms", impedance_quantity="electrical_input_impedance",
-        impedance_drive="rms_voltage", impedance_phase_convention=ENGINEERING_PHASE_CONVENTION,
-        source_normalization="native_rms_voltage", source_motion="axial",
-        drive={"voltage_v": voltage, "rg_ohm": 0.0},
+        **electrical_drive_metadata(voltage), source_motion="axial",
         driver={"spec": driver_spec, "label": channel, "drive_voltage_v": voltage, "rg_ohm": 0.0,
                 "electrical_impedance_ohm": electrical,
                 "input_power_w": input_power,
