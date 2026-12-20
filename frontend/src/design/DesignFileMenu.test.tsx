@@ -453,7 +453,7 @@ describe('design file export menu', () => {
   describe('assembly mesh STL (experimental)', () => {
     const LABEL = 'Assembly mesh STL (experimental)';
     const withWoofer = () => useDesignStore.getState().commitEmbedded({ assembly: addWoofer(emptyAssembly(), { anchor: 'below' }).assembly }, 'step');
-    const OMITS = 'leave out the Sources and baffle assembly';
+    const OMITS = 'Choose Assembly mesh STL (experimental)';
     /** Opens the menu once: a second open() would toggle it shut. */
     function menu() {
       const items = open();
