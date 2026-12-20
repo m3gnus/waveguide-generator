@@ -734,15 +734,17 @@ def test_auto_full_fallback_keeps_rotated_translated_standalone_chamber_frame(tm
     np.testing.assert_allclose(frame['origin'], [0., 0., 0.], atol=1e-12)
 
 
-def test_auto_fallback_uses_typed_plane_and_resets_deadline(tmp_path, monkeypatch):
+def test_auto_fallback_uses_typed_plane_and_shares_deadline(tmp_path, monkeypatch):
     from server.cadlink.intake import ingest
     bundle, _, _ = symmetry_bundle(tmp_path / 'returns', sealed=True)
     original = ingest._mesh_coupled_regions
     deadlines = []
     exterior_attempts = []
+    exterior_deadlines = []
     build = ingest.build_imported_mesh_isolated
 
     def exterior(*args, **kwargs):
+        exterior_deadlines.append(kwargs.get("deadline"))
         exterior_attempts.append(tuple(kwargs["options"].get("fem_rejected_symmetry_planes", ())))
         return build(*args, **kwargs)
 
@@ -759,7 +761,8 @@ def test_auto_fallback_uses_typed_plane_and_resets_deadline(tmp_path, monkeypatc
     assert record['symmetry']['domain_planes'] == []
     # Only the quarter and whole model. Never build an unusable y-only half.
     assert len(deadlines) == 2
-    assert deadlines[0] < deadlines[1]
+    assert deadlines[0] == deadlines[1]
+    assert exterior_deadlines == [None, deadlines[0]]
     assert exterior_attempts == [(), ("x0", "y0")]
     x0 = record['domain_decision']['planes']['x0']
     assert x0['dropped_by'] == 'fem' and 'Localized geometry verdict' in x0['detail']
@@ -854,3 +857,21 @@ def test_a_fem_region_mirrored_on_the_cad_slack_says_so():
     assert note["approximate_planes"] == ["x0"]
     assert note["detail"].startswith("The FEM region 'Chamber' mirrors left/right (x = 0) to within 0.4 mm")
     assert dr.fem_region_approximate_finding("Chamber", verdicts, domain_planes=["y0"]) is None
+
+def test_expired_fem_budget_stops_exterior_retry(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from server.cadlink.intake import ingest
+
+    bundle, _, _ = symmetry_bundle(tmp_path / "returns", sealed=True)
+    clock = [0.0]
+    monkeypatch.setattr(ingest, "time", SimpleNamespace(monotonic=lambda: clock[0], time=ingest.time.time))
+
+    def exhaust(*args, **kwargs):
+        clock[0] = kwargs["deadline"]
+        monkeypatch.setattr(ingest, "build_imported_mesh_isolated",
+                            lambda *a, **k: pytest.fail("started an exterior retry after the deadline"))
+        raise ingest.IngestRefusal("stage 7 meshing", "mirror failed", symmetry_plane="x0")
+
+    monkeypatch.setattr(ingest, "_mesh_coupled_regions", exhaust)
+    with pytest.raises(ingest.IngestRefusal, match="preparing the FEM regions took too long"):
+        _ingest(bundle, tmp_path)

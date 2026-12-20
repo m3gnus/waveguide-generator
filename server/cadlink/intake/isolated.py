@@ -158,6 +158,7 @@ def build_imported_mesh_isolated(
     include_viewport_mesh: bool = True,
     expected_sha256: str | None = None,
     expected_size_bytes: int | None = None,
+    deadline: float | None = None,
     known_symmetry_verdicts: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Mesh a returned STEP in a fresh child, signature-compatible with the
@@ -189,6 +190,7 @@ def build_imported_mesh_isolated(
             "mesh",
             payload,
             step_path=assembly_path,
+            **({"deadline": deadline} if deadline is not None else {}),
             budget=MESH_BUDGET,
             allowed_artifacts=MESH_ARTIFACTS,
             stage=MESH_STAGE,

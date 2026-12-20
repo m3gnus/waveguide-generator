@@ -213,6 +213,13 @@ def _imported_capability_blocker(
         domain = _IMPORTED_DOMAIN_LABELS.get(
             int(resolved_quadrants), f"quadrants {resolved_quadrants}"
         )
+        if int(resolved_quadrants) == 12 and {"full", "half-yz"} <= set(info.symmetry_domains):
+            return (
+                "imported_symmetry_unsupported_by_engine",
+                f"it cannot mirror this return's {domain}. For this solver, supply a whole model "
+                "or a model already cut on x = 0 if that plane is symmetric. "
+                "Changing the label on a y = 0 half cannot replace the missing geometry",
+            )
         return (
             "imported_symmetry_unsupported_by_engine",
             f"it cannot mirror this return's {domain}; it solves "

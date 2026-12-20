@@ -543,6 +543,18 @@ def _read_result(
 # -- the harness -----------------------------------------------------------
 
 
+class _WallTimeout(str):
+    """Distinguish a watchdog timeout from a memory stop without parsing its text."""
+
+
+def _region_budget_refusal(stage: str, diagnostics: str = "") -> ChildRefusal:
+    return ChildRefusal(
+        stage, "the total FEM regions wall-clock budget was exhausted. "
+        "Simplify these regions in CAD, then send the model again.",
+        details={"budget_exhausted": True}, diagnostics=diagnostics,
+    )
+
+
 @contextlib.contextmanager
 def isolated_step_task(
     task: str,
@@ -574,12 +586,12 @@ def isolated_step_task(
             return budget
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise ChildRefusal(stage, "the total FEM regions wall-clock budget was exhausted",
-                               details={"budget_exhausted": True})
+            raise _region_budget_refusal(stage)
         return replace(budget, wall_time_s=min(budget.wall_time_s, remaining))
 
     acquired = _CHILD_SLOT.acquire(timeout=remaining_budget().wall_time_s)
     if not acquired:
+        remaining_budget()  # A shared region deadline may have expired in the queue.
         raise ChildRefusal(
             stage,
             "another external-STEP import is already running; the gate allows "
@@ -752,8 +764,7 @@ def _run_child(
             # Starting and feeding the child also consume the shared deadline.
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise ChildRefusal(stage, "the total FEM regions wall-clock budget was exhausted",
-                               details={"budget_exhausted": True})
+                raise _region_budget_refusal(stage)
             budget = replace(budget, wall_time_s=min(budget.wall_time_s, remaining))
         killed_for = _supervise(process, budget, job=job, group=process_group)
     finally:
@@ -778,6 +789,8 @@ def _run_child(
                 "stopped, so nothing it produced was trusted",
                 diagnostics=diagnostics,
             )
+        if isinstance(killed_for, _WallTimeout) and deadline is not None and time.monotonic() >= deadline:
+            raise _region_budget_refusal(stage, diagnostics)
         return _verified_answer(
             envelope,
             staging=staging,
@@ -907,7 +920,7 @@ def _supervise(
         stop=lambda: terminate_process_tree(process, job, group=group),
         resource_check=resource_check,
         before_wait=resolve_group,
-        timeout_reason=(
+        timeout_reason=_WallTimeout(
             f"the isolated CAD child exceeded its {budget.wall_time_s:g} second "
             "deadline and was stopped with its descendants"
         ),

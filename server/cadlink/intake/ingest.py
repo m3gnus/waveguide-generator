@@ -1989,7 +1989,7 @@ def _ingest_bundle(
         mesh_file, _metadata_file = _viewport_paths(imports_root, key or ".pending")
         return lookup, hint_key, key, mesh_file, artifact
 
-    def mesh_for(opts: Mapping[str, Any], *, include_viewport: bool) -> tuple[dict[str, Any], str, bool, Path]:
+    def mesh_for(opts: Mapping[str, Any], *, include_viewport: bool, deadline: float | None = None) -> tuple[dict[str, Any], str, bool, Path]:
         """The solve mesh for ``opts``: served from the content-addressed cache, or built."""
 
         lookup_key = _cache_lookup_key(
@@ -2043,6 +2043,7 @@ def _ingest_bundle(
                     include_viewport_mesh=include_viewport,
                     expected_sha256=bundle.artifact_sha256,
                     expected_size_bytes=bundle.artifact_size_bytes,
+                    **({"deadline": deadline} if deadline is not None else {}),
                     **({"known_symmetry_verdicts": known_verdicts} if known_verdicts else {}),
                 )
             except (ImportedMeshDependencyError, MeshTooLarge, SolverMemoryTooLarge):
@@ -2236,8 +2237,10 @@ def _ingest_bundle(
     # replay recipe, polar grid and all FEM meshes retain one domain decision.
     fem_symmetry_notes = []
     fem_rejected: dict[str, dict[str, Any]] = {}
+    # A rejected mirror can force another exterior import. Queueing, staging
+    # and rebuilding that exterior all consume the original region budget.
+    fem_deadline = time.monotonic() + FEM_REGIONS_WALL_TIME_S
     while True:
-        fem_deadline = time.monotonic() + FEM_REGIONS_WALL_TIME_S
         reflected = (set(reflected_planes) | set(options.get("reflect_planes", ()))
                      | set((built.get("symmetry") or {}).get("reflected_planes", ())))
         reflected.update(p for p, verdict in ((built.get("symmetry") or {}).get("planes") or {}).items()
@@ -2282,7 +2285,10 @@ def _ingest_bundle(
                 fem_symmetry_notes.append({"plane": lost, "reason": reason})
             options["fem_rejected_symmetry_planes"] = [
                 *options.get("fem_rejected_symmetry_planes", ()), *losses]
-            built, cache_key, cache_hit, mesh_path = mesh_for(options, include_viewport=not defer_viewport)
+            _check_fem_deadline(fem_deadline, _fem_labels(manifest["scope"]["fem_regions"]))
+            built, cache_key, cache_hit, mesh_path = mesh_for(
+                options, include_viewport=not defer_viewport, deadline=fem_deadline,
+            )
             if not applied_planes:
                 observations = observe_record_mesh(built)
         else:
@@ -2860,6 +2866,11 @@ FEM_REGIONS_WALL_TIME_S = MESH_BUDGET.wall_time_s
 _FEM_TIMEOUT_MESSAGE = "preparing the FEM regions took too long. Simplify these regions in CAD, then send the model again."
 
 
+def _check_fem_deadline(deadline: float, labels: str) -> None:
+    if time.monotonic() >= deadline:
+        raise IngestRefusal("stage 7 meshing", f"{labels}: {_FEM_TIMEOUT_MESSAGE}", user_worded=True)
+
+
 def _horizontal_fem_refusal(labels: str) -> IngestRefusal:
     return IngestRefusal("stage 6 symmetry", f"{labels}: This solve cannot use only a horizontal symmetry cut. "
                             "Send the whole model, or include the vertical symmetry cut "
@@ -2928,14 +2939,7 @@ def _mesh_coupled_regions(
     if deadline is None:
         deadline = time.monotonic() + FEM_REGIONS_WALL_TIME_S
 
-    def check_deadline() -> None:
-        if time.monotonic() >= deadline:
-            raise IngestRefusal(
-                "stage 7 meshing", f"{labels}: {_FEM_TIMEOUT_MESSAGE}",
-                user_worded=True,
-            )
-
-    check_deadline()
+    _check_fem_deadline(deadline, labels)
     from server.contracts.wglink_protocol import source_physical_name
 
     recipe = exterior.get("viewport_recipe")
@@ -2977,7 +2981,7 @@ def _mesh_coupled_regions(
         raise IngestRefusal("stage 7 meshing", message,
                             symmetry_plane=getattr(exc, "symmetry_plane", None),
                             user_worded=_fem_rule(exc)) from exc
-    check_deadline()
+    _check_fem_deadline(deadline, labels)
     if not interfaces:
         return None, {}
     built = coupled["exterior"]
@@ -3003,7 +3007,7 @@ def _mesh_coupled_regions(
         raise IngestRefusal(
             "stage 7 meshing", f"{labels}: could not publish and verify the coupled exterior mesh artifact: {exc}",
         ) from exc
-    check_deadline()
+    _check_fem_deadline(deadline, labels)
     return retained, coupled["regions"]
 
 
@@ -3139,14 +3143,8 @@ def _mesh_fem_regions(
     if deadline is None:
         deadline = time.monotonic() + FEM_REGIONS_WALL_TIME_S
 
-    def check_deadline(region: Mapping[str, Any]) -> None:
-        if time.monotonic() >= deadline:
-            raise IngestRefusal(
-                "stage 7 meshing", f"FEM region {region['name']!r}: {_FEM_TIMEOUT_MESSAGE}",
-                user_worded=True,
-            )
     for region in regions:
-        check_deadline(region)
+        _check_fem_deadline(deadline, f"FEM region {region['name']!r}")
         member = bundle.manifest["files"][region["file"]]
         is_coupled = region["region_id"] in (coupled or {})
         # A region meshed on its own is named by its inputs alone, so its
@@ -3182,7 +3180,7 @@ def _mesh_fem_regions(
                 symmetry_plane=getattr(exc, "symmetry_plane", None),
                 user_worded=_fem_rule(exc),
             ) from exc
-        check_deadline(region)
+        _check_fem_deadline(deadline, f"FEM region {region['name']!r}")
         digest = mesh_text_sha256(built["msh_text"])
         lookup_key = _fem_region_lookup_key(
             region, member, exterior, coupled_sha256=digest if is_coupled else None,
@@ -3215,7 +3213,7 @@ def _mesh_fem_regions(
                 "stage 7 meshing", f"FEM region {region['name']!r}: could not publish "
                 f"and verify its mesh artifact: {exc}",
             ) from exc
-        check_deadline(region)
+        _check_fem_deadline(deadline, f"FEM region {region['name']!r}")
         records.append(retained)
     return records
 

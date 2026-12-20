@@ -3942,6 +3942,8 @@ def test_imported_explicit_beat_cpu_refuses_a_y_only_half_by_name(tmp_path: Path
     # take this return here -- never swapped for one of them.
     assert caught.value.reason_code == "imported_engine_unsupported"
     assert "y-only half" in str(caught.value)
+    assert "supply a whole model" in str(caught.value)
+    assert "cut on x = 0" in str(caught.value)
     assert caught.value.details["engine"] == "beat-cpu"
     assert caught.value.details["reason_code"] == "imported_symmetry_unsupported_by_engine"
     assert caught.value.details["capable_engines"] == ["metal"]

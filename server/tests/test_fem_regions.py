@@ -394,3 +394,39 @@ def test_child_startup_consumes_shared_deadline_and_still_cleans_up(tmp_path, mo
         ):
             pytest.fail("deadline refusal must not publish a result")
     assert observed == ([] if after_spawn > 10.0 else [3.0])
+
+
+@pytest.mark.parametrize("stop", ["queue", "watchdog", "memory"])
+def test_fem_retry_budget_is_distinct_from_a_resource_refusal(tmp_path, monkeypatch, stop):
+    from types import SimpleNamespace
+    from server.cadlink.intake import isolation
+
+    source = tmp_path / "exterior.step"
+    source.write_text("STEP")
+    now = [1.0]
+    monkeypatch.setattr(isolation, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def wait_for_slot(timeout):
+        now[0] += timeout
+        return False
+
+    def stop_child(*args, **kwargs):
+        now[0] = 10.1
+        return kwargs["timeout_reason"] if stop == "watchdog" else "exceeded memory"
+
+    if stop == "queue":
+        monkeypatch.setattr(isolation, "_CHILD_SLOT", SimpleNamespace(acquire=wait_for_slot))
+    else:
+        monkeypatch.setattr(isolation.child_process, "supervise", stop_child)
+    with pytest.raises(isolation.ChildRefusal) as failure:
+        with isolation.isolated_step_task(
+            "mesh", {}, step_path=source, budget=isolation.MESH_BUDGET, deadline=10.0,
+            stage="mesh", entrypoint="server.tests.isolation_doubles",
+        ):
+            pytest.fail("a stopped retry cannot publish a result")
+    if stop == "memory":
+        assert "exceeded memory" in str(failure.value)
+        assert not failure.value.details.get("budget_exhausted")
+    else:
+        assert failure.value.details["budget_exhausted"] is True
+        assert "Simplify" in str(failure.value)
