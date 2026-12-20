@@ -1017,7 +1017,7 @@ def test_an_acronym_prefixed_side_name_refuses_the_reduction(tmp_path: Path, nam
     assert set(outcomes.values()) == {"imported_open_half_shell"}
 
 
-def test_a_declared_half_with_a_side_identified_source_is_refused(tmp_path: Path) -> None:
+def test_a_declared_half_with_a_side_identified_source_is_refused(tmp_path: Path, monkeypatch) -> None:
     """Review S3-2b, finding 2: a declaration never overrides the source-identity condition."""
 
     from server.cadlink.intake.ingest import IngestRefusal
@@ -1028,8 +1028,13 @@ def test_a_declared_half_with_a_side_identified_source_is_refused(tmp_path: Path
             _faces_near(_half_disc_centre(0.0, 15.0, 10.0, 1, 0)), sources=[source], domain=("x0",),
         )
 
-    with pytest.raises(IngestRefusal, match="driver marked for only one side.*Send the whole model"):
-        _ingest(bundle("declared-left", "woofer-left"), tmp_path / "data")
+    with monkeypatch.context() as guard:
+        guard.setattr(
+            "server.cadlink.intake.ingest.build_imported_mesh_isolated",
+            lambda *args, **kwargs: pytest.fail("A manifest contradiction should never start a mesh child"),
+        )
+        with pytest.raises(IngestRefusal, match="driver marked for only one side.*Send the whole model"):
+            _ingest(bundle("declared-left", "woofer-left"), tmp_path / "data")
     # Control: the same declaration of an unsided source is mirrored.
     declared = _ingest(bundle("declared-woofer", "woofer"), tmp_path / "data-control")
     assert declared["symmetry"]["domain_planes"] == ["x0"]

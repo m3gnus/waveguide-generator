@@ -23,13 +23,19 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 
+from server.mesh import imported as imported_module
 from server.mesh.gmsh_worker import _run_in_gmsh_session
 from server.mesh.imported import (
     ImportedMeshError,
+    _axis_angle_matrix,
+    _import_occ_bodies,
     _import_occ_root_bodies,
     apply_occ_healing_options,
+    apply_origin_shift,
+    apply_rigid_normalisation,
     build_imported_mesh,
     declared_step_bodies,
     occ_body_groups,
@@ -407,3 +413,157 @@ def test_the_gate_accepts_a_surface_body_of_several_faces(tmp_path: Path) -> Non
     result = _import_through_the_gate(step, 1)
 
     assert isinstance(result, dict) and result, "the import must produce a mesh artifact"
+
+
+# ---------------------------------------------------------------------------
+# One classification per import
+# ---------------------------------------------------------------------------
+
+
+def _classification_fixtures(tmp_path: Path) -> list[Path]:
+    import gmsh
+
+    mixed = tmp_path / "mixed.step"
+
+    def write_mixed() -> None:
+        gmsh.clear()
+        gmsh.model.occ.addBox(5, 5, 5, 1, 1, 1)
+        gmsh.model.occ.addRectangle(0, 0, 0, 1, 1)
+        gmsh.model.occ.synchronize()
+        gmsh.write(str(mixed))
+        gmsh.clear()
+
+    _run_in_gmsh_session(write_mixed)
+    return [
+        mixed,
+        write_open_shell(tmp_path / "shell-3.step", faces=3),
+        write_disjoint_shells(tmp_path / "two-shells.step"),
+        write_undeclared_extra_sheet(tmp_path / "extra-sheet.step"),
+        write_touching_bodies(
+            tmp_path / "touching.step", faces=4, names=("a", "b"), share_records=False
+        ),
+    ]
+
+
+def test_import_classification_survives_the_rigid_placement(tmp_path: Path) -> None:
+    """The groups read at import are the groups the scope gate would read.
+
+    The gate now takes its body groups from the import's own adjacency pass,
+    before the model is moved into the solver frame. That is sound only while
+    the topology is unchanged, so each fixture is classified at import, moved
+    by a rotation and an origin shift the way an attempt moves it, and read
+    again from the moved model: roots and groups must be identical.
+    """
+
+    import gmsh
+
+    rotation = np.eye(4)
+    rotation[:3, :3] = _axis_angle_matrix((0.0, 0.6, 0.8), 0.7)
+    rotation[:3, 3] = (12.5, -3.0, 40.0)
+
+    def current_roots():
+        return [(3, int(tag)) for _dim, tag in gmsh.model.getEntities(3)] + [
+            (2, int(tag))
+            for _dim, tag in gmsh.model.getEntities(2)
+            if len(gmsh.model.getAdjacencies(2, int(tag))[0]) == 0
+        ]
+
+    def probe(step_path: Path) -> dict[str, object]:
+        gmsh.option.setNumber("General.Terminal", 0)
+        gmsh.clear()
+        roots, groups = _import_occ_bodies(gmsh, step_path)
+        separate_roots = current_roots()
+        at_import = occ_body_groups(gmsh, roots)
+        applied = apply_rigid_normalisation(gmsh, roots, rotation)
+        apply_origin_shift(gmsh, roots, (0.0, 7.5, 0.0), applied)
+        placed_roots = current_roots()
+        placed = occ_body_groups(gmsh, roots)
+        gmsh.clear()
+        return {"roots": roots, "groups": groups, "separate_roots": separate_roots,
+                "at_import": at_import, "placed_roots": placed_roots, "placed": placed}
+
+    for step_path in _classification_fixtures(tmp_path):
+        seen = _run_in_gmsh_session(probe, step_path)
+        if step_path.name == "mixed.step":
+            assert sorted(dim for dim, _ in seen["roots"]) == [2, 3]
+        assert seen["roots"] == seen["separate_roots"], step_path.name
+        assert seen["groups"] == seen["at_import"], step_path.name
+        assert seen["placed_roots"] == seen["roots"], step_path.name
+        assert seen["placed"] == seen["groups"], step_path.name
+
+
+def test_the_gate_classifies_each_import_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Instrumented: one adjacency query per surface, none from the scope gate.
+
+    The roots and the body groups used to be two passes over the same
+    surfaces. Now the import's pass answers both, and the gate reads its
+    groups: it must make no adjacency query of its own and must not fall back
+    to :func:`occ_body_groups`.
+    """
+
+    import gmsh
+
+    step = write_open_shell(tmp_path / "one-body.step", faces=2)
+    queries: list[tuple[int, int]] = []
+    real_adjacencies = gmsh.model.getAdjacencies
+
+    def counted(dim: int, tag: int) -> object:
+        queries.append((int(dim), int(tag)))
+        return real_adjacencies(dim, tag)
+
+    monkeypatch.setattr(gmsh.model, "getAdjacencies", counted)
+
+    imports: list[dict[str, int]] = []
+    real_import = imported_module._import_occ_bodies
+
+    def classified(gmsh_module: object, path: object, **kwargs) -> object:
+        if not kwargs.get("group_bodies", True):
+            return real_import(gmsh_module, path, **kwargs)
+        before = len(queries)
+        roots, groups = real_import(gmsh_module, path)
+        imports.append({"queries": len(queries) - before,
+                        "surfaces": len(gmsh.model.getEntities(2))})
+        return roots, groups
+
+    gates: list[dict[str, object]] = []
+    real_scope = imported_module.scope_body_count
+
+    def gated(gmsh_module: object, roots: object, **kwargs: object) -> object:
+        before = len(queries)
+        inventory = real_scope(gmsh_module, roots, **kwargs)
+        gates.append({"queries": len(queries) - before,
+                      "given_groups": kwargs.get("groups") is not None})
+        return inventory
+
+    def refuse(*_args: object, **_kwargs: object) -> object:
+        pytest.fail("the scope gate grouped the bodies a second time")
+
+    monkeypatch.setattr(imported_module, "_import_occ_bodies", classified)
+    monkeypatch.setattr(imported_module, "scope_body_count", gated)
+    monkeypatch.setattr(imported_module, "occ_body_groups", refuse)
+
+    generate = gmsh.model.mesh.generate
+
+    def fail_first(dim):
+        if len(imports) == 1:
+            raise RuntimeError("force one healing retry")
+        return generate(dim)
+
+    monkeypatch.setattr(gmsh.model.mesh, "generate", fail_first)
+    result = _import_through_the_gate(step, 1)
+
+    assert isinstance(result, dict) and result
+    assert result["healing"]["performed"] and result["healing"]["options"]
+    assert len(imports) >= 2
+    assert imports and gates and len(gates) == len(imports), (imports, gates)
+    for record in imports:
+        assert record["surfaces"] == 2
+        assert record["queries"] == record["surfaces"], imports
+    assert all(gate["given_groups"] and gate["queries"] == 0 for gate in gates), gates
+
+
+def test_scope_refuses_groups_from_different_roots():
+    with pytest.raises(ImportedMeshError, match="body grouping"):
+        scope_body_count(None, [(3, 1)], declared={}, groups=[[(2, 1)]])

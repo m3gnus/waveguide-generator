@@ -2283,17 +2283,37 @@ def _import_occ_root_bodies(gmsh: Any, assembly_path: str | Path) -> list[tuple[
     once to each body.
     """
 
+    return _import_occ_bodies(gmsh, assembly_path, group_bodies=False)[0]
+
+
+def _import_occ_bodies(
+    gmsh: Any, assembly_path: str | Path, *, group_bodies: bool = True,
+) -> tuple[list[tuple[int, int]], list[list[tuple[int, int]]]]:
+    """Import the STEP once and classify it: its roots and its body groups.
+
+    The roots are :func:`_import_occ_root_bodies`'s and the groups are
+    :func:`occ_body_groups`'s, read from **one** adjacency query per surface:
+    the query that finds a surface free also returns the curves the grouping
+    joins it by. The groups name roots only, never curves, and a rigid move
+    keeps every root's tag and every shared curve shared, so they stay true of
+    this import until it is cleared. They are never valid for another import.
+    """
+
     imported = gmsh.model.occ.importShapes(str(assembly_path), highestDimOnly=False)
     gmsh.model.occ.synchronize()
     if not imported:
-        return []
-    roots = [(3, int(tag)) for _dim, tag in gmsh.model.getEntities(3)]
-    roots.extend(
-        (2, int(tag))
-        for _dim, tag in gmsh.model.getEntities(2)
-        if len(gmsh.model.getAdjacencies(2, int(tag))[0]) == 0
-    )
-    return roots
+        return [], []
+    volumes = [(3, int(tag)) for _dim, tag in gmsh.model.getEntities(3)]
+    roots = volumes.copy()
+    free_surfaces: list[tuple[tuple[int, int], list[int]]] = []
+    for _dim, tag in gmsh.model.getEntities(2):
+        parents, curves = gmsh.model.getAdjacencies(2, int(tag))
+        if len(parents) == 0:
+            root = (2, int(tag))
+            roots.append(root)
+            if group_bodies:
+                free_surfaces.append((root, [int(curve) for curve in curves]))
+    return roots, _group_free_surfaces(volumes, free_surfaces) if group_bodies else []
 
 
 def occ_body_groups(gmsh: Any, roots: Sequence[tuple[int, int]]) -> list[list[tuple[int, int]]]:
@@ -2327,9 +2347,25 @@ def occ_body_groups(gmsh: Any, roots: Sequence[tuple[int, int]]) -> list[list[tu
 
     volumes = [root for root in roots if root[0] == 3]
     surfaces = [root for root in roots if root[0] == 2]
+    return _group_free_surfaces(
+        volumes,
+        [
+            ((dim, int(tag)), [int(curve) for curve in gmsh.model.getAdjacencies(2, int(tag))[1]])
+            for dim, tag in surfaces
+        ],
+    )
+
+
+def _group_free_surfaces(
+    volumes: Sequence[tuple[int, int]],
+    free_surfaces: Sequence[tuple[tuple[int, int], Sequence[int]]],
+) -> list[list[tuple[int, int]]]:
+    """:func:`occ_body_groups` given each free surface's bounding curves."""
+
     groups: list[list[tuple[int, int]]] = [[volume] for volume in volumes]
-    if not surfaces:
+    if not free_surfaces:
         return groups
+    surfaces = [surface for surface, _curves in free_surfaces]
 
     parent = {tag: tag for _dim, tag in surfaces}
 
@@ -2340,8 +2376,8 @@ def occ_body_groups(gmsh: Any, roots: Sequence[tuple[int, int]]) -> list[list[tu
         return tag
 
     faces_by_curve: dict[int, list[int]] = {}
-    for _dim, tag in surfaces:
-        for curve in gmsh.model.getAdjacencies(2, int(tag))[1]:
+    for (_dim, tag), curves in free_surfaces:
+        for curve in curves:
             faces_by_curve.setdefault(int(curve), []).append(int(tag))
     for shared in faces_by_curve.values():
         first = find(shared[0])
@@ -2467,6 +2503,7 @@ def scope_body_count(
     roots: Sequence[tuple[int, int]],
     *,
     declared: Mapping[str, int],
+    groups: Sequence[Sequence[tuple[int, int]]] | None = None,
 ) -> dict[str, Any]:
     """How many exterior bodies this STEP has, from the file and the geometry.
 
@@ -2490,9 +2527,15 @@ def scope_body_count(
 
     Volumes get the same treatment for the same reason: OCC reports what it
     managed to import, the file reports what was meant to be there.
+
+    ``groups`` is :func:`_import_occ_bodies`'s grouping of these same roots,
+    when the caller holds it; it is read again from the model otherwise.
     """
 
-    groups = occ_body_groups(gmsh, roots)
+    if groups is None:
+        groups = occ_body_groups(gmsh, roots)
+    elif sorted(root for group in groups for root in group) != sorted(roots):
+        raise ImportedMeshError("scope gate: body grouping does not match the imported STEP roots")
     volumes = [group for group in groups if any(dim == 3 for dim, _tag in group)]
     surface_components = len(groups) - len(volumes)
     surface_bodies = max(int(declared.get("surface_models", 0)), surface_components)
@@ -3145,7 +3188,9 @@ def build_imported_mesh(
             void_solids=declared_bodies["void_solids"],
             assembly_path=assembly_path,
         )
-        imported = _import_occ_root_bodies(gmsh, assembly_path)
+        # Classified once, as imported: the scope gate below reads these groups
+        # of this attempt's own roots rather than querying the topology again.
+        imported, body_groups = _import_occ_bodies(gmsh, assembly_path)
         if not imported:
             raise ImportedMeshError("STEP import + normalisation: assembly STEP contains no OCC geometry")
         # Rigid moves, never ``affineTransform``: a general affine transform
@@ -3248,7 +3293,9 @@ def build_imported_mesh(
         # Bodies, not transformable roots: an open shell is one body however
         # many faces it has, and two shells are two bodies however much they
         # touch. See :func:`scope_body_count` for why both sources are read.
-        body_inventory = scope_body_count(gmsh, imported, declared=declared_bodies)
+        body_inventory = scope_body_count(
+            gmsh, imported, declared=declared_bodies, groups=body_groups
+        )
         body_count = int(body_inventory["count"])
         expected_bodies = int(manifest["assembly"]["n_bodies_expected"])
         if body_count != expected_bodies:

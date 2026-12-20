@@ -1942,6 +1942,21 @@ def _ingest_bundle(
     solver_frame_axis = prepared.solver_frame_axis
     solver_frame = prepared.solver_frame
     plan = prepared.plan
+    # A declared cut and a sided source contradict each other in the
+    # manifest alone. Reject that combination before any STEP meshing.
+    if plan.source == DECLARATION:
+        # (A declared linked throat is matched by its geometry contract rather
+        # than its paint, so the paint check that guards evidence is not asked.)
+        identity = _side_identity_problem(manifest)
+        if identity is not None:
+            logger.warning("Declared cut source identity diagnostic: %s", identity)
+            raise IngestRefusal(
+                "stage 6 symmetry",
+                "This cut model has a driver marked for only one side. "
+                "Send the whole model, or change that driver's name in Sources & Mesh… "
+                "if it should be mirrored.",
+                user_worded=True,
+            )
     imports_root = data_paths(data_dir).root / "imports"
 
     # Display artifacts read by their geometry-blind key, before any solve
@@ -2170,21 +2185,6 @@ def _ingest_bundle(
             options, include_viewport=not defer_viewport and not viewport_may_exist(options)
         )
         observations = observe_record_mesh(built)
-    if plan.source == DECLARATION:
-        # A declaration never overrides a failed flip condition either: a
-        # source named as one side's own driver is not one a mirror may double.
-        # (A declared linked throat is matched by its geometry contract rather
-        # than its paint, so the paint check that guards evidence is not asked.)
-        identity = _side_identity_problem(manifest)
-        if identity is not None:
-            logger.warning("Declared cut source identity diagnostic: %s", identity)
-            raise IngestRefusal(
-                "stage 6 symmetry",
-                "This cut model has a driver marked for only one side. "
-                "Send the whole model, or change that driver's name in Sources & Mesh… "
-                "if it should be mirrored.",
-                user_worded=True,
-            )
     # Stage 3: a model already cut in CAD that no evidence mirrored. Solved as
     # shown it would be part of a speaker in free space, so it is recovered as
     # the reduced domain of the whole speaker when every flip condition holds
