@@ -169,7 +169,9 @@ def test_frequency_axes_and_metadata_are_never_acoustic_evidence():
     assert "the result envelope reports solve/postprocessing failures" in findings(envelope)
 
 
-def test_case_planning_skips_unsupported_engines_and_retains_real_solve_failures(tmp_path, monkeypatch):
+@pytest.mark.parametrize("scenario", ["failure", "comparable", "different-drive", "distance", "no-cpu"])
+def test_case_planning_skips_unsupported_engines_and_retains_real_solve_failures(tmp_path, monkeypatch, scenario):
+    from server.contracts.solve_options import SolveOptions
     from server.jobs import runtime as runtime_module
 
     calls = []
@@ -191,28 +193,48 @@ def test_case_planning_skips_unsupported_engines_and_retains_real_solve_failures
 
         async def submit(self, request):
             calls.append(request.options.engine)
-            if request.options.engine == "metal":
+            if request.options.engine == "metal" and scenario == "failure":
                 raise RuntimeError("real submission failure")
-            return "job"
+            return request.options.engine
 
         async def get_job(self, job_id):
             return {"status": "complete"}
 
         async def get_results(self, job_id):
-            return good_results()
+            results = good_results()
+            if job_id == "metal":
+                results["channels"]["horn-throat"]["spl_on_axis"]["spl"][0] += 2
+            return results
 
     engines = ["beat-cpu", "metal", "bempp"]
+    if scenario == "no-cpu":
+        engines.remove("beat-cpu")
     entries = {engine: {"notice": None, "transducer_channels": [], "request": SimpleNamespace(
         geometry=SimpleNamespace(drive_channels=[SimpleNamespace(id="horn-throat")], combine=None),
-        options=SimpleNamespace(engine=engine, frequencies_hz=list(qual.FREQUENCIES_HZ),
-            polar_config=SimpleNamespace(enabled_axes=["horizontal", "vertical"], angle_range=[-180, 180, 3])))} for engine in engines}
+        options=SolveOptions(engine=engine, frequencies_hz=list(qual.FREQUENCIES_HZ),
+            polar_config=dict(enabled_axes=["horizontal", "vertical"], angle_range=[-180, 180, 3])))} for engine in engines}
+    if scenario == "distance":
+        entries["metal"]["request"].options.polar_config.distance = 7.0
+    if scenario == "different-drive":
+        entries["metal"]["request"].geometry.drive_voltage_v = 1.0
     monkeypatch.setattr(runtime_module, "JobRuntime", Runtime)
     solved = asyncio.run(qual._solve(tmp_path, {"cases": {"one": {"requests": entries}}}, engines, 2))
+    if scenario == "no-cpu":
+        assert "unavailable" in solved["one/metal"]["comparison_skipped"]
+        return
     assert solved["one/beat-cpu"]["status"] == "complete" and solved["one/beat-cpu"]["findings"] == []
+    assert list(solved["one/beat-cpu"]["spectra"]) == ["horn-throat"]
     assert solved["one/bempp"]["status"] == "not-applicable"
     assert solved["one/bempp"]["reason"] == "imported geometry is unsupported"
-    assert solved["one/metal"]["status"] == "failed"
-    assert "real submission failure" in solved["one/metal"]["findings"][0]
+    metal = solved["one/metal"]
+    if scenario == "failure":
+        assert metal["status"] == "failed" and "spectra" not in metal
+        assert "real submission failure" in metal["findings"][0]
+    elif scenario in {"different-drive", "distance"}:
+        assert "excitation" in metal["comparison_skipped"]
+        assert "difference_from_beat_cpu" not in metal
+    else:
+        assert metal["difference_from_beat_cpu"]["horn-throat"]["max_abs_spl_db"] == 2
     assert calls == ["start", "beat-cpu", "metal", "shutdown"]
 
 
@@ -256,3 +278,29 @@ def test_the_harness_runs_only_as_a_program():
 @pytest.mark.skipif(os.environ.get("WG2_QUALIFY_ASSEMBLY") != "1", reason="needs BEAT and Metal runtimes; opt in with WG2_QUALIFY_ASSEMBLY=1")
 def test_the_real_solve_qualification(tmp_path):
     assert qual.main(["--solve", "--require", "beat-cpu", "--require", "metal", "--json", str(tmp_path / "assembly.json")]) == 0
+
+def test_acoustic_evidence_matches_identity_drive_and_frequency_and_wraps_phase():
+    base = qual.spectra(good_results(), ["horn-throat", qual.W1], [qual.W1], "combined")
+    base[qual.W1]["phase_deg"][1] = -179
+    other = copy.deepcopy(base)
+    other[qual.W1]["phase_deg"][1] = 179
+    other[qual.W1]["real_ohm"][0] += 3
+    other[qual.W1]["imag_ohm"][0] -= 4
+    other["combined"]["spl_db"][2] -= 0.5
+    delta = qual.compare_spectra(base, other)
+    assert delta[qual.W1] == {"max_abs_spl_db": 0, "max_abs_phase_deg": 2, "max_abs_impedance_ohm": 5}
+    assert delta["combined"]["max_abs_spl_db"] == 0.5
+    assert "max_abs_impedance_ohm" not in delta["horn-throat"]
+    assert qual.compare_spectra(base, qual.spectra(good_results(), ["horn-throat", qual.W1], [], "combined")) is None
+    other["combined"]["hz"][0] += 1
+    assert qual.compare_spectra(base, other) is None
+    assert qual.compare_spectra(base, {}) is None
+
+def test_live_requests_are_comparable_only_with_the_same_drive_and_observations(report):
+    for name, case in report["cases"].items():
+        requests = case["requests"]
+        cpu = requests["beat-cpu"]["request"]
+        for engine in ("beat-metal", "metal"):
+            assert qual.comparable(cpu, requests[engine]["request"]), (name, engine)
+        if name == "controls":
+            assert not qual.comparable(cpu, requests["bempp"]["request"])

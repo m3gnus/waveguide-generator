@@ -17,7 +17,9 @@ composition the model Solve uses (``compose_solve_request``):
 
 The geometry phase runs anywhere the design mesher does. The solve phase is
 opt-in (``--solve``): it runs each case on every engine available here,
-through the job runtime, and checks what comes back. Run it on a host with
+through the job runtime, and checks what comes back. Valid solves retain the
+on-axis spectra and driver impedances. Differences from BEAT CPU are descriptive
+and do not establish an acoustic acceptance threshold. Run it on a host with
 Metal and a provisioned BEAT runtime:
 
     python scripts/qualify_assembly.py --json assembly.json
@@ -403,6 +405,42 @@ def result_findings(results: Mapping[str, Any], *, channel_ids: Sequence[str], d
     return findings
 
 
+def spectra(results, channel_ids, driver_ids, combined_id):
+    """Retain only validated on-axis quantities, keyed by stable channel identity."""
+    output = {}
+    for key in [*channel_ids, *([combined_id] if combined_id else [])]:
+        channel = results["channels"][key]
+        axis = channel["spl_on_axis"]
+        output[key] = {"hz": axis["frequencies"], "spl_db": axis["spl"], "phase_deg": axis["phase_degrees"]}
+        if key in driver_ids:
+            z = channel["impedance"]
+            output[key].update(real_ohm=z["real"], imag_ohm=z["imaginary"])
+    return output
+
+
+def comparable(reference, candidate):
+    return (reference.geometry == candidate.geometry
+            and reference.options.model_dump(exclude={"engine"}) == candidate.options.model_dump(exclude={"engine"}))
+
+
+def compare_spectra(reference, candidate):
+    """Compare like excitations only, including phase across the wrap boundary."""
+    if reference.keys() != candidate.keys():
+        return None
+    comparisons = {}
+    for key, base in reference.items():
+        other = candidate[key]
+        if base.keys() != other.keys() or not np.array_equal(base["hz"], other["hz"]):
+            return None
+        delta = {field: np.asarray(other[field]) - np.asarray(base[field]) for field in base if field != "hz"}
+        row = {"max_abs_spl_db": float(np.max(np.abs(delta["spl_db"]))),
+               "max_abs_phase_deg": float(np.max(np.abs((delta["phase_deg"] + 180) % 360 - 180)))}
+        if "real_ohm" in delta:
+            row["max_abs_impedance_ohm"] = float(np.max(np.hypot(delta["real_ohm"], delta["imag_ohm"])))
+        comparisons[key] = row
+    return comparisons
+
+
 async def _solve(data_dir: Path, report: Mapping[str, Any], engines: Sequence[str], timeout_s: float,
                  *, on_result: Any = None) -> dict[str, Any]:
     """Run ordinary jobs; optionally inspect a completed job's retained bases.
@@ -450,13 +488,18 @@ async def _solve(data_dir: Path, report: Mapping[str, Any], engines: Sequence[st
                         results = await runtime.get_results(job_id)
                         combine = request.geometry.combine
                         polar = request.options.polar_config
+                        channel_ids = [channel.id for channel in request.geometry.drive_channels]
+                        combined_id = getattr(combine, "id", None)
                         outcome["findings"] = result_findings(
                             results,
-                            channel_ids=[channel.id for channel in request.geometry.drive_channels],
+                            channel_ids=channel_ids,
                             driver_ids=summary["transducer_channels"],
-                            combined_id=getattr(combine, "id", None) if combine is not None else None,
+                            combined_id=combined_id,
                             frequencies_hz=request.options.frequencies_hz, polar_axes=polar.enabled_axes,
                             angle_count=polar.angle_range[2])
+                        if not outcome["findings"] and on_result is None:
+                            outcome["spectra"] = spectra(
+                                results, channel_ids, summary["transducer_channels"], combined_id)
                         if on_result is not None:
                             outcome["measurement"] = await on_result(runtime, job_id, results, request)
                     elif not outcome["findings"]:
@@ -468,6 +511,24 @@ async def _solve(data_dir: Path, report: Mapping[str, Any], engines: Sequence[st
     finally:
         await runtime.shutdown()
         cad.close()
+    for name in report["cases"]:
+        reference = solved.get(f"{name}/beat-cpu", {}).get("spectra")
+        for engine in engines:
+            outcome = solved[f"{name}/{engine}"]
+            if engine == "beat-cpu" or "spectra" not in outcome:
+                continue
+            if not reference:
+                outcome["comparison_skipped"] = "BEAT CPU reference unavailable."
+                continue
+            requests = report["cases"][name]["requests"]
+            if not comparable(requests["beat-cpu"]["request"], requests[engine]["request"]):
+                outcome["comparison_skipped"] = "Geometry, excitation, processing or solver options differ from BEAT CPU."
+                continue
+            delta = compare_spectra(reference, outcome["spectra"])
+            if delta is None:
+                outcome["comparison_skipped"] = "Channels, quantities or frequencies differ from BEAT CPU."
+            else:
+                outcome["difference_from_beat_cpu"] = delta
     return solved
 
 
