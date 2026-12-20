@@ -304,6 +304,22 @@ def test_acoustic_evidence_matches_identity_drive_and_frequency_and_wraps_phase(
     assert qual.compare_spectra(base, other) is None
     assert qual.compare_spectra(base, {}) is None
 
+def test_spectra_per_unit_velocity_are_never_compared_with_spectra_per_unit_acceleration():
+    def results(normalization):
+        value = good_results()
+        for name in ("horn-throat", qual.W1):
+            value["channels"][name]["metadata"]["source_normalization"] = normalization
+        value["channels"]["combined"]["metadata"]["derived_from_channels"] = [qual.W1, "horn-throat"]
+        return qual.spectra(value, ["horn-throat", qual.W1], [qual.W1], "combined")
+
+    velocity = results("native_rms_velocity")
+    assert velocity["horn-throat"]["basis"] == "native_rms_velocity"
+    assert velocity["combined"]["basis"] == "native_rms_velocity+native_rms_velocity"
+    assert qual.compare_spectra(velocity, results("unit_normal_acceleration")) is None
+    same = qual.compare_spectra(velocity, results("native_rms_velocity"))
+    assert same["combined"] == {"max_abs_spl_db": 0, "max_abs_phase_deg": 0}
+
+
 def test_live_requests_are_comparable_only_with_the_same_drive_and_observations(report):
     for name, case in report["cases"].items():
         requests = case["requests"]

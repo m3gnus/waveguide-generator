@@ -489,12 +489,26 @@ def result_findings(results: Mapping[str, Any], *, channel_ids: Sequence[str], d
 
 
 def spectra(results, channel_ids, driver_ids, combined_id):
-    """Retain only validated on-axis quantities, keyed by stable channel identity."""
+    """Retain only validated on-axis quantities, keyed by stable channel identity.
+
+    ``basis`` is what the pressure is per: a channel's own source normalization,
+    or for a derived channel its members' (engines differ, e.g. unit velocity
+    against unit acceleration), so only like quantities are compared.
+    """
+
+    def basis(channel):
+        metadata = channel.get("metadata") if isinstance(channel.get("metadata"), Mapping) else {}
+        members = metadata.get("derived_from_channels")
+        if metadata.get("source_normalization") is None and isinstance(members, list):
+            return "+".join(sorted(str(basis(results["channels"].get(member, {}))) for member in members))
+        return metadata.get("source_normalization")
+
     output = {}
     for key in [*channel_ids, *([combined_id] if combined_id else [])]:
         channel = results["channels"][key]
         axis = channel["spl_on_axis"]
-        output[key] = {"hz": axis["frequencies"], "spl_db": axis["spl"], "phase_deg": axis["phase_degrees"]}
+        output[key] = {"hz": axis["frequencies"], "spl_db": axis["spl"], "phase_deg": axis["phase_degrees"],
+                       "basis": basis(channel)}
         if key in driver_ids:
             z = channel["impedance"]
             output[key].update(real_ohm=z["real"], imag_ohm=z["imaginary"])
@@ -513,9 +527,11 @@ def compare_spectra(reference, candidate):
     comparisons = {}
     for key, base in reference.items():
         other = candidate[key]
-        if base.keys() != other.keys() or not np.array_equal(base["hz"], other["hz"]):
+        if (base.keys() != other.keys() or base.get("basis") != other.get("basis")
+                or not np.array_equal(base["hz"], other["hz"])):
             return None
-        delta = {field: np.asarray(other[field]) - np.asarray(base[field]) for field in base if field != "hz"}
+        delta = {field: np.asarray(other[field]) - np.asarray(base[field])
+                 for field in base if field not in ("hz", "basis")}
         row = {"max_abs_spl_db": float(np.max(np.abs(delta["spl_db"]))),
                "max_abs_phase_deg": float(np.max(np.abs((delta["phase_deg"] + 180) % 360 - 180)))}
         if "real_ohm" in delta:
