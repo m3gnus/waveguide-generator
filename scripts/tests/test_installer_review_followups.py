@@ -235,10 +235,16 @@ def test_interactive_failure_restores_before_the_close_prompt(install: Install, 
     if install.platform != "macos":
         pytest.skip("Finder's interactive close prompt is macOS only")
     import pty
+    import termios
 
     original = identity(install.target)
     env = fail_app_install(tmp_path, install)
     master, slave = pty.openpty()
+    # Nothing reads the master here. macOS holds an exiting session leader until
+    # its terminal output drains, so an echoed Return would block the exit.
+    mode = termios.tcgetattr(slave)
+    mode[3] &= ~termios.ECHO & ~termios.ECHONL
+    termios.tcsetattr(slave, termios.TCSANOW, mode)
     proc = spawn(install, env, stdin=slave, interactive=True)
     os.close(slave)
     output = b""
