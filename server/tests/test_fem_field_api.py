@@ -276,6 +276,7 @@ def test_v2_refuses_invalid_normalization_axes_and_voltage(field_app, field_arra
         "drive_normalization": np.array(normalization), "transducer_reference_voltage_v": np.array(voltage)})
     status, payload, _ = _get(app)
     assert status == 500
+    assert payload["detail"] == "WG could not read this run’s field data. Solve the design again."
 
 
 @pytest.mark.parametrize("index", [0, 1])

@@ -209,6 +209,22 @@ def test_corrupt_metadata_and_truncated_binary_raise_typed_error(
         load_field_traces(damage, 0, "left", artifact_root=root)
 
 
+@pytest.mark.parametrize("part", ["p_offset", "q_offset"])
+def test_a_trace_damaged_into_nan_at_its_full_length_is_refused_on_reading(tmp_path: Path, part: str) -> None:
+    root = tmp_path / "field-traces"
+    stored = write_field_traces("nan", _artifact(), artifact_root=root)
+    metadata = json.loads((stored.path / "meta.json").read_text(encoding="utf-8"))
+    path = stored.path / metadata["channels"][0]["file"]
+    data = bytearray(path.read_bytes())
+    offset = metadata["frequency_slices"][1][part]
+    data[offset : offset + 4] = np.asarray([np.nan], dtype="<f4").tobytes()
+    path.write_bytes(data)
+
+    with pytest.raises(ArtifactCorrupt, match="not finite"):
+        load_field_traces("nan", 1, "left", artifact_root=root)
+    load_field_traces("nan", 0, "left", artifact_root=root)  # The undamaged frequency still reads.
+
+
 def test_result_retention_prunes_field_trace_row_and_directory(tmp_path: Path) -> None:
     store = JobStore(tmp_path / "jobs.db")
     store.initialize()

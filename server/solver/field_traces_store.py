@@ -454,6 +454,9 @@ def load_field_traces(
         validated["n_dp0"],
     ):
         raise ArtifactCorrupt("field-trace slice dof count is inconsistent")
+    # Only finite traces are ever written, so anything else is later damage.
+    if not np.isfinite(pressure).all() or not np.isfinite(neumann).all():
+        raise ArtifactCorrupt("field-trace channel slice is not finite")
     return (
         mesh_text,
         validated["frequencies"][frequency_index],
