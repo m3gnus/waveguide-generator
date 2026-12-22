@@ -27,6 +27,8 @@ with the variable already set keeps their value.
 import os
 import sys
 
+import pytest
+
 os.environ.setdefault("WG2_SKIP_BEAT_CPU_PROVISION", "1")
 
 
@@ -66,10 +68,40 @@ def _spread(count: int, keep: int) -> set[int]:
     return {round(index * (count - 1) / (keep - 1)) for index in range(keep)}
 
 
-def _always_skipped(item) -> bool:
-    """A case a skipif mark already decided to skip on this host (for example
-    a macOS-only parametrisation on Linux): never worth one of the slots."""
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers",
+        "installer_only(platform, **values): the test, or only the cases with these "
+        "parameter values, exists for one installer platform (linux or macos); the "
+        "other platform's cases are skipped before sampling and before any setup",
+    )
+    config.addinivalue_line(
+        "markers",
+        "installer_always: the default sample keeps one case with this mark besides "
+        "the evenly spaced ones (not on hosted macOS, which runs one case only)",
+    )
 
+
+def _impossible(item) -> bool:
+    """A platform and parameter combination the installer does not have, such
+    as a Linux desktop file on macOS. Declared with ``installer_only`` instead
+    of ``pytest.skip`` in the body, which the sampler could not see."""
+
+    params = item.callspec.params if hasattr(item, "callspec") else {}
+    for mark in item.iter_markers("installer_only"):
+        platform, = mark.args
+        affected = all(params[name] in values for name, values in mark.kwargs.items())
+        if affected and params["install"] != platform:
+            return True
+    return False
+
+
+def _always_skipped(item) -> bool:
+    """A case a mark already decided to skip on this host (for example a
+    macOS-only parametrisation on Linux): never worth one of the slots."""
+
+    if _impossible(item):
+        return True
     for mark in item.iter_markers("skipif"):
         if mark.args and mark.args[0] is True:
             return True
@@ -77,6 +109,9 @@ def _always_skipped(item) -> bool:
 
 
 def pytest_collection_modifyitems(config, items):
+    for item in items:
+        if _impossible(item):
+            item.add_marker(pytest.mark.skip(reason="this installer platform has no such case"))
     if os.environ.get("WG_STRESS") == "1" or os.environ.get("WG_INSTALLER_ALL_CASES") == "1":
         # WG_INSTALLER_ALL_CASES: every case at default counts (the mutation
         # runner selects specific cases and must not lose them to sampling).
@@ -93,6 +128,8 @@ def pytest_collection_modifyitems(config, items):
             mac = [item for item in runnable if "macos" in item.callspec.id.split("-")]
             runnable = mac or runnable
         chosen = {id(runnable[index]) for index in _spread(len(runnable), keep)}
+        if keep > 1:
+            chosen.update([id(item) for item in runnable if item.get_closest_marker("installer_always")][:1])
         dropped.extend(item for item in group if id(item) not in chosen)
     if dropped:
         drop = set(map(id, dropped))

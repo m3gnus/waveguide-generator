@@ -230,10 +230,9 @@ if destination == {str(install.target)!r} and ('.install.' in source or '.new.' 
         stop(proc)
 
 
+@pytest.mark.installer_only("macos")  # Finder's interactive close prompt is macOS only
 @pytest.mark.slow
 def test_interactive_failure_restores_before_the_close_prompt(install: Install, tmp_path: Path) -> None:
-    if install.platform != "macos":
-        pytest.skip("Finder's interactive close prompt is macOS only")
     import pty
     import termios
 
@@ -292,9 +291,8 @@ if {phase == 'restore'!r} and destination == {str(fail)!r} and not backup:
     assert not install.lock.exists()
 
 
+@pytest.mark.installer_only("linux")  # Linux command integration
 def test_command_symlink_racer_is_never_replaced(install: Install, tmp_path: Path) -> None:
-    if install.platform != "linux":
-        pytest.skip("Linux command integration")
     command = install.paths[-1]
     original = identity(command)
     reached = tmp_path / "racer-created"
@@ -313,10 +311,10 @@ if '.link.new.' in source and destination == {str(command)!r}:
     assert install.version() == "old" and not install.lock.exists()
 
 
+# Linux has a separate staging root and integration files.
+@pytest.mark.installer_only("linux", occupant=("stage_root", "staged_file"))
 @pytest.mark.parametrize("occupant", ("stage_root", "staged_app", "staged_file", "after_install", "backup"))
 def test_cleanup_preserves_foreign_occupants(install: Install, tmp_path: Path, occupant: str) -> None:
-    if install.platform == "macos" and occupant in ("stage_root", "staged_file"):
-        pytest.skip("Linux has a separate staging root and integration files")
     record = tmp_path / "foreign-path"
     # Preserve the recorded object under a distinct name, avoiding accidental
     # inode reuse, then put foreign contents at the path cleanup would delete.
@@ -355,29 +353,31 @@ if destination == {str(dest)!r} and incoming:
     assert not install.lock.exists()
 
 
-@pytest.mark.slow
-@pytest.mark.parametrize("step", ("displace", "install"))
-@pytest.mark.parametrize("interrupt", (None, signal.SIGTERM))
-def test_blocked_forward_move_is_bounded(install: Install, tmp_path: Path, step: str, interrupt) -> None:
-    # Keep the old fast blocked-move control, using an accelerated version of
-    # the new thirty-second forward deadline. Slow healthy moves are covered below.
-    body = install.script.read_text().replace('sleep 30 >/dev/null 2>&1 &', 'sleep 5 >/dev/null 2>&1 &')
-    install.script.write_text(body.replace('then bound_seconds=30; fi', 'then bound_seconds=5; fi'))
-    record = tmp_path / "blocked-pid"
-    original = identity(install.target)
-    env = move_shim(tmp_path, install, f"""
+def blocked_forward_move(tmp_path: Path, install: Install, step: str, record: Path) -> dict[str, str]:
+    """A move that never finishes and ignores TERM, recorded by its PID."""
+    return move_shim(tmp_path, install, f"""
 blocked = (source == {str(install.target)!r} and '.previous.' in destination) if {step!r} == 'displace' else (destination == {str(install.target)!r} and ('.install.' in source or '.new.' in source))
 if blocked:
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     pathlib.Path({str(record)!r}).write_text(str(os.getpid()))
     time.sleep(60)
 """)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("step", ("displace", "install"))
+def test_blocked_forward_move_is_bounded(install: Install, tmp_path: Path, step: str) -> None:
+    # Keep the old fast blocked-move control, using an accelerated version of
+    # the new thirty-second forward deadline. Slow healthy moves are covered below.
+    body = install.script.read_text().replace('sleep 30 >/dev/null 2>&1 &', 'sleep 5 >/dev/null 2>&1 &')
+    install.script.write_text(body.replace('then bound_seconds=30; fi', 'then bound_seconds=5; fi'))
+    record = tmp_path / "blocked-pid"
+    original = identity(install.target)
+    env = blocked_forward_move(tmp_path, install, step, record)
     proc = spawn(install, env)
     try:
         wait_marker(proc, record)
         started = time.monotonic()
-        if interrupt is not None:
-            os.kill(proc.pid, interrupt)  # parent only: reproduce deferred foreground traps
         output, _ = proc.communicate(timeout=8)
         assert proc.returncode == 1, output
         assert time.monotonic() - started < 7
@@ -468,10 +468,9 @@ def test_a_refused_run_prints_one_command_that_removes_the_lock(install: Install
     assert again.returncode == 0, again.stdout + again.stderr
 
 
+@pytest.mark.installer_only("macos")  # macOS start-of-run sweep
 @pytest.mark.slow
 def test_sweep_keeps_the_backup_reported_by_an_exit_3(install: Install, tmp_path: Path) -> None:
-    if install.platform != "macos":
-        pytest.skip("macOS start-of-run sweep")
     original = identity(install.target)
     env = fail_app_install(tmp_path, install, f"""
 if destination == {str(install.target)!r} and '.new.' in source:
@@ -572,9 +571,8 @@ def test_identity_includes_the_device(install: Install, tmp_path: Path) -> None:
     assert result.returncode == 1
 
 
+@pytest.mark.installer_only("macos")  # Linux's integration-file restore is covered separately
 def test_regular_file_backup_restore_refuses_a_racer(install: Install, tmp_path: Path) -> None:
-    if install.platform != "macos":
-        pytest.skip("Linux's integration-file restore is covered separately")
     # Interactive macOS installation can encounter a regular file at the app
     # name. Its displaced predecessor needs the same no-clobber protection.
     saved_app = tmp_path / "saved-old.app"
@@ -625,10 +623,9 @@ def test_signal_releases_the_lock_before_staging(install: Install, boundary: str
     assert identity(install.target) == original and not install.lock.exists()
 
 
+@pytest.mark.installer_only("linux")  # Linux has regular-file integration rows
 @pytest.mark.parametrize("alias", ("old", "new"))
 def test_file_transfer_reconciles_a_failed_source_unlink(install: Install, tmp_path: Path, alias: str) -> None:
-    if install.platform != "linux":
-        pytest.skip("Linux has regular-file integration rows")
     target = install.paths[1]
     original = identity(target)
     original_data = target.read_bytes()
@@ -867,15 +864,13 @@ os.execv({real_rm!r}, [{real_rm!r}, *sys.argv[1:]])
 
 
 @pytest.mark.slow
+@pytest.mark.installer_only("linux", point=("temporary_root", "temporary_desktop", "temporary_backup", "stage_link"))
 @pytest.mark.parametrize('point', ('lock_mkdir', 'lock_identity', 'stage_mkdir', 'stage_identity',
                                  'temporary_root', 'temporary_desktop', 'temporary_backup', 'stage_link'))
 def test_group_signals_during_resource_registration(install: Install, tmp_path: Path, point: str) -> None:
     # Pause AFTER the real creation/stat but before its child returns. Killing
     # that child must not turn our successful acquisition into a foreign lock
     # refusal, or strand a staged object before its identity is registered.
-    if point.startswith('temporary_') or point == 'stage_link':
-        if install.platform != 'linux':
-            pytest.skip('Linux temporary files and command link')
     command, match = {
         'lock_mkdir': ('mkdir', "path.endswith('.install.lock')"),
         'lock_identity': ('stat', "path.endswith('.install.lock')"),
@@ -951,13 +946,12 @@ def test_unwritable_parent_fails_before_attempting_lock(install: Install, existi
     assert snapshot(install.target.parent) == before
 
 
+@pytest.mark.installer_only("linux")  # Linux integration rows
 @pytest.mark.slow
 @pytest.mark.parametrize('row', range(1, 6))
 @pytest.mark.parametrize('phase', ('displace', 'install'))
 @pytest.mark.parametrize('after', (False, True))
 def test_later_linux_forward_deadlines_restore_earlier_rows(install: Install, tmp_path: Path, row: int, phase: str, after: bool) -> None:
-    if install.platform != 'linux':
-        pytest.skip('Linux integration rows')
     original = [identity(p) for p in install.paths]
     reached = tmp_path / 'timed-move'
     target = install.paths[row]
@@ -1014,10 +1008,9 @@ if source == {str(install.target)!r} and '.previous.' in destination:
     assert_no_staging(install, retained_journal=ledger)
 
 
+@pytest.mark.installer_only("linux")  # Linux prepares multiple rows before mutation
 @pytest.mark.parametrize('replacement', ('file', 'symlink'))
 def test_unattempted_prepared_linux_row_refuses_foreign_live(install: Install, tmp_path: Path, replacement: str) -> None:
-    if install.platform != 'linux':
-        pytest.skip('Linux prepares multiple rows before mutation')
     live = install.paths[1]
     saved = tmp_path / 'saved-desktop'
     original = identity(live)
@@ -1044,9 +1037,8 @@ if destination == {str(install.target)!r} and '.install.' in source:
     assert_no_staging(install, retained_journal=ledger)
 
 
+@pytest.mark.installer_only("linux")  # Linux reserves empty rollback directories
 def test_successful_rmdir_without_removal_preserves_reservation(install: Install, tmp_path: Path) -> None:
-    if install.platform != 'linux':
-        pytest.skip('Linux reserves empty rollback directories')
     directory = tmp_path / 'reservation-tools'
     directory.mkdir()
     real = shutil.which('rmdir')
@@ -1069,9 +1061,8 @@ exec {real!r} "$@"
     assert identity(install.target) == original and not install.lock.exists()
 
 
+@pytest.mark.installer_only("linux")  # Linux backup reservations
 def test_linux_foreign_backup_reservation_is_preserved(install: Install, tmp_path: Path) -> None:
-    if install.platform != 'linux':
-        pytest.skip('Linux backup reservations')
     directory = tmp_path / 'bin'
     directory.mkdir()
     record = tmp_path / 'replaced-reservation'
@@ -1096,9 +1087,8 @@ sys.exit(r.returncode)
     assert not install.lock.exists()
 
 
+@pytest.mark.installer_only("linux")  # Linux --prefix
 def test_linux_missing_update_prefix_creates_nothing(install: Install, tmp_path: Path) -> None:
-    if install.platform != 'linux':
-        pytest.skip('Linux --prefix')
     missing = tmp_path / 'missing' / 'nested'
     result = subprocess.run([*install.command, '--prefix', str(missing)], env=install.env,
                             preexec_fn=linux.installer_process_signals, capture_output=True, text=True)
@@ -1106,9 +1096,8 @@ def test_linux_missing_update_prefix_creates_nothing(install: Install, tmp_path:
     assert not missing.parent.exists()
 
 
+@pytest.mark.installer_only("linux")  # Linux application launch
 def test_linux_launched_application_has_default_sigpipe(install: Install, tmp_path: Path) -> None:
-    if install.platform != 'linux':
-        pytest.skip('Linux application launch')
     marker = tmp_path / 'sigpipe'
     pipe = tmp_path / 'application-lifetime'
     os.mkfifo(pipe)
@@ -1140,10 +1129,9 @@ def test_linux_launched_application_has_default_sigpipe(install: Install, tmp_pa
         os.close(reader)
 
 
+@pytest.mark.installer_only("linux", row=(1,))  # integration-file child
 @pytest.mark.parametrize('row', (0, 1))
 def test_move_children_have_default_sigpipe(install: Install, tmp_path: Path, row: int) -> None:
-    if install.platform == 'macos' and row:
-        pytest.skip('Linux integration-file child')
     target = install.paths[row]
     directory = tmp_path / 'bin'
     directory.mkdir()
@@ -1249,10 +1237,9 @@ if backup:
 
 
 @pytest.mark.slow
+@pytest.mark.installer_only("macos", tool=("xattr", "codesign"))  # signature tools
 @pytest.mark.parametrize('tool', ('copy', 'xattr', 'codesign'))
 def test_term_ignoring_long_step_is_killed(install: Install, tmp_path: Path, tool: str) -> None:
-    if install.platform == 'linux' and tool != 'copy':
-        pytest.skip('macOS signature tools')
     tool = ('cp' if install.platform == 'linux' else 'ditto') if tool == 'copy' else tool
     marker = tmp_path / 'long-step'
     directory = tmp_path / 'bin'
@@ -1298,10 +1285,9 @@ def test_fifo_lock_owner_refuses_promptly(install: Install) -> None:
         stop(proc)
 
 
+@pytest.mark.installer_only("linux")  # Linux Bash 3.2 library preflight
 @pytest.mark.slow
 def test_linux_preflight_pid_only_term_is_interruption(install: Install, tmp_path: Path) -> None:
-    if install.platform != 'linux':
-        pytest.skip('Linux Bash 3.2 library preflight')
     marker = tmp_path / 'preflight-child'
     exe = install.script.parent / 'waveguide-generator/runtime/bin/python3.13'
     exe.parent.mkdir(exist_ok=True)
@@ -1498,12 +1484,13 @@ def test_cleanup_ignores_parent_signals_for_rest_of_run(install: Install, tmp_pa
         stop(proc)
 
 
-def test_cleanup_documentation_describes_hard_kill_staging(install: Install) -> None:
+@pytest.mark.parametrize('platform', ('linux', 'macos'))
+def test_cleanup_documentation_describes_hard_kill_staging(platform: str) -> None:
     from scripts.build_bundle import BundleBuilder
 
-    header = install.script.read_text().split('INTERRUPTED=0')[0]
-    readme = BundleBuilder.LINUX_TARBALL_INSTRUCTIONS if install.platform == 'linux' else BundleBuilder(Path('.')).dmg_readme()
-    pattern = '.waveguide-generator.install.*' if install.platform == 'linux' else '.new.'
+    header = (linux.SCRIPT if platform == 'linux' else mac.SCRIPT).read_text().split('INTERRUPTED=0')[0]
+    readme = BundleBuilder.LINUX_TARBALL_INSTRUCTIONS if platform == 'linux' else BundleBuilder(Path('.')).dmg_readme()
+    pattern = '.waveguide-generator.install.*' if platform == 'linux' else '.new.'
     for text in (header, readme):
         assert pattern in text
         assert 'safe to delete' in text
@@ -1526,17 +1513,20 @@ if '.previous.' in source or '.backup.' in source:
     assert result.returncode == 1, output
     assert marker.read_text() == '[1, 1, 1, 1]', output
     assert_truthful(install, result.returncode, output)
+    if install.platform == 'linux':
+        # Nothing of ours at all: no staging, backup, lock or journal.
+        assert not list(install.target.parent.glob('.waveguide-generator.*')), output
 
 
-@pytest.mark.parametrize('interrupt', (signal.SIGHUP, signal.SIGTERM))
-def test_linux_launched_application_keeps_hup_term_defaults(install: Install, tmp_path: Path, interrupt) -> None:
-    if install.platform != 'linux':
-        pytest.skip('Linux Bash 3.2 application launch')
+@pytest.mark.installer_only("linux")  # Linux Bash 3.2 application launch
+def test_linux_launched_application_keeps_hup_term_defaults(install: Install, tmp_path: Path) -> None:
     marker = tmp_path / 'application-signals'
     launcher = install.script.parent / 'waveguide-generator' / 'waveguide-generator'
     launcher.write_text(f'''#!{sys.executable}
-import pathlib, signal
-pathlib.Path({str(marker)!r}).write_text(str(int(signal.getsignal({int(interrupt)}))))
+import os, pathlib, signal
+part = pathlib.Path({str(marker) + '.part'!r})
+part.write_text(str([int(signal.getsignal(value)) for value in (signal.SIGHUP, signal.SIGTERM)]))
+os.replace(part, {str(marker)!r})
 ''')
     launcher.chmod(0o755)
     result = subprocess.run(['/bin/bash', str(install.script), '--skip-checks'], env=install.env,
@@ -1546,28 +1536,30 @@ pathlib.Path({str(marker)!r}).write_text(str(int(signal.getsignal({int(interrupt
     while not marker.exists():
         assert time.monotonic() < deadline, 'installed application did not run'
         time.sleep(.01)
-    assert marker.read_text() == str(int(signal.SIG_DFL)), 'application inherited cleanup signal ignores'
+    defaults = str([int(signal.SIG_DFL)] * 2)
+    assert marker.read_text() == defaults, 'application inherited cleanup signal ignores'
 
 
 @pytest.mark.slow
-def test_forward_move_cancellation_keeps_short_grace(install: Install, tmp_path: Path) -> None:
-    ready = tmp_path / 'cancelled-forward-move'
-    env = move_shim(tmp_path, install, f'''
-if destination == {str(install.target)!r} and ('.install.' in source or '.new.' in source):
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    pathlib.Path({str(ready)!r}).touch()
-    time.sleep(60)
-''')
+@pytest.mark.parametrize('step', ('displace', 'install'))
+def test_forward_move_cancellation_keeps_short_grace(install: Install, tmp_path: Path, step: str) -> None:
+    # The thirty-second forward deadline is left as shipped, so a prompt exit
+    # can only come from the cancellation.
+    record = tmp_path / 'cancelled-forward-move'
+    env = blocked_forward_move(tmp_path, install, step, record)
     original = identity(install.target)
     proc = spawn(install, env)
     try:
-        wait_marker(proc, ready)
+        wait_marker(proc, record)
         started = time.monotonic()
-        os.kill(proc.pid, signal.SIGTERM)
+        os.kill(proc.pid, signal.SIGTERM)  # parent only: reproduce deferred foreground traps
         output, _ = proc.communicate(timeout=8)
         assert time.monotonic() - started < 7, output
         assert proc.returncode == 1 and 'Installation interrupted.' in output, output
-        assert identity(install.target) == original and not install.lock.exists(), output
+        assert identity(install.target) == original and install.version() == 'old', output
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(record.read_text()), 0)
+        assert not install.lock.exists(), output
     finally:
         stop(proc)
 
@@ -1842,13 +1834,15 @@ if source == {str(install.target)!r}:
         stop(proc)
 
 
+@pytest.mark.installer_only("linux")  # Linux optional integration refresh
 @pytest.mark.slow
 @pytest.mark.parametrize('tool', ('update-desktop-database', 'gtk-update-icon-cache'))
-@pytest.mark.parametrize('interrupt', (None, signal.SIGHUP, signal.SIGINT, signal.SIGTERM, signal.SIGQUIT))
-@pytest.mark.parametrize('scope', ('parent', 'group'))
+@pytest.mark.parametrize('scope,interrupt', [
+    ('parent', None),  # Without a signal there is no scope to vary.
+    *((scope, sig) for scope in ('parent', 'group')
+      for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM, signal.SIGQUIT)),
+])
 def test_linux_optional_step_stays_in_group_and_is_killed(install: Install, tmp_path: Path, tool, interrupt, scope) -> None:
-    if install.platform != 'linux':
-        pytest.skip('Linux optional integration refresh')
     ready = tmp_path / 'optional-child'
     killed = tmp_path / 'optional-kill'
     body = install.script.read_text()
@@ -1941,12 +1935,11 @@ def test_slow_forward_primitives_succeed(install: Install, tmp_path: Path, primi
 
 
 @pytest.mark.slow
+@pytest.mark.installer_only("linux", model=("commit-cache",))  # desktop cache refresh
 @pytest.mark.parametrize('scope', ('parent', 'group'))
 @pytest.mark.parametrize('model', ('restore-stat', 'cleanup-rm', 'cleanup-rmdir', 'commit-rm', 'restore-mv', 'commit-cache'))
 def test_cleanup_commit_blocked_commands_have_deadlines(install: Install, tmp_path: Path, model: str, scope: str) -> None:
     """Round-4 gated blockers, without releasing the gate to finish cleanup."""
-    if model == 'commit-cache' and install.platform != 'linux':
-        pytest.skip('Linux desktop cache refresh')
     install.script.write_text(install.script.read_text().replace('sleep 0.01', 'sleep 0.25'))
     ready, failed = tmp_path / 'blocked-command', tmp_path / 'failed-forward'
     original = {path: identity(path) for path in install.paths}
@@ -2079,10 +2072,9 @@ os.execv({real!r}, [{real!r}, *sys.argv[1:]])
     assert_no_staging(install)
 
 
+@pytest.mark.installer_only("macos")  # Finder close prompt
 @pytest.mark.slow
 def test_close_prompt_signal_reaps_emitter_before_exit(install: Install, tmp_path: Path) -> None:
-    if install.platform != 'macos':
-        pytest.skip('Finder close prompt')
     import pty
 
     master, slave = pty.openpty()
@@ -2116,12 +2108,11 @@ os.execv({real_cat!r}, [{real_cat!r}, *sys.argv[1:]])
             os.close(master)
 
 
+@pytest.mark.installer_only("macos")  # Finder close prompt
 @pytest.mark.slow
 @pytest.mark.parametrize('interrupt', (signal.SIGINT, signal.SIGHUP))
 @pytest.mark.parametrize('scope', ('parent', 'group'))
 def test_close_prompt_cancellation_keeps_decided_status(install: Install, tmp_path: Path, interrupt, scope: str) -> None:
-    if install.platform != 'macos':
-        pytest.skip('Finder close prompt')
     import pty
     master, slave = pty.openpty()
     reading = tmp_path / 'prompt-reading'
@@ -2148,10 +2139,8 @@ def test_close_prompt_cancellation_keeps_decided_status(install: Install, tmp_pa
         os.close(master)
 
 
-def test_gatekeeper_header_allows_both_approval_routes(install: Install) -> None:
-    if install.platform != 'macos':
-        pytest.skip('Gatekeeper')
-    header = install.script.read_text().split('INTERRUPTED=0')[0]
+def test_gatekeeper_header_allows_both_approval_routes() -> None:
+    header = mac.SCRIPT.read_text().split('INTERRUPTED=0')[0]
     assert 'Both the app and this script' in header and 'Privacy & Security' in header
     assert 'clear the quarantine flag' in header
     assert 'app is not' not in header and 'nothing to attach an exception' not in header

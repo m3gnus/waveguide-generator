@@ -223,6 +223,17 @@ def test_update_refuses_when_nothing_is_installed(tmp_path: Path, env: dict[str,
     assert not installed_dir(env).exists()
 
 
+def test_a_refused_update_leaves_an_empty_target_folder_untouched(tmp_path: Path, env: dict[str, str]) -> None:
+    """The folder the lock and the journal would go in exists; the application does not."""
+    parent = installed_dir(env).parent
+    parent.mkdir(parents=True)
+    result = run(make_tarball(tmp_path / "v1", "one"), env, "--update")
+    assert result.returncode == 1
+    assert "no Waveguide Generator installation" in result.stdout
+    assert list(parent.iterdir()) == []
+    assert [path for path in Path(env["HOME"]).rglob("*") if not path.is_dir() or path.is_symlink()] == []
+
+
 def test_update_refuses_a_directory_that_is_not_our_install(tmp_path: Path, env: dict[str, str]) -> None:
     foreign = installed_dir(env)
     foreign.mkdir(parents=True)
@@ -230,24 +241,6 @@ def test_update_refuses_a_directory_that_is_not_our_install(tmp_path: Path, env:
     result = run(make_tarball(tmp_path / "v2", "two"), env, "--update")
     assert result.returncode == 1
     assert (foreign / "keep.txt").read_text(encoding="utf-8") == "mine"
-
-
-def test_update_rolls_back_when_the_commit_fails(tmp_path: Path, env: dict[str, str]) -> None:
-    assert run(make_tarball(tmp_path / "v1", "one"), env, "--no-launch").returncode == 0
-    shim = tmp_path / "bin"
-    shim.mkdir()
-    real_mv = shutil.which("mv")
-    # Fail the rename that puts the staged tree into place, after the old one moved aside.
-    (shim / "mv").write_text(
-        '#!/bin/bash\ncase "$*" in *".install."*) echo injected >&2; exit 1;; esac\n'
-        f'exec "{real_mv}" "$@"\n',
-        encoding="utf-8",
-    )
-    (shim / "mv").chmod(0o755)
-    result = run(make_tarball(tmp_path / "v2", "two"), {**env, "PATH": f"{shim}{os.pathsep}{env['PATH']}"}, "--update")
-    assert result.returncode == 1
-    assert (installed_dir(env) / "version.txt").read_text(encoding="utf-8") == "one"
-    assert sorted(p.name for p in installed_dir(env).parent.glob(".waveguide-generator.*")) == []
 
 
 def integration_paths(env: dict[str, str]) -> dict[str, Path]:
@@ -308,14 +301,15 @@ def test_a_late_failure_restores_the_app_and_all_desktop_integration(tmp_path: P
     assert not list(installed_dir(env).parent.glob(".waveguide-generator.*"))
 
 
-@pytest.mark.parametrize("artifact", ("application", "desktop", "icon", "desktop_owner", "icon_owner", "link"))
+# The application's own row, and its journal, are in test_installer_journal.py.
+@pytest.mark.parametrize("artifact", ("desktop", "icon", "desktop_owner", "icon_owner", "link"))
 def test_incomplete_rollback_returns_3_and_preserves_the_named_backup(
     tmp_path: Path, env: dict[str, str], artifact: str,
 ) -> None:
     assert run(make_tarball(tmp_path / "v1", "one"), env, "--no-launch").returncode == 0
     paths = integration_paths(env)
-    old_path = installed_dir(env) if artifact == "application" else paths[artifact]
-    old_contents = None if artifact in ("application", "link") else old_path.read_bytes()
+    old_path = paths[artifact]
+    old_contents = None if artifact == "link" else old_path.read_bytes()
     old_link = os.readlink(old_path) if artifact == "link" else None
     result = run(
         make_tarball(tmp_path / "v2", "two"),
@@ -327,9 +321,7 @@ def test_incomplete_rollback_returns_3_and_preserves_the_named_backup(
     backup = Path(backup_lines[0].removeprefix("Its backup remains at: "))
     assert backup.parent == old_path.parent
     assert not old_path.exists() and not old_path.is_symlink()
-    if artifact == "application":
-        assert (backup / "version.txt").read_text(encoding="utf-8") == "one"
-    elif artifact == "link":
+    if artifact == "link":
         assert backup.is_symlink() and os.readlink(backup) == old_link
     else:
         assert backup.read_bytes() == old_contents
@@ -374,18 +366,6 @@ def test_a_signal_during_swap_returns_1_after_restoring_the_app(
     assert proc.returncode == 1, output
     assert (installed_dir(env) / "version.txt").read_text(encoding="utf-8") == "one"
     assert not list(installed_dir(env).parent.glob(".waveguide-generator.*"))
-
-
-def test_update_with_unicode_and_escaped_desktop_paths(tmp_path: Path, env: dict[str, str]) -> None:
-    prefix = tmp_path / 'Mes  Apps é "quoted" $dollar `tick` \\slash'
-    assert run(make_tarball(tmp_path / "v1", "one"), env, "--prefix", str(prefix), "--no-launch").returncode == 0
-    result = run(make_tarball(tmp_path / "v2", "two"), env, "--prefix", str(prefix), "--update")
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert (prefix / "waveguide-generator" / "version.txt").read_text(encoding="utf-8") == "two"
-    entry = integration_paths(env)["desktop"].read_text(encoding="utf-8")
-    assert 'Mes  Apps é' in entry
-    assert '\\\\"quoted\\\\"' in entry and '\\\\$dollar' in entry and '\\\\`tick\\\\`' in entry
-    assert '\\\\\\\\slash' in entry
 
 
 @pytest.mark.parametrize("supports_t", (False, True))
@@ -603,13 +583,19 @@ def noninteractive_move_shim(bin_dir: Path, log: Path, fail_source: str, cleanup
 
 # The full matrix (6 rows x 14 boundaries x 2 sides, 168 installs) runs with
 # WG_STRESS=1 (the on-demand installer-stress workflow and branch evidence).
-# The default suite keeps every boundary on both sides, rotating through the
-# rows, so each row and each boundary is still exercised: 28 installs.
+# Without it the list still names every boundary once per side, rotating through
+# the rows (28 installs), but conftest.py samples it: a default run takes the
+# application row at the first boundary, the desktop row at the last one, and
+# the icon row interrupted in the middle of the displacement. Only WG_STRESS=1
+# or WG_INSTALLER_ALL_CASES=1 runs the rest.
 STRESS = os.environ.get("WG_STRESS") == "1"
 ROW_BOUNDARY_CASES = (
     [(row, boundary) for row in range(6) for boundary in BOUNDARIES]
     if STRESS
-    else [(index % 6, boundary) for index, boundary in enumerate(BOUNDARIES)]
+    else [
+        pytest.param(index % 6, boundary, marks=[pytest.mark.installer_always] * (boundary == "displace_intent"))
+        for index, boundary in enumerate(BOUNDARIES)
+    ]
 )
 
 

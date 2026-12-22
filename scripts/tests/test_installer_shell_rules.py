@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
 import re
+import subprocess
+import sys
 
 import pytest
 
@@ -89,3 +93,79 @@ def test_hosted_macos_runs_one_case_per_installer_function(monkeypatch) -> None:
     monkeypatch.delenv("CI")
     monkeypatch.setattr(conftest.sys, "platform", "darwin")
     assert conftest._installer_cases_per_function() == conftest.INSTALLER_DEFAULT_CASES
+
+
+_COLLECTION_PROBE = """
+import json, os, pathlib, sys
+import pytest
+
+class Probe:
+    items = []
+    def pytest_collection_finish(self, session):
+        for item in session.items:
+            if not hasattr(item, "callspec"):
+                continue
+            skipped = item.get_closest_marker("skip") is not None or any(
+                mark.args and mark.args[0] is True for mark in item.iter_markers("skipif"))
+            platform = item.callspec.params.get("install")
+            self.items.append([item.path.name, item.originalname, item.callspec.id, platform, skipped])
+
+probe = Probe()
+code = pytest.main(["--collect-only", "-q", "-p", "no:cacheprovider", *sys.argv[2:]], plugins=[probe])
+pathlib.Path(sys.argv[1]).write_text(json.dumps(probe.items))
+sys.exit(code)
+"""
+
+
+def _collected(tmp_path: Path, **environment: str) -> dict[tuple[str, str], list[tuple[str, str | None, bool]]]:
+    """Every installer case a real collection selects, by test function."""
+    output = tmp_path / "collected.json"
+    inherited = {key: value for key, value in os.environ.items()
+                 if key not in ("CI", "WG_STRESS", "WG_INSTALLER_ALL_CASES") and not key.startswith("PYTEST_")}
+    files = ("test_installer_review_followups.py", "test_linux_bundle_install_update.py", "test_dmg_install_update.py")
+    result = subprocess.run(
+        [sys.executable, "-c", _COLLECTION_PROBE, str(output), *(f"scripts/tests/{name}" for name in files)],
+        cwd=ROOT, env={**inherited, **environment}, capture_output=True, text=True, timeout=120,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    groups: dict[tuple[str, str], list[tuple[str, str | None, bool]]] = {}
+    for file, function, case, platform, skipped in json.loads(output.read_text(encoding="utf-8")):
+        groups.setdefault((file, function), []).append((case, platform, skipped))
+    return groups
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the installer files are POSIX only")
+def test_the_installer_sample_spends_no_slot_on_a_case_that_cannot_run(tmp_path: Path) -> None:
+    """Impossible platform and parameter pairs leave before sampling, so each
+    installer that has a runnable case for a function gets one by default."""
+
+    everything = _collected(tmp_path, WG_INSTALLER_ALL_CASES="1")
+    default = _collected(tmp_path)
+    hosted = _collected(tmp_path, CI="true")
+    assert set(everything) == set(default) == set(hosted)
+    # The pairs that used to take a slot and then skip after a full install.
+    registration = everything["test_installer_review_followups.py", "test_group_signals_during_resource_registration"]
+    assert ("macos-stage_link", "macos", True) in registration
+    assert ("linux-stage_link", "linux", False) in registration
+    for function, cases in everything.items():
+        runnable = {platform for _, platform, skipped in cases if not skipped}
+        if not runnable:
+            continue
+        assert not [case for case in default[function] if case[2]], function
+        assert {platform for _, platform, _ in default[function]} == runnable, function
+        assert not [case for case in hosted[function] if case[2]], function
+        if sys.platform == "darwin":
+            assert len(hosted[function]) == 1, function
+            if "macos" in runnable:
+                assert hosted[function][0][1] == "macos", function
+    # The rollback of the desktop files is interrupted in the middle, not only at its ends.
+    recovery = default["test_linux_bundle_install_update.py", "test_every_row_recovers_at_every_state_boundary"]
+    assert [case for case, _, _ in recovery] == ["before-0-staged", "before-2-displace_intent", "after-1-restored"]
+    # A skip in the body is invisible to the sampler: declare it with the mark.
+    source = (ROOT / "scripts" / "tests" / "test_installer_review_followups.py").read_text(encoding="utf-8")
+    skips = [line.strip() for line in source.splitlines() if line.startswith("    ") and "pytest.skip(" in line]
+    assert skips == [
+        'pytest.skip("POSIX shell installers", allow_module_level=True)',
+        "pytest.skip('requires an account subject to directory write permissions')",
+        "pytest.skip('shell unavailable')",
+    ]
