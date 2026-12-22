@@ -6,7 +6,6 @@ from copy import deepcopy
 from functools import partial
 import json
 import hashlib
-import inspect
 import math
 import os
 from pathlib import Path
@@ -449,7 +448,11 @@ def test_default_ingest_publishes_bundle_once_and_cache_hit_preserves_it(
     retained = Path(first["bundle_store_path"])
     assert publications == [retained]
     assert first["mesh_cache_hit"] is False
-    assert ingest.read_snapshot(retained, retained=True).manifest_sha256 == first["manifest_sha256"]
+    snapshot = ingest.read_snapshot(retained, retained=True)
+    assert snapshot.manifest_sha256 == first["manifest_sha256"]
+    # This return is unsigned, so WG cannot tell whether it is out of date. The
+    # user must be able to read that: the reader's words reach the record.
+    (degradation,) = snapshot.degradations
     original_bytes = {p.relative_to(retained): p.read_bytes() for p in retained.rglob("*") if p.is_file()}
     original_stat = retained.stat()
 
@@ -465,6 +468,10 @@ def test_default_ingest_publishes_bundle_once_and_cache_hit_preserves_it(
     assert {p.relative_to(retained): p.read_bytes() for p in retained.rglob("*") if p.is_file()} == original_bytes
     assert list((data_dir / "imports" / "bundles").iterdir()) == [retained]
     assert len(store.ingest_records()) == 2
+    for record in (first, second):
+        (finding,) = [item for item in record["findings"] if item["kind"] == "stale-detection-unavailable"]
+        assert finding["blocking"] is False
+        assert finding["reason"] == degradation
 
 
 def test_ingest_retains_declared_fem_region_evidence(monkeypatch, tmp_path: Path) -> None:
@@ -727,46 +734,59 @@ def test_endpoint_validates_workspace_and_returns_pipeline_record(monkeypatch, t
         "server.cadlink.api.ingest_bundle",
         lambda *_args, **kwargs: captured.update(kwargs) or expected,
     )
-    payload = CadReturnIngestRequest.model_validate({"bundlePath": "wgreturn/speaker.wgreturn", "mesh": {"rigidSizeMm": 20, "transitionMm": 40, "sourceSizeMm": {"source-hf": 4}}, "skippedSourceIds": [], "areaDriftOverrides": ["source-hf"], "expectedDesignId": "wgd_speaker", "expectedInstanceId": "instance-a"})
+    payload = CadReturnIngestRequest.model_validate({"bundlePath": "wgreturn/speaker.wgreturn", "mesh": {"rigidSizeMm": 20, "transitionMm": 40, "sourceSizeMm": {"source-hf": 4}}, "skippedSourceIds": [], "areaDriftOverrides": ["source-lf", "source-hf"], "expectedDesignId": "wgd_speaker", "expectedInstanceId": "instance-a"})
     response = asyncio.run(post_ingest(payload, SimpleNamespace(app=app)))
     # With the model the record is filed under ('' for none): a Solve names it.
     assert response == {**expected, "model_id": ""}
     assert captured["expected_design_id"] == "wgd_speaker"
     assert captured["expected_instance_id"] == "instance-a"
-    with pytest.raises(ValidationError, match="extra_forbidden"):
-        CadReturnIngestRequest.model_validate({"bundlePath": "wgreturn/speaker.wgreturn", "mesh": {"rigidSizeMm": 20, "transitionMm": 40, "sourceSizeMm": {}}, "unexpected": True})
-
-
-def test_mesh_measurement_scaffolding_cannot_be_reached_from_a_request() -> None:
-    """The sizing scaffold stays in the harness, not in the API.
-
-    ``build_imported_mesh`` accepts three options that exist only for
-    ``scripts/measure_imported_mesh_deviation.py``: ``sizing_rule`` would
-    silently restore the superseded segments-per-2pi rule for one ingest,
-    ``sagitta_grid_samples`` would change the size field, and
-    ``measure_deviation`` costs roughly half a build again. All three are also
-    part of the mesh cache key, so a request that set one would poison the
-    cache for the body it meshed. Two things keep them out -- the request model
-    forbids unknown fields, and the handler builds ``prep_options`` as a
-    literal -- and this pins both.
-    """
-
-    base = {
-        "bundlePath": "wgreturn/speaker.wgreturn",
-        "mesh": {"rigidSizeMm": 20, "transitionMm": 40, "sourceSizeMm": {"source-hf": 4}},
+    # Exactly these options, because all of them are part of the mesh cache key.
+    default_options = {"area_drift_overrides": ["source-hf", "source-lf"], "symmetry_mode": "auto"}
+    assert captured["prep_options"] == default_options
+    payload = CadReturnIngestRequest.model_validate({
+        **payload.model_dump(by_alias=True), "surfaceDeviationMm": 0.2, "meshLimitOverride": True,
+    })
+    asyncio.run(post_ingest(payload, SimpleNamespace(app=app)))
+    assert captured["prep_options"] == {
+        **default_options, "surface_deviation_mm": 0.2, "mesh_limit_override": True,
     }
-    for scaffold in ("sizingRule", "sizing_rule", "sagittaGridSamples", "measureDeviation"):
+    # The options that exist only for scripts/measure_imported_mesh_deviation.py
+    # would mesh this return by another rule, and cache that mesh for it.
+    request = {"bundlePath": "wgreturn/speaker.wgreturn", "mesh": {"rigidSizeMm": 20, "transitionMm": 40, "sourceSizeMm": {}}}
+    CadReturnIngestRequest.model_validate(request)
+    for extra in (
+        "unexpected", "sizingRule", "sizing_rule", "sagittaGridSamples", "sagitta_grid_samples",
+        "measureDeviation", "measure_deviation",
+    ):
         with pytest.raises(ValidationError, match="extra_forbidden"):
-            CadReturnIngestRequest.model_validate({**base, scaffold: "segments"})
-
-    source = inspect.getsource(post_ingest)
-    options = source[source.index("prep_options={") : source.index("expected_design_id=payload")]
-    for scaffold in ("sizing_rule", "sagitta_grid_samples", "measure_deviation"):
-        assert scaffold not in options, f"{scaffold} reached the ingest options"
-    assert "**payload" not in options, "prep_options must stay a literal, not a splat"
+            CadReturnIngestRequest.model_validate({**request, extra: True})
 
 
-def test_the_sizing_change_does_not_re_mesh_existing_projects() -> None:
+def _import_cache_keys() -> dict[str, str]:
+    """The keys of one fixed return: its solve mesh, that mesh's index, its display mesh."""
+
+    manifest = wgreturn_manifest(b"STEP")
+    bundle = SimpleNamespace(artifact_sha256="sha256:" + "1" * 64, manifest_sha256="sha256:" + "2" * 64)
+    sizes = {"rigid_size_mm": 20.0, "transition_mm": 30.0, "source_size_mm": {"source-hf": 4.0}}
+    options = {"symmetry_mode": "auto"}
+    return {
+        "solve": _cache_key(bundle, manifest, sizes, [], options, "sha256:" + "3" * 64),
+        "solve-lookup": _cache_lookup_key(bundle, manifest, sizes, [], options),
+        "viewport": _viewport_cache_lookup_key(bundle, manifest, [], options),
+    }
+
+
+def _keys_moved_by(monkeypatch, contract: str) -> set[str]:
+    from server.cadlink.intake import ingest
+
+    before = _import_cache_keys()
+    assert _import_cache_keys() == before
+    monkeypatch.setattr(ingest, contract, "a-later-contract")
+    after = _import_cache_keys()
+    return {name for name in before if after[name] != before[name]}
+
+
+def test_the_sizing_change_does_not_re_mesh_existing_projects(monkeypatch) -> None:
     """A sizing-rule change that leaves the cache key alone, deliberately.
 
     Bumping ``IMPORT_MESH_PIPELINE_CONTRACT`` would invalidate every cached mesh
@@ -791,16 +811,13 @@ def test_the_sizing_change_does_not_re_mesh_existing_projects() -> None:
     assert "curvature_segments" not in sagitta
 
     # The key is a pure function of its inputs, so an unchanged project keeps
-    # resolving to the mesh it already has.
-    for key_function in (_cache_key, _cache_lookup_key):
-        source = inspect.getsource(key_function)
-        assert '"import_pipeline_contract": IMPORT_MESH_PIPELINE_CONTRACT' in source
+    # resolving to the mesh it already has, until the contract is bumped.
+    assert _keys_moved_by(monkeypatch, "IMPORT_MESH_PIPELINE_CONTRACT") == {"solve", "solve-lookup"}
 
 
-def test_viewport_sizing_change_invalidates_cached_display_meshes() -> None:
+def test_viewport_sizing_change_invalidates_cached_display_meshes(monkeypatch) -> None:
     assert IMPORT_VIEWPORT_PIPELINE_CONTRACT == "wg-import-viewport-v2"
-    source = inspect.getsource(_viewport_cache_lookup_key)
-    assert '"viewport_pipeline_contract": IMPORT_VIEWPORT_PIPELINE_CONTRACT' in source
+    assert _keys_moved_by(monkeypatch, "IMPORT_VIEWPORT_PIPELINE_CONTRACT") == {"viewport"}
 
 
 def test_a_meshing_semantics_change_rekeys_the_display_tessellation(monkeypatch) -> None:
