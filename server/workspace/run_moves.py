@@ -9,6 +9,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import base64
 from datetime import datetime, timezone
+import errno
 import hashlib
 import json
 import os
@@ -56,6 +57,11 @@ def archive_write(path: Path) -> Iterator[None]:
             _WRITERS.pop(token, None)
 
 
+# A drive that is not ready, an invalid name and a link Windows cannot resolve:
+# what pathlib also reads as "there is no such file".
+_MISSING_ON_WINDOWS = (21, 123, 1921)
+
+
 def _safe(path: Path) -> None:
     # Check before reading; resolve() would erase the link evidence. A not-yet
     # created destination still needs every existing ancestor checked.
@@ -65,8 +71,14 @@ def _safe(path: Path) -> None:
     while found is None:
         try:
             found = Path(current).lstat()
-        except (OSError, ValueError):
-            if os.path.dirname(current) == current:
+        except (OSError, ValueError) as exc:
+            # Only a missing component is passed over: one that cannot be
+            # inspected could be a link.
+            missing = (
+                isinstance(exc, (FileNotFoundError, NotADirectoryError, ValueError))
+                or exc.errno == errno.ELOOP or getattr(exc, "winerror", None) in _MISSING_ON_WINDOWS
+            )
+            if not missing or os.path.dirname(current) == current:
                 raise
             current = os.path.dirname(current)
     not_downloaded = False
