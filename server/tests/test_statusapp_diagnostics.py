@@ -67,7 +67,9 @@ def test_the_two_import_causes_do_not_give_the_same_advice() -> None:
     assert absent.remedy != unloadable.remedy
 
 
-def test_every_report_names_the_interpreter_that_actually_failed() -> None:
+def test_every_report_names_the_interpreter_that_actually_failed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """The "but I ticked the box" case is a *different Python* nine times in ten.
 
     Nothing on screen used to say which interpreter the launcher had chosen, so
@@ -75,11 +77,17 @@ def test_every_report_names_the_interpreter_that_actually_failed() -> None:
     exactly like a broken application.
     """
 
-    report = diagnostics.diagnose_import_error(ImportError("DLL load failed")).report()
+    executable = str(tmp_path / "chosen" / "python-that-failed")
+    installation = str(tmp_path / "base-installation")
+    monkeypatch.setattr(sys, "executable", executable)
+    monkeypatch.setattr(sys, "base_prefix", installation)
 
-    assert "Interpreter" in report
-    assert "Python installation" in report
-    assert diagnostics._module_origin.__name__  # the evidence is gathered, not guessed
+    failure = diagnostics.diagnose_import_error(ImportError("DLL load failed"))
+
+    rows = dict(failure.evidence)
+    assert rows["Interpreter"] == executable
+    assert rows["Python installation"] == installation
+    assert executable in failure.report() and installation in failure.report()
 
 
 def test_the_evidence_stays_out_of_the_dialog_and_in_the_report() -> None:

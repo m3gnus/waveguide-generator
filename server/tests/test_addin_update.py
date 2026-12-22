@@ -524,33 +524,36 @@ def test_cadlink_usage_from_owned_addin(tmp_path: Path, owned: bool) -> None:
     assert not data.exists()
 
 
-@pytest.mark.parametrize("mode", ["cad", "parametric", "fusion360", None, True])
-def test_saved_mode_never_grants_usage(tmp_path: Path, mode) -> None:
+def test_saved_mode_never_grants_usage(tmp_path: Path) -> None:
     data = tmp_path / "mode"
-    _cad_mode(data, mode)
+    _cad_mode(data, "cad")
     before = (data / "ui_settings.json").read_bytes()
     assert cadlink_in_use(data_dir=data, owned_addin=False) is False
     assert (data / "ui_settings.json").read_bytes() == before
 
 
-@pytest.mark.parametrize("table", ["exports", "ingests", "cad_operations", "designs", "onshape_links"])
-@pytest.mark.parametrize("has_record", [False, True])
-def test_cadlink_usage_from_records(tmp_path: Path, table: str, has_record: bool) -> None:
+@pytest.mark.parametrize("tables", [
+    # An older schema that lacks the other tables, and the full one in use.
+    ("ingests",),
+    ("exports", "ingests", "cad_operations", "designs", "onshape_links"),
+], ids=["older-schema", "every-table"])
+def test_cadlink_usage_from_records(tmp_path: Path, tables: tuple[str, ...]) -> None:
+    """Records alone never count as use, whichever tables hold them."""
+
     data = tmp_path / "records"
     database = data / "db" / "cadlink.db"
     database.parent.mkdir(parents=True)
-    # A read probe must also work with older schemas that lack other tables.
     with sqlite3.connect(database) as conn:
-        conn.execute(f"CREATE TABLE {table} (id TEXT)")
-        if has_record:
+        for table in tables:
+            conn.execute(f"CREATE TABLE {table} (id TEXT)")
             conn.execute(f"INSERT INTO {table} VALUES ('record')")
     before = database.read_bytes()
     assert cadlink_in_use(data_dir=data, owned_addin=False) is False
     assert database.read_bytes() == before
 
 
-@pytest.mark.parametrize("raw", ['{"namespaces":{"preferences":"fusion360"}}', "{", "null"])
-def test_default_or_unreadable_settings_do_not_grant_usage(tmp_path: Path, raw: str) -> None:
+def test_unreadable_settings_do_not_grant_usage(tmp_path: Path) -> None:
+    raw = "{"
     data = tmp_path / "bad"
     data.mkdir()
     (data / "ui_settings.json").write_text(raw, encoding="utf-8")

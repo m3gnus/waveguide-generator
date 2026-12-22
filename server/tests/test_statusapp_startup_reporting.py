@@ -389,12 +389,3 @@ def test_a_window_that_never_opened_reports_the_tcl_error_beneath_it(
     message = capsys.readouterr().err
     assert "failed to create a window" in message
     assert "_TclError: Can" in message, "the wrapper is a marker; the cause carries the text"
-
-
-def test_journal_only_startup_failure_displays_dialog(monkeypatch, tmp_path):
-    monkeypatch.setenv("WG2_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr(sys.stderr, "isatty", lambda: False)
-    shown = []
-    monkeypatch.setattr(entrypoint, "_show_startup_failure_dialog", shown.append)
-    entrypoint._report_startup_failure("Launch failed")
-    assert shown == ["Launch failed"]

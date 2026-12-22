@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
 
 import pytest
 
 from server.platform import instance
 from server.platform.instance import InstanceAlreadyRunning, InstanceLock
-from server.platform.logging_setup import MAX_LOG_BYTES, setup_logging
+from server.platform.logging_setup import _rotate_if_needed, flush_logs, setup_logging
 from server.platform.paths import (
     data_paths,
     ensure_data_layout,
@@ -125,13 +126,18 @@ def test_instance_lock_acquire_conflict_and_release(tmp_path: Path) -> None:
 def test_instance_lock_replaces_stale_pid(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     lock_path = tmp_path / "server.pid"
     lock_path.write_text(json.dumps({"pid": 999_999_999, "port": 3100}), encoding="utf-8")
-    monkeypatch.setattr(instance, "_pid_is_running", lambda _pid: False)
+
+    def consulted(pid: int) -> bool:
+        raise AssertionError(f"the advisory lock decides, not the recorded pid {pid}")
+
+    monkeypatch.setattr(instance, "_pid_is_running", consulted)
 
     lock = InstanceLock(tmp_path)
     info = lock.acquire(3102)
     try:
-        assert info.port == 3102
-        assert json.loads(lock_path.read_text(encoding="utf-8"))["pid"] == info.pid
+        recorded = json.loads(lock_path.read_text(encoding="utf-8"))
+        assert (info.pid, info.port) == (os.getpid(), 3102)
+        assert (recorded["pid"], recorded["port"]) == (os.getpid(), 3102)
     finally:
         lock.release()
 
@@ -145,11 +151,28 @@ def test_requested_port_precedence_and_validation() -> None:
 
 
 def test_logging_rotates_five_megabyte_file(tmp_path: Path) -> None:
+    limit = 5 * 1024 * 1024  # The promise itself, not the constant under test.
     paths = ensure_data_layout(tmp_path)
-    log_path = paths.logs / "server.log"
-    with log_path.open("wb") as handle:
-        handle.truncate(MAX_LOG_BYTES)
+    log_path, backup = paths.logs / "server.log", paths.logs / "server.log.1"
+    previous = b"previous run\n".ljust(limit, b"\0")
 
-    setup_logging(paths)
-    logging.shutdown()
-    assert (paths.logs / "server.log.1").stat().st_size == MAX_LOG_BYTES
+    log_path.write_bytes(previous[:-1])
+    _rotate_if_needed(log_path)
+    assert not backup.exists()
+    assert log_path.read_bytes() == previous[:-1]
+
+    log_path.write_bytes(previous)
+    root = logging.getLogger()
+    level, handlers = root.level, tuple(root.handlers)
+    try:
+        setup_logging(paths)
+        flush_logs()
+        assert backup.read_bytes() == previous
+        assert b"previous run" not in log_path.read_bytes()
+    finally:
+        flush_logs()
+        for handler in tuple(root.handlers):
+            if handler not in handlers:
+                root.removeHandler(handler)
+                handler.close()
+        root.setLevel(level)

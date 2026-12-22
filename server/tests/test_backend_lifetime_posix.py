@@ -176,26 +176,28 @@ def test_websocket_keeps_backend_past_timeout(backend):
     assert process.returncode == 0
 
 
-def test_pid_mismatch_is_deleted_and_backend_stays_alive(backend):
-    process, data, _port, request = backend
-    health_pid = request()[1]["pid"]
-    write_request(data / "locks", pid=health_pid + 1, mode="release", reason="gui-quit")
-    _until(lambda: not (data / "locks" / REQUEST_FILENAME).exists(), time.monotonic() + 10, "request was not removed")
-    assert process.poll() is None
-
-
-def test_second_websocket_after_release_cancels_quit(backend):
+def test_foreign_pid_and_second_websocket_both_keep_the_backend(backend):
+    """One live backend consumes two requests it must not act on, and survives both."""
     from websockets.sync.client import connect
 
     process, data, port, request = backend
     health_pid = request()[1]["pid"]
+    request_file = data / "locks" / REQUEST_FILENAME
+
+    def consumed():
+        _until(lambda: not request_file.exists(), time.monotonic() + 10, "request was not removed")
+
+    write_request(data / "locks", pid=health_pid + 1, mode="release", reason="gui-quit")
+    consumed()
+    assert process.poll() is None
+
     url = f"ws://127.0.0.1:{port}/ws/jobs"
     kwargs = {"origin": f"http://127.0.0.1:{port}", "proxy": None}
     with connect(url, **kwargs):
         write_request(data / "locks", pid=health_pid, mode="release", reason="gui-quit")
         time.sleep(2.5)  # The second client must start beyond the unload margin.
         with connect(url, **kwargs):
-            _until(lambda: not (data / "locks" / REQUEST_FILENAME).exists(), time.monotonic() + 10, "request was not removed")
+            consumed()
             time.sleep(0.5)
             assert process.poll() is None
     time.sleep(9)  # Three seconds of quiet plus a full five-second poll.
