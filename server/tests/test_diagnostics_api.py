@@ -439,6 +439,16 @@ def test_a_client_error_that_is_not_an_object_is_refused(tmp_path: Path, body: b
     assert status == 400
 
 
+def test_a_client_error_with_a_very_deep_context_is_still_recorded(tmp_path: Path) -> None:
+    client = client_for(tmp_path)
+    context = '{"a":' * 1500 + "1" + "}" * 1500
+    status, _headers, payload = client.request(
+        "POST", "/api/diagnostics/client-log",
+        body=('{"message": "deep", "context": ' + context + "}").encode(),
+    )
+    assert status == 200 and json.loads(payload)["recorded"] is True
+
+
 def test_a_render_loop_cannot_fill_the_log(tmp_path: Path) -> None:
     """The rate limit exists so a repeating error cannot evict the 5 MB log."""
 

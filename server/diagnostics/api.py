@@ -310,7 +310,10 @@ def create_diagnostics_router(
         if operation:
             record["operation"] = operation
         if context:
-            record["context"] = bounded(scrub_value(context, rules), limit=512)
+            try:
+                record["context"] = bounded(scrub_value(context, rules), limit=512)
+            except RecursionError:
+                record["context"] = "[nested too deeply to keep]"
         if not errors.record(record):
             # 202, not 429: the interface is already failing, and a rejected
             # error report is not a second failure it should try to handle.
