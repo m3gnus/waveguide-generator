@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { drawnSource, editPatch, editPoint, INITIAL_SOURCE, removePoint } from './sourceContourEditing';
 

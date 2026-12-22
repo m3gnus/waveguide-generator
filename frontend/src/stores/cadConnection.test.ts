@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fusionWorkflowView } from '../shell/cadWorkflowView';
 import { createCadConnectionStore, type CadConnectionStatus } from './cadConnection';

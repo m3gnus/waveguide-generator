@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { applyCommand, importedSketch } from './ops';
 import { filletPreview, trimPreview, extendPreview } from './topology';

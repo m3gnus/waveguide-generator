@@ -72,7 +72,9 @@ const closedFusion: FusionCadStatus = {
 };
 const currentFusion: FusionCadStatus = {
   ...closedFusion,
-  state: 'current', processRunning: true, running: true, updatedAt: new Date().toISOString(), documentName: 'Tritonia V', documentId: 'fusion:doc-a', fusionFormula: 'osse',
+  // Read anew by every use: a report counts as current for 20 s, and this file can run longer.
+  get updatedAt() { return new Date().toISOString(); },
+  state: 'current', processRunning: true, running: true, documentName: 'Tritonia V', documentId: 'fusion:doc-a', fusionFormula: 'osse',
   link: {
     instanceId: 'instance-a', bundlePath: '/cad/wglink/horn.wglink', designId: 'wgd_a', lineageId: 'wgl_a', editVersion: '2',
     designHash: 'sha256:current', designName: 'Tritonia-V', formula: 'osse', configPresent: true, parameterCount: 13,

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { importedSketch, applyCommand } from './ops';
 import { parseExpression, resolveExpressions, expressionDependencies, expressionDependents } from './expressions';

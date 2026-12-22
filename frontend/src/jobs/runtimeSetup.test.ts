@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { expectNoJargon } from '../testing/expectNoJargon';
 import { runtimeSetupText } from './runtimeSetup';

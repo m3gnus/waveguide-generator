@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { Box3, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { planesToMark, symmetryPlaneOutline } from './SymmetryPlaneMarks';

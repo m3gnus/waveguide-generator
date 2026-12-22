@@ -68,8 +68,8 @@ export function FrontWorkspaceDialog() {
   return open ? createPortal(<FrontWorkspace onClose={closeFrontWorkspace}/>, document.body) : null;
 }
 
-/** Why the front context did not arrive for one revision; `refused` means the server's words are about the design. */
-interface FrontContextFailure { revision: number; text: string; detail: string; refused: boolean }
+/** Why the front context did not arrive for one revision of one loaded document; `refused` means the server's words are about the design. */
+interface FrontContextFailure { revision: number; load: number; text: string; detail: string; refused: boolean }
 interface FrontContextState { resolved: FrontViewContext | undefined; checkedRevision: number | null; checkedLoad: number | null; failure: FrontContextFailure | null; retry(): void }
 
 /** The latest front context for the design on screen, refreshed when the design rests. */
@@ -94,13 +94,15 @@ function useFrontContext(blank: DesignAssembly, fetcher: typeof fetch): FrontCon
         if (ask === latest.current && load === currentDocumentLoad()) { setResolved({ context, assembly }); setCheckedRevision(revision); setCheckedLoad(load); setFailure(null); }
       }, (reason: unknown) => {
         if (ask !== latest.current) return;
-        setFailure({ revision, text: assemblyProblemText(reason, 'WG could not update the front view and has recorded the problem.'),
+        setFailure({ revision, load, text: assemblyProblemText(reason, 'WG could not update the front view and has recorded the problem.'),
           detail: reason instanceof Error ? reason.message : String(reason), refused: assemblyContextRefused(reason) });
       });
     }, FRONT_CONTEXT_DELAY_MS);
     return () => { clearTimeout(timer); request.abort(); };
   }, [design, revision, dragging, fetcher, attempt]);
-  return { resolved, checkedRevision, checkedLoad, failure, retry: () => { setFailure(null); setAttempt(value => value + 1); } };
+  // A new document can carry the revision of the one before it: an answer about that one says nothing here.
+  const current = failure?.load === currentDocumentLoad() ? failure : null;
+  return { resolved, checkedRevision, checkedLoad, failure: current, retry: () => { setFailure(null); setAttempt(value => value + 1); } };
 }
 
 /**

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { issueCapabilityRequest, latestCapabilityRequest } from './capabilityRequestSequence';
 import { initialRequestedSolve, reduceRequestedSolve, type RequestPlan, type RequestedSolveEvent, type RequestedSolveState } from './requestedSolveMachine';

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { DecodedFrame, FrameSurface } from '../api/frame';
 import { curvatureColors, frameToScene, hasRenderableSurfaces, materialClassForSurface, MAX_EDGE_TRIANGLES, sourceRoleForSurface, surfaceBoundaryPositions } from './frameScene';

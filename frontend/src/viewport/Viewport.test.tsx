@@ -24,6 +24,7 @@ import type { PreviewSnapshot } from '../api/previewSocket';
 import { compareSelection } from '../api/results';
 import { resetCadReturnStore, useCadReturnStore } from '../stores/cadReturn';
 import { preferencesStore } from '../prefs/preferences';
+import { viewerPreferences } from '../viewerprefs/viewerPreferences';
 import { currentDocumentLoad, resetDesignStore, serializeDesign, useDesignStore } from '../stores/design';
 import { useDocumentStore } from '../stores/document';
 import { workspaceModeStore } from '../stores/workspaceMode';
@@ -583,6 +584,32 @@ describe('Viewport preview errors', () => {
       compareSelection.setPrimary('ordinary');
     });
     expect(host.querySelector('[aria-label="FEM field controls"]')).toBeNull();
+  });
+
+  it.each(['instantaneous', 'phase'] as const)('keeps the interior animation playing when its speed changes (saved outside view: %s)', async (outside) => {
+    controlTimeouts();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => String(input).includes('/fem-field')
+      ? new Response(JSON.stringify(femFieldFixture(100, 'front'))) : new Response('', { status: 404 }));
+    const saved = viewerPreferences.getSnapshot();
+    try {
+      act(() => {
+        viewerPreferences.update({ fieldPlaneDisplayMode: outside, fieldPlaneAnimationSpeed: 1 });
+        compareSelection.setPrimary('fem');
+        publishJobs([{ ...completeJob('fem', false), has_fem_field_artifact: true }]);
+        useFieldPlaneStore.getState().enableFem('fem', fieldPlane);
+      });
+      await wait(0);
+      act(() => host.querySelector<HTMLButtonElement>('[aria-label="Play FEM phase animation"]')!.click());
+      const speed = host.querySelector<HTMLInputElement>('[aria-label="FEM phase animation speed"]')!;
+      act(() => { setInputValue(speed, '2'); speed.dispatchEvent(new Event('input', { bubbles: true })); });
+      const { animationSpeed, animating, displayMode } = useFieldPlaneStore.getState();
+      expect({ animationSpeed, animating, displayMode }).toEqual({ animationSpeed: 2, animating: true, displayMode: 'instantaneous' });
+      expect(viewerPreferences.getSnapshot().fieldPlaneDisplayMode).toBe(outside);
+      act(() => useFieldPlaneStore.getState().disable());
+      expect(useFieldPlaneStore.getState().displayMode).toBe(outside);
+    } finally {
+      act(() => viewerPreferences.update({ fieldPlaneDisplayMode: saved.fieldPlaneDisplayMode, fieldPlaneAnimationSpeed: saved.fieldPlaneAnimationSpeed }));
+    }
   });
 
   it('retries a failed plane without loading the interior again, and a failed interior by itself', async () => {

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ImportedMeshScene } from './importedMesh';
 import { importedMeshStore } from './importedMeshStore';

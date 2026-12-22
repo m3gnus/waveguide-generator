@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import cases from '../../../server/tests/fixtures/cad_draft_journal_parity.json';
 import { journalKey, mergeCadDrafts, type CadDraftEntry, type CadDraftJournal } from './cadDraftJournal';
