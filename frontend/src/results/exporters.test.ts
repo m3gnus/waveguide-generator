@@ -1697,6 +1697,17 @@ it('marks lost Workspace publication response bodies as indeterminate', async ()
   await expect(writeWorkspaceFiles('run', [{ filename: 'one.csv', blob: new Blob(['saved']) }], fetcher)).rejects.toMatchObject({ publicationUncertain: true });
 });
 
+it.each([
+  ['an empty reply', {}],
+  ['a reply that names no file', { directory: '/out', files: [] }],
+])('does not record an automatic export as written on %s', async (_name, reply) => {
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json(reply));
+  const outcome = await runAutomaticWorkspaceExport({ result, jobStem: 'horn_1', preferences: preferencesStore.getSnapshot(), fetcher }, ['csv']);
+  expect(outcome).toMatchObject({ files: [], failures: [{ format: 'csv', blocked: true,
+    reason: 'WG could not confirm that the files were saved. Check the export folder, then export again.' }] });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
 it('marks lost Workspace publication requests as indeterminate but preserves destination conflict classification', async () => {
   await expect(writeWorkspaceFiles('run', [{ filename: 'one.csv', blob: new Blob(['saved']) }], vi.fn().mockRejectedValue(new TypeError('Network lost')))).rejects.toMatchObject({ publicationUncertain: true });
   await expect(writeWorkspaceFiles('run', [{ filename: 'one.csv', blob: new Blob(['saved']) }], vi.fn().mockResolvedValue(new Response(JSON.stringify({ detail: 'Existing file' }), { status: 409 })))).rejects.toMatchObject({ destinationConflict: true });
