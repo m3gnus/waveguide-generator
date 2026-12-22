@@ -817,6 +817,26 @@ describe('jobs websocket state machine', () => {
     manager.stop();
   });
 
+  it('ignores an error from a socket that has been replaced', () => {
+    const sockets: MockSocket[] = [];
+    const manager = new JobsSocketManager(() => { const socket = new MockSocket(); sockets.push(socket); return socket; }, vi.fn(), 'ws://test/ws/jobs');
+    const connect = (epoch: number) => {
+      manager.start();
+      const socket = sockets.at(-1)!;
+      socket.message({ v: 1, kind: 'hello', epoch, heartbeatSec: 15 });
+      socket.message({ v: 1, kind: 'snapshot', epoch, cursor: 1, jobs: [] });
+    };
+    try {
+      connect(4);
+      manager.stop();
+      connect(5);
+      sockets[0].onerror?.({});
+      expect(manager.getSnapshot()).toMatchObject({ connection: 'connected', error: null });
+      sockets[1].onerror?.({});
+      expect(manager.getSnapshot().error).toBe('Jobs connection error');
+    } finally { manager.stop(); }
+  });
+
   it('hands CAD operation updates to their listener and asks it to resync after a reconnect', () => {
     const sockets: MockSocket[] = [];
     const manager = new JobsSocketManager(() => { const socket = new MockSocket(); sockets.push(socket); return socket; }, vi.fn(), 'ws://test/ws/jobs');
