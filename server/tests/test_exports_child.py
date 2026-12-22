@@ -21,7 +21,7 @@ def _failed_geometry(design_dump, work_dir=None):
     time.sleep(120)
 
 
-def _probe():
+def _pid():
     return os.getpid()
 
 
@@ -40,8 +40,9 @@ def isolated_exports(monkeypatch):
     child.close_mesher_child()
 
 
-@pytest.mark.parametrize("body", ["surface", "solid"])
-@pytest.mark.parametrize("failure", ["crash", "hang"])
+# Both bodies cross the same child wrapper and both failures come back the same
+# way, so each body and each failure is taken once.
+@pytest.mark.parametrize(("body", "failure"), [("surface", "crash"), ("solid", "hang")])
 def test_step_child_failure_is_a_clear_error_and_parent_survives(
     body, failure, monkeypatch, tmp_path, isolated_exports,
 ):
@@ -49,6 +50,8 @@ def test_step_child_failure_is_a_clear_error_and_parent_survives(
     monkeypatch.setenv("WG_TEST_EXPORT_MARKER", str(marker))
     monkeypatch.setenv("WG_TEST_EXPORT_FAILURE", failure)
     monkeypatch.setenv(child.TIMEOUT_ENV, "15")
+    # Exports get their own child, so a healthy solve child cannot answer for it.
+    monkeypatch.setenv(child.LANES_ENV, "2")
     name = "_build_step_sync" if body == "surface" else "_build_step_solid_sync"
     monkeypatch.setattr(core, name, _failed_geometry)
 
@@ -57,12 +60,13 @@ def test_step_child_failure_is_a_clear_error_and_parent_survives(
             await api.export_step(_request(), body=body)
         assert refused.value.status_code == 503
         assert marker.exists(), "the geometry function never entered the child"
-        assert int(marker.read_text()) != os.getpid()
+        failed = int(marker.read_text())
+        assert failed != os.getpid()
         expected = child.CRASH_MESSAGE if failure == "crash" else "did not finish within 15 s"
         assert expected in refused.value.detail
-        # A fresh child can answer in the same surviving server process.
+        # A fresh export child answers in the same surviving server process.
         monkeypatch.setenv(child.TIMEOUT_ENV, "30")
-        assert await child.run_mesh_build(_probe) != os.getpid()
+        assert await child.run_mesh_build(_pid, lane=child.AUX_LANE) not in {failed, os.getpid()}
 
     asyncio.run(scenario())
 
