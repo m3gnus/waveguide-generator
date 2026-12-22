@@ -4051,6 +4051,9 @@ def build_imported_mesh(
             prefix="wg2-imported-mesh-", dir=temporary_directory_root()
         ) as temporary:
             raw_path = Path(temporary) / "raw.msh"
+            # Named, not left to gmsh: 5.0 writes 4.2 by default, and meshio
+            # reads no later than 4.1.
+            gmsh.option.setNumber("Mesh.MshFileVersion", 4.1)
             gmsh.write(str(raw_path))
             raw_mesh = meshio.read(raw_path)
             # The kept negative side becomes the positive side the solver
