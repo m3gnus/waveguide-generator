@@ -951,8 +951,11 @@ def test_malformed_or_foreign_history_refused_without_altering_hook(native: Path
         data[-1] ^= 1
     elif malformation == "total":
         struct.pack_into("<I", data, 28, 0xffffffff)
+        struct.pack_into("<I", data, 36, 0)
+        struct.pack_into("<I", data, 36, zlib.crc32(data))  # only the total is wrong
     elif malformation == "count":
-        struct.pack_into("<I", data, 32, 0xffffffff)
+        # Complete in every other way, and one record past the limit of 64.
+        data = bytearray(_history_rebuild(bytes(data), [original_hook] + [f"prior hook {i}\n".encode() for i in range(64)]))
     elif malformation in {"length", "zero_length", "truncated", "trailing"}:
         if malformation in {"length", "zero_length"}:
             struct.pack_into("<I", data, 80, 0xffffffff if malformation == "length" else 0)

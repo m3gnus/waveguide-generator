@@ -259,10 +259,6 @@ def test_engines_that_agree_on_a_converged_horn_pass_every_judged_row(
 @pytest.mark.parametrize(
     "beat",
     (
-        # Its answer moves 50 % between the default and the finest density, so
-        # a tolerance taken from its own ladder grew past its 32 % disagreement
-        # with Metal.
-        pytest.param({"coarse": 1.8, "reference": 1.5, "fine": 1.0, "full": 1.5}, id="ladder-does-not-converge"),
         pytest.param({key: 1.3 * value for key, value in NOMINAL["beat-cpu"].items()}, id="thirty-percent-high"),
         pytest.param({key: -value for key, value in NOMINAL["beat-cpu"].items()}, id="minus-metal"),
     ),
@@ -282,6 +278,10 @@ def test_a_horn_ladder_that_does_not_converge_fails_on_its_own(stubs: Stubs, tmp
 
     rows, _facts = _run(tmp_path)
 
+    # Its answer moves 50 % between the default and the finest density, so a
+    # tolerance taken from its own ladder grew past its 32 % disagreement with
+    # Metal. The comparison of the two engines must fail as well.
+    assert _row(rows, "same mesh: horn quarter return, normal").passed is False
     assert _row(rows, "horn return, reference vs fine density", "beat-cpu").passed is False
     assert _row(rows, "horn return, reference vs fine density", "metal").passed is True
 

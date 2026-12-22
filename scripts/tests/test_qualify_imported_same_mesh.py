@@ -815,6 +815,10 @@ def test_ineligible_axial_engine_is_excluded_from_solves_and_pairs(
     pairs = [row for row in result["rows"] if row.fixture.startswith("same mesh:")]
     assert len(pairs) == 5
     assert all({row.engine, row.compared_with} == {"beat-cpu", "beat-metal"} for row in pairs)
+    # One solver on two devices: every pair, the reduced domains too, is held
+    # to the Float32 bound and not to the one between different solvers.
+    assert {row.fixture: row.tolerance for row in pairs} == dict.fromkeys(
+        (row.fixture for row in pairs), 2.0e-3)
 
 
 @pytest.mark.parametrize("engine", ["metal", "bempp"])
@@ -875,6 +879,7 @@ class _Adapter:
         pytest.param({"engine": None}, "None", id="no-engine"),
         pytest.param({"engine": "beat-cpu", "channels": ["both", "extra"]}, "channels", id="another-channel-set"),
         pytest.param({"engine": "beat-cpu", "frequencies": qual.FREQUENCIES_HZ[:1]}, "frequencies", id="fewer-frequencies"),
+        pytest.param({"engine": "beat-cpu", "frequencies": (*qual.FREQUENCIES_HZ[:-1], 1.001 * qual.FREQUENCIES_HZ[-1])}, "frequencies", id="another-frequency"),
     ),
 )
 def test_solve_refuses_an_answer_from_another_engine_or_to_another_question(
