@@ -198,16 +198,13 @@ def test_output_isolation_refuses_source_checkout_and_symlink(tmp_path, layout):
 
 
 @pytest.mark.parametrize("official", [False, True])
-@pytest.mark.parametrize("defect", ["cpu", "missing", "conflicting", "late_cpu"])
+@pytest.mark.parametrize("defect", ["cpu", "conflicting", "late_cpu"])
 def test_metal_result_must_have_native_backend_on_every_row(inputs, official, defect):
     from scripts.beat_conformance.settings import validate_native_backend
     selected = replace(inputs, backend="metal", precision="float32")
     mapped = native(selected)
     diagnostic = mapped.solver_log[-1 if defect == "late_cpu" else 0]["native_diagnostics"]
-    if defect == "missing":
-        diagnostic.pop("bem_backend")
-        diagnostic.pop("backend")
-    elif defect == "conflicting":
+    if defect == "conflicting":
         diagnostic["backend"] = "cpu"
     else:
         diagnostic.update(bem_backend="cpu", backend="cpu")

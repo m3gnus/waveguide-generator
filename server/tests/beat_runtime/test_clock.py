@@ -47,8 +47,10 @@ def test_windows_tick_count_is_unsigned_64_bit_seconds(idle_clock, monkeypatch):
     library.assert_called_once_with("kernel32", use_last_error=True)
 
 
-@pytest.mark.parametrize("platform", ["linux", "darwin", "win32", "unsupported"])
-@pytest.mark.parametrize("failure", ["missing", "failed"])
+@pytest.mark.parametrize("platform, failure", [
+    *((platform, failure) for platform in ("linux", "darwin", "win32") for failure in ("missing", "failed")),
+    ("unsupported", None),
+])
 def test_unavailable_native_clock_logs_and_falls_back(
     idle_clock, monkeypatch, caplog, platform, failure,
 ):

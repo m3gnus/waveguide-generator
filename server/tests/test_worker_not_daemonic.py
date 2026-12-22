@@ -17,19 +17,12 @@ and after:
 
 This is a regression guard, not a style preference: the failure is invisible
 until a sweep is long enough to split, so nothing in the short-sweep path
-catches it.
+catches it. ``test_bempp_process.py`` runs a real worker that has children.
 """
 
 from __future__ import annotations
 
-import multiprocessing
-from concurrent.futures import ProcessPoolExecutor
-
 from server.solver import bempp_process
-
-
-def _double(value: int) -> int:
-    return value * 2
 
 
 class _FakeConnection:
@@ -72,34 +65,3 @@ def test_the_worker_is_started_non_daemonic(monkeypatch):
 
     assert context.started, "the host never started a worker"
     assert context.started[0]["daemon"] is False
-
-
-def _child_that_splits(queue) -> None:
-    try:
-        ctx = multiprocessing.get_context("spawn")
-        with ProcessPoolExecutor(max_workers=2, mp_context=ctx) as pool:
-            queue.put(("ok", list(pool.map(_double, [1, 2, 3]))))
-    except BaseException as exc:  # noqa: BLE001 - the assertion is the subject
-        queue.put(("failed", f"{type(exc).__name__}: {exc}"))
-
-
-def test_a_non_daemonic_child_can_actually_split():
-    """The behaviour behind the flag, not just the flag.
-
-    Guards against someone restoring daemon=True because the unit assertion
-    above looks arbitrary on its own.
-    """
-
-    ctx = multiprocessing.get_context("spawn")
-    queue = ctx.Queue()
-    proc = ctx.Process(target=_child_that_splits, args=(queue,), daemon=False)
-    proc.start()
-    try:
-        outcome, payload = queue.get(timeout=120)
-    finally:
-        proc.join(30)
-        if proc.is_alive():
-            proc.kill()
-
-    assert outcome == "ok", f"a non-daemonic child could not split: {payload}"
-    assert payload == [2, 4, 6]

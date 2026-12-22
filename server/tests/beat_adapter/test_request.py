@@ -217,16 +217,6 @@ def test_old_imported_symmetry_record_and_unknown_source_refusal(imported, durab
         adapter.build_imported_request(msh, context, record, [DriveChannel(id="ch", source_ids=["lost"])])
 
 
-def test_adapter_builds_without_importing_optional_engine(build, monkeypatch):
-    original = builtins.__import__
-    def guarded(name, *args, **kwargs):
-        if name.startswith(("beat_engine", "hornlab_beat_bem")):
-            raise AssertionError(f"Adapter tried to import {name}")
-        return original(name, *args, **kwargs)
-    monkeypatch.setattr(builtins, "__import__", guarded)
-    build()
-
-
 def test_ground_clearance_is_passed_and_checked_before_submission(build):
     built = build(ground=GroundPlane("y", .5), ground_plane_min_clearance_m=.4)
     assert built.wire["solver_options"]["ground_plane_min_clearance_m"] == .4

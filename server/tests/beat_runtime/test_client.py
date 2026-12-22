@@ -132,16 +132,18 @@ def test_client_refuses_wrong_admission_proof(launch, monkeypatch):
         client.connect_client(record, directory)
 
 
-@pytest.mark.parametrize('bad_request', [None, '', 'relative.json', 1, []])
-def test_bad_submission_keeps_authenticated_host_available(launch, bad_request):
+def test_bad_submissions_keep_the_authenticated_host_available(launch):
+    malformed = [{'request': request} for request in (None, '', 'relative.json', 1, [], {})]
+    malformed.append({'request': {'name': 'valid'}, 'operation': 7})
     key, directory, _ = launch
     record = spawn.start_host(key, directory)
     with authenticated(record) as connection:
-        ipc.send_frame(connection, {'op': 'submit', 'request': bad_request})
-        assert ipc.receive_frame(connection)['type'] == 'failed'
-        ipc.send_frame(connection, {'op': 'ping'})
-        assert ipc.receive_frame(connection)['host_pid'] == record.pid
-    assert not any(e['type'] == 'started' for e in events(key))
+        for submission in malformed:
+            ipc.send_frame(connection, {'op': 'submit', **submission})
+            assert ipc.receive_frame(connection)['type'] == 'failed', submission
+            ipc.send_frame(connection, {'op': 'ping'})
+            assert ipc.receive_frame(connection)['host_pid'] == record.pid, submission
+            assert not any(e['type'] == 'started' for e in events(key)), submission
 
 
 def test_two_public_clients_serialize_submissions(clients, launch, tmp_path):

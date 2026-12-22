@@ -56,6 +56,19 @@ def test_key_resolves_paths_threads_content_and_effective_environment(engine_tre
     assert manager.resolve_key("cpu", **options, julia_sysimage=image) != before
 
 
+def test_one_key_reads_the_core_count_once(engine_tree, monkeypatch):
+    counts = []
+
+    def changing_cores():
+        counts.append(8 if not counts else 4)
+        return counts[-1]
+
+    monkeypatch.setattr(threads, "_performance_core_count", changing_cores)
+    key = manager.resolve_key("metal", julia_executable=sys.executable)
+    assert counts == [8]
+    assert (key["julia_threads"], key["environment"]["JULIA_NUM_THREADS"]) == (6, "6")
+
+
 def test_child_cache_key_start_count_and_quit(engine_tree):
     built = []
 
