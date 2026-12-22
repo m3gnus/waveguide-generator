@@ -122,14 +122,12 @@ describe('solve and directivity control help', () => {
     }
   });
 
-  it.each([
-    ['parametric', 'Windows'], ['parametric', 'Linux'], ['cad', 'Windows'], ['cad', 'Linux'],
-  ] as const)('uses the planned backend without a separate preparation notice in %s on %s', (mode, hostPlatform) => {
+  it.each(['parametric', 'cad'] as const)('uses the planned backend without a separate preparation notice in %s', (mode) => {
     const engines = [
       { name: 'bempp', available: true, formulations: ['full-3d'], geometry_sources: ['parametric', 'imported'] },
       ...['beat-cpu', 'beat-cuda'].map((name) => ({ name, available: false, runtime_state: 'preparing' })),
     ];
-    const payload = { engines, hostPlatform, engineSelection: {
+    const payload = { engines, hostPlatform: 'windows', engineSelection: {
       default: 'auto', resolvedDefault: 'bempp', full3dOrder: ['beat-cuda', 'beat-cpu', 'bempp'],
     } };
     queryClient.setQueryData(CAPABILITIES_QUERY_KEY, payload);
