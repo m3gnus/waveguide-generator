@@ -297,13 +297,14 @@ def test_max_gain_is_absolute_so_applying_it_twice_does_not_creep() -> None:
         results, members=["lf", "hf"], channels=spec({"mode": "max"}),
         reference="hf", member_limits=limits,
     )
+    # The control still holds the gain it resolved to; asking again must not add it.
+    applied = first["channels"]["lf"]["gain_db"]
     _, second = combine_drive_channels(
-        results, members=["lf", "hf"], channels=spec({"mode": "max"}),
+        results, members=["lf", "hf"], channels=spec({"mode": "max", "db": applied}),
         reference="hf", member_limits=limits,
     )
-    assert first["channels"]["lf"]["gain_db"] == pytest.approx(
-        second["channels"]["lf"]["gain_db"]
-    )
+    for payload in (first, second):
+        assert payload["channels"]["lf"]["gain_db"] == pytest.approx(20.0 * np.log10(4.0), abs=0.01)
 
 
 def test_max_gain_without_a_driver_limit_warns_and_stays_at_zero() -> None:

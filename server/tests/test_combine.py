@@ -665,7 +665,32 @@ def test_three_way_chain_phase_error_accounts_for_the_middle_band() -> None:
     _, payload = combine_drive_channels(
         results, members=["lf", "mf", "hf"], crossovers_hz=[100.0, 1000.0]
     )
+    assert {name: pair["eval_hz"] for name, pair in payload["pairs"].items()} == {
+        "lf-mf": 100.0, "mf-hf": 1000.0,
+    }
     for pair in payload["pairs"].values():
         assert abs(pair["phase_error_at_fc_deg"]) < 1.0
         assert pair["fit_delay_ms"] == pytest.approx(0.0, abs=1e-3)
+    assert set(payload["delays_ms"]) == {"lf", "mf", "hf"}
     assert all(abs(value) < 1e-3 for value in payload["delays_ms"].values())
+
+
+def test_each_angle_and_plane_keeps_its_own_sum_and_on_axis_reference() -> None:
+    freqs = np.asarray([500.0, 1000.0, 2000.0])
+    rng = np.random.default_rng(3)
+    a, b = (rng.uniform(1.0, 2.0, (3, 2, 3)) * np.exp(1j * rng.uniform(-3.0, 3.0, (3, 2, 3))) for _ in range(2))
+    results = {"a": _member(np.ones(3), freqs=freqs), "b": _member(np.ones(3), freqs=freqs)}
+    results["a"].pressure_complex, results["b"].pressure_complex = a, b
+
+    def channel(db: float, invert: bool) -> dict:
+        return {"hp": None, "lp": None, "gain": {"mode": "manual", "db": db},
+                "delay": {"mode": "manual", "ms": 0.0}, "invert": invert}
+
+    combined, _ = combine_drive_channels(
+        results, members=["a", "b"], reference="b",
+        channels={"a": channel(20.0 * np.log10(2.0), False), "b": channel(0.0, True)},
+    )
+    expected = 2.0 * a - b
+    np.testing.assert_allclose(combined.pressure_complex, expected, rtol=1e-12)
+    np.testing.assert_allclose(
+        combined.directivity_db, 20.0 * np.log10(np.abs(expected) / np.abs(expected[:, :, 1:2])), atol=1e-9)

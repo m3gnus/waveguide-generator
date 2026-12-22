@@ -145,6 +145,35 @@ def test_linear_phase_has_lr_magnitude_and_no_phase(order: int) -> None:
     assert np.allclose(np.abs(low + high), 1.0, atol=1e-9)
 
 
+@pytest.mark.parametrize(
+    ("family", "order"),
+    [(family, order) for family in ("butterworth", "lr") for order in filters.FAMILY_ORDERS[family]],
+)
+def test_the_slope_away_from_the_corner_is_the_familys_own(family: str, order: int) -> None:
+    ratio = np.asarray([0.5, 2.0])
+    # A Linkwitz-Riley section is a Butterworth of half its order, squared.
+    expected = (1.0 / np.sqrt(1.0 + ratio ** (2 * order)) if family == "butterworth"
+                else 1.0 / (1.0 + ratio**order))
+    low = np.abs(filters.lowpass(ratio * FC, family, order, FC))
+    high = np.abs(filters.highpass(ratio * FC, family, order, FC))
+    assert low == pytest.approx(expected, rel=1e-12)
+    assert high == pytest.approx(expected[::-1], rel=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("order", "expected"),
+    [
+        (2, [0.717502434 - 0.577764619j, -0.153610038 - 0.284163622j]),
+        (3, [0.590246094 - 0.710535337j, -0.248064677 - 0.039440249j]),
+    ],
+)
+def test_bessel_response_an_octave_either_side_of_the_corner(order: int, expected: list[complex]) -> None:
+    """The complex values the frontend's copy of these filters is held to as well."""
+
+    low = filters.lowpass(np.asarray([0.5, 2.0]) * FC, "bessel", order, FC)
+    assert np.allclose(low, expected, rtol=0.0, atol=1e-8)
+
+
 def test_highpass_is_the_lowpass_at_the_reciprocal_variable() -> None:
     # H_hp(f) = H_lp(fc^2 / f) is the same statement as H_hp(s) = H_lp(1/s).
     freqs = np.geomspace(50.0, 20_000.0, 257)

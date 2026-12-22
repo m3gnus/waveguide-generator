@@ -34,6 +34,16 @@ def test_a_well_shaped_triangle_scores_one() -> None:
     assert report["poor_radius_ratio_count"] == 0
 
 
+def test_a_right_isosceles_triangle_scores_between_the_extremes() -> None:
+    report = mesh_element_quality_report([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], [[0, 1, 2]])
+
+    # 2 r/R with r = (2 - sqrt 2)/2 and R = sqrt(2)/2.
+    assert report["min_radius_ratio"] == pytest.approx(2.0 * (2.0**0.5 - 1.0))
+    assert report["mean_radius_ratio"] == pytest.approx(2.0 * (2.0**0.5 - 1.0))
+    assert report["min_angle_deg"] == pytest.approx(45.0)
+    assert report["excluded_triangle_count"] == 0
+
+
 def test_a_sliver_with_finite_area_is_caught_here_and_nowhere_else() -> None:
     report = mesh_element_quality_report(SLIVER, [[0, 1, 2]])
 
