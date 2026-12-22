@@ -42,15 +42,14 @@ def test_worker_reuses_the_mesher_path_guard_without_a_second_implementation(
     assert not hasattr(gmsh_worker, "_kernel32")
 
 
-@pytest.mark.parametrize("error", ["ModuleNotFoundError", "OSError", "RuntimeError"])
-def test_app_import_defers_an_unavailable_mesher_until_the_guard_is_used(error: str) -> None:
-    script = f"""
+def test_app_import_defers_an_unavailable_mesher_until_the_guard_is_used() -> None:
+    script = """
 import importlib.abc
 import sys
 
 assert not any(name.startswith("hornlab_mesher") for name in sys.modules)
 attempts = []
-failure = {error}("mesher unavailable")
+failure = None
 
 class UnavailableMesher(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
@@ -64,12 +63,15 @@ from server.mesh.gmsh_worker import _preserve_native_windows_path
 
 assert callable(create_app)
 assert attempts == []
-try:
-    with _preserve_native_windows_path():
-        raise AssertionError("the unavailable guard must fail before the body runs")
-except {error} as raised:
-    assert raised is failure
-assert attempts
+for error in (ModuleNotFoundError, OSError, RuntimeError):
+    attempts.clear()
+    failure = error("mesher unavailable")
+    try:
+        with _preserve_native_windows_path():
+            raise AssertionError("the unavailable guard must fail before the body runs")
+    except error as raised:
+        assert raised is failure, error
+    assert attempts, error
 """
     completed = subprocess.run(
         [sys.executable, "-c", script],

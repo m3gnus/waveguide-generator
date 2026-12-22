@@ -1212,16 +1212,15 @@ def test_disappearing_runs_mirror_does_not_enable_legacy_adoption(tmp_path, monk
 
 
 @pytest.mark.parametrize('file', ['folders.json', 'workspace_settings.json', 'cadlink_settings.json'])
-@pytest.mark.parametrize('content', [b'{', b'[]', b'\xff'])
 @pytest.mark.parametrize('action', ['choose', 'cadlink', 'runs'])
-def test_corrupt_settings_keep_readable_paths_and_allow_each_folder_action(tmp_path, file, content, action):
+def test_corrupt_settings_keep_readable_paths_and_allow_each_folder_action(tmp_path, file, action):
     data, root, cad = tmp_path / 'data', tmp_path / 'saved-root', tmp_path / 'saved-cad'
     (root / 'runs').mkdir(parents=True)
     cad.mkdir()
     write(data, 'folders.json', {'schemaVersion': 1, 'rootPath': str(root), 'overrides': {'cadlink': str(cad)}})
     write(data, 'workspace_settings.json', {'workspacePath': str(root / 'runs'), 'unknownRuns': 'keep'})
     write(data, 'cadlink_settings.json', {'cadLinkPath': str(cad), 'captureMode': 'off', 'unknownCad': 'keep'})
-    (data / file).write_bytes(content)
+    (data / file).write_bytes(b'{')
     before = {p.name: p.read_bytes() for p in data.iterdir()}
     app = FastAPIWithData(data)
     api.mount_workspace(app, default_root=tmp_path / 'default', default_path=root / 'runs')

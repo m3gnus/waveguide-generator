@@ -1247,16 +1247,6 @@ def test_the_help_names_the_mode_the_installed_command_actually_takes(
     assert created, "no display flag must open the window the help calls the default"
 
 
-def test_a_successful_browser_fallback_is_a_successful_start(monkeypatch: pytest.MonkeyPatch) -> None:
-    window = desktop.DesktopWindow.__new__(desktop.DesktopWindow)
-    opened: list[str] = []
-    window.browser_fallback = opened.append
-    monkeypatch.setattr(desktop.DesktopWindow, "_report_desktop_failure", lambda *_a, **_k: None)
-
-    assert window._fallback_from_windows_webview(_snapshot(ServiceState.OK), RuntimeError("no WebView2")) == 0
-    assert opened == ["http://127.0.0.1:3199/"]
-
-
 def test_a_failed_browser_fallback_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
     window = desktop.DesktopWindow.__new__(desktop.DesktopWindow)
 

@@ -172,13 +172,24 @@ def test_routes_read_and_write_the_same_store(tmp_path: Path) -> None:
     write = routes[("/api/settings/{namespace}", ("PUT",))]
     read = routes[("/api/settings", ("GET",))]
 
+    # A plain string, and a nested value the server has no schema for.
+    library = {
+        "drivers": [
+            {
+                "id": "manual-1",
+                "based_on": "manual",
+                "overrides": {"sd_cm2": 210.0, "bl_t_m": 10.5, "re_ohm": 5.3},
+            }
+        ]
+    }
     asyncio.run(write.endpoint(namespace="theme", value="light"))
+    asyncio.run(write.endpoint(namespace="driverLibrary", value=library))
     assert asyncio.run(read.endpoint()) == {
         "schemaVersion": SCHEMA_VERSION,
-        "namespaces": {"theme": "light"},
+        "namespaces": {"theme": "light", "driverLibrary": library},
         "deleted": [],
     }
-    assert store_for(tmp_path).get("theme") == "light"
+    assert store_for(tmp_path).all() == {"theme": "light", "driverLibrary": library}
 
 
 def test_a_deleted_namespace_is_recorded_rather_than_merely_absent(tmp_path: Path) -> None:
@@ -276,6 +287,10 @@ def test_a_write_its_own_successor_overtook_is_refused(tmp_path: Path) -> None:
         store.delete("theme", writer="page-1", sequence=2)
     assert store_for(tmp_path).get("theme") == "B"
 
+    # Neither refusal moved the order: the page's next write is accepted.
+    store.put("theme", "C", writer="page-1", sequence=3)
+    assert store_for(tmp_path).get("theme") == "C"
+
 
 def test_another_page_is_never_refused(tmp_path: Path) -> None:
     """Sequence numbers are only comparable within the page that issued them.
@@ -295,15 +310,6 @@ def test_a_client_that_sends_no_ordering_hints_is_written_as_before(tmp_path: Pa
     # The old client cleared the order, so its successor's numbering stands.
     store.put("theme", "D", writer="page-1", sequence=1)
     assert store_for(tmp_path).get("theme") == "D"
-
-
-def test_a_refused_write_leaves_the_ordering_state_alone(tmp_path: Path) -> None:
-    store = store_for(tmp_path)
-    store.put("theme", "B", writer="page-1", sequence=2)
-    with pytest.raises(StaleWriteError):
-        store.put("theme", "A", writer="page-1", sequence=1)
-    store.put("theme", "C", writer="page-1", sequence=3)
-    assert store_for(tmp_path).get("theme") == "C"
 
 
 def test_routes_carry_the_ordering_headers_and_the_tombstone(tmp_path: Path) -> None:
@@ -379,39 +385,6 @@ def test_a_save_the_disk_refuses_is_reported_and_changes_nothing(tmp_path, monke
     # The same request, sent again once there is space, is not stale.
     assert send().status_code == 200
     assert store_for(tmp_path).get("theme") == ("light" if method == "PUT" else None)
-
-
-def test_driver_library_namespace_round_trips(tmp_path: Path) -> None:
-    """CADLINK-CROSSOVER-DRIVERS.md §4: saved drivers live in their own opaque
-    namespace, with no server-side schema of their own to keep in step."""
-
-    from server.settings.api import create_settings_router
-
-    store = store_for(tmp_path)
-    routes = {
-        (route.path, tuple(sorted(route.methods - {"HEAD", "OPTIONS"}))): route
-        for route in create_settings_router(store).routes
-    }
-    write = routes[("/api/settings/{namespace}", ("PUT",))]
-    read = routes[("/api/settings", ("GET",))]
-
-    payload = {
-        "drivers": [
-            {
-                "id": "manual-1",
-                "based_on": "manual",
-                "overrides": {"sd_cm2": 210.0, "bl_t_m": 10.5, "re_ohm": 5.3},
-            }
-        ]
-    }
-    asyncio.run(write.endpoint(namespace="driverLibrary", value=payload))
-    assert asyncio.run(read.endpoint()) == {
-        "schemaVersion": SCHEMA_VERSION,
-        "namespaces": {"driverLibrary": payload},
-        "deleted": [],
-    }
-    assert store_for(tmp_path).get("driverLibrary") == payload
-
 
 
 def draft_key(model: str) -> str:

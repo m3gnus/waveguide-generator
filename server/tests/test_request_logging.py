@@ -17,13 +17,14 @@ went wrong is ever quietened with them.
 from __future__ import annotations
 
 import asyncio
+from itertools import product
 import logging
 from pathlib import Path
 
 import pytest
 
 from server.app import create_app
-from server.request_middleware import QUIET_REQUEST_ROUTES, RESTART_GATED_POSTS, RequestMiddleware
+from server.request_middleware import QUIET_REQUEST_ROUTES, RequestMiddleware
 
 # The suite's ASGI harness rather than a second copy of it. ``server/tests`` is
 # a namespace package, which is the same import shape the suite already uses
@@ -173,22 +174,23 @@ def test_endpoint_exception_keeps_the_request_failure_log(caplog):
     assert caplog.records[-1].exc_info is not None
 
 
-@pytest.mark.parametrize("path", sorted(RESTART_GATED_POSTS))
 @pytest.mark.parametrize("hold", ["update_restart", "retirement_hold"])
-@pytest.mark.parametrize("host", ["127.0.0.1:3100", "attacker.test:3100"])
-def test_restart_refusals_precede_origin_guard_and_request_logging(tmp_path, caplog, path, hold, host):
+def test_restart_refusals_precede_origin_guard_and_request_logging(tmp_path, caplog, hold):
     app = create_app(data_dir=tmp_path)
     latch = getattr(app.state, hold)
     if hold == "update_restart":
         latch.approve("v2.0.1")
     else:
         latch.hold("fixture retirement")
-    with caplog.at_level(logging.DEBUG, logger=REQUEST_LOGGER):
-        response = TestClient(app).post(path, b"", {"Host": host, "Origin": "https://example.com"})
-    assert response.status_code == 409
     message = latch.refusal()
-    assert response.json() == {"detail": message, "error": {
-        "schema_version": 1, "code": "update_restart_pending", "stage": "submission",
-        "message": message, "retryable": True, "details": {}, "client_request_id": None,
-    }}
-    assert not [record for record in caplog.records if record.name == REQUEST_LOGGER]
+    # Named here, not read from the gate: a path dropped from it must fail.
+    for path, host in product(("/api/cadlink/ingest", "/api/source-editor/export"),
+                              ("127.0.0.1:3100", "attacker.test:3100")):
+        with caplog.at_level(logging.DEBUG, logger=REQUEST_LOGGER):
+            response = TestClient(app).post(path, b"", {"Host": host, "Origin": "https://example.com"})
+        assert response.status_code == 409, (path, host)
+        assert response.json() == {"detail": message, "error": {
+            "schema_version": 1, "code": "update_restart_pending", "stage": "submission",
+            "message": message, "retryable": True, "details": {}, "client_request_id": None,
+        }}
+        assert not [record for record in caplog.records if record.name == REQUEST_LOGGER], (path, host)

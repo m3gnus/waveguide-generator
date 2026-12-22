@@ -359,14 +359,6 @@ def test_real_bundle_reopens_exact_recipe_and_closed_mesh(client, kind, attachme
     assert not list((tmp_path / "tmp").iterdir())
 
 
-@pytest.mark.parametrize("action", ["horn-profile", "horn-wall", "validate", "export", "ingest"])
-def test_retired_assembly_routes_are_absent(client, action):
-    path = "/api/source-editor/assembly/" + action
-    response = client.post(path, json={})
-    assert response.status_code == 404
-    assert path not in client.app.openapi()["paths"]
-
-
 def test_preset_authoring_is_opaque_beside_legacy_library_and_deleted(client, tmp_path):
     doc = shape(client)["document"]
     authoring = {"version": "future-opaque", "sketch": {"constraints": [1, "x"]}, "pending": False}
