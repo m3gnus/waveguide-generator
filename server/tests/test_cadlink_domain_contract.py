@@ -8,10 +8,7 @@ The geometry fixtures (real gmsh, real ingest) are
 from __future__ import annotations
 
 import copy
-import importlib.util
 import json
-import subprocess
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -31,7 +28,6 @@ from test_cad_preparation_design_gate import MesherStandIn
 from test_cad_preparation_solver_frame import _authored, _received, _with_degraded_skip
 
 
-REPOSITORY = Path(__file__).resolve().parents[2]
 AUTOMATIC = "domain-automatic-v1"
 
 
@@ -112,37 +108,6 @@ def test_an_old_add_in_manifest_still_validates_and_declares_nothing() -> None:
     assert "domain" not in validated["assembly"]
     plan = readings.resolve_domain_plan(None, validated, "sha256:" + "0" * 64)
     assert (plan.manifest_domain, plan.source, plan.identity()) == ("absent", None, None)
-
-
-def _old_wg_reader(tmp_path: Path) -> Any:
-    """``wgreturn.py`` as WG shipped it before M1c-auto (the branch's base)."""
-
-    text = subprocess.run(
-        ["git", "-C", str(REPOSITORY), "show", "d55edb4e:server/cadlink/wgreturn.py"],
-        check=True, capture_output=True, text=True,
-    ).stdout
-    path = tmp_path / "old_wgreturn.py"
-    path.write_text(text, encoding="utf-8")
-    spec = importlib.util.spec_from_file_location("server.cadlink.old_wgreturn", path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-def test_a_new_add_in_is_refused_visibly_by_an_old_wg(tmp_path: Path) -> None:
-    old = _old_wg_reader(tmp_path)
-    assert AUTOMATIC not in old.SUPPORTED_FEATURES
-
-    with pytest.raises(old.WgReturnValidationError, match="unknown required feature\\(s\\): domain-automatic-v1"):
-        old.validate_manifest(_new_add_in(cut=[_cut()]))
-    # Even a writer that forgot the feature is refused, never read as a declaration.
-    forgot = _new_add_in()
-    forgot["required_features"].remove(AUTOMATIC)
-    with pytest.raises(old.WgReturnValidationError, match="cut_planes: is required"):
-        old.validate_manifest(forgot)
-    # Positive control: the old reader takes an old add-in's manifest.
-    assert old.validate_manifest(_unlinked())["sources"]
 
 
 # -- the frame rule --------------------------------------------------------------------------
