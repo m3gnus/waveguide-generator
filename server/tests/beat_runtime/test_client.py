@@ -267,12 +267,44 @@ def test_startup_eof_recovery_is_bounded_and_does_not_retry_host_failures(launch
     assert calls == ["ensure_started", "ensure_started"]
     assert worker._startup_done.is_set()
 
-    def failed(*args, **kwargs):
+    calls.clear()
+
+    def failed(operation, *args, **kwargs):
+        calls.append(operation)
         raise client.HostError("engine refused startup")
 
     monkeypatch.setattr(worker, "_request", failed)
     with pytest.raises(client.HostError, match="engine refused startup"):
         worker.ensure_started()
+    assert calls == ["ensure_started"]
+    assert worker._startup_done.is_set()
+
+
+def test_a_lost_submit_acknowledgement_never_resends_the_solve(clients, monkeypatch):
+    """The host may already have admitted the solve, so only the caller may ask again."""
+    worker, _ = clients
+    submitted = []
+    send, receive = client.send_frame, client.receive_frame
+
+    def recorded(peer, frame, **kwargs):
+        if frame["op"] == "submit":
+            submitted.append((peer, frame["request"]["name"]))
+        return send(peer, frame, **kwargs)
+
+    def closed_before_queued(peer, **kwargs):
+        if submitted and peer is submitted[0][0]:
+            return None  # the peer's end of stream, where "queued" was due
+        return receive(peer, **kwargs)
+
+    monkeypatch.setattr(client, "send_frame", recorded)
+    monkeypatch.setattr(client, "receive_frame", closed_before_queued)
+    with pytest.raises(client.HostError, match="closed before admission"):
+        worker.submit({"name": "lost"})
+    assert [name for _, name in submitted] == ["lost"]
+    assert submitted[0][0].fileno() == -1
+    # This client can submit again, once somebody asks it to.
+    assert list(worker.submit({"name": "asked again"}))[-1]["type"] == "completed"
+    assert [name for _, name in submitted] == ["lost", "asked again"]
 
 
 @pytest.mark.parametrize("listener", ["closed", "expired"])
@@ -359,11 +391,16 @@ def test_connect_client_configures_stream_before_hello(launch, monkeypatch, tran
     owner = host.WorkerHost(key, directory, engine_factory=EngineWorker)
     record = owner.bind()
     original = client.configure_stream_socket
-    monkeypatch.setattr(client, "configure_stream_socket", lambda peer, **kw: (requested.append(kw), original(peer, **kw))[1])
+    monkeypatch.setattr(client, "configure_stream_socket",
+                        lambda peer, **kw: (requested.append((id(peer), kw)), original(peer, **kw))[1])
+    send = client.send_frame
+    monkeypatch.setattr(client, "send_frame",
+                        lambda peer, frame, **kw: (requested.append((id(peer), frame["op"])), send(peer, frame, **kw))[1])
     with serving(owner):
         with client.connect_client(record, directory) as peer:
             assert peer.fileno() >= 0
-        assert requested == [{"tcp": transport == "tcp"}]
+        assert requested == [(id(peer), {"tcp": transport == "tcp"}),
+                             (id(peer), "hello"), (id(peer), "authenticate")]
 
 
 @pytest.mark.parametrize("error_type", [ValueError, RuntimeError, r.RecordRefused, ipc.FrameError])
