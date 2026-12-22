@@ -18,6 +18,7 @@ from server.diagnostics.api import (
     ClientErrorLog,
     create_diagnostics_router,
 )
+from server.diagnostics.bundle import MAX_JOB_LOG_BYTES
 from server.diagnostics.capabilities import capabilities_or_none
 
 
@@ -228,6 +229,21 @@ def test_a_selected_run_adds_its_log(tmp_path: Path) -> None:
     assert "logs/job-run-1.log" in members
     # The stored request is the design, so it follows the design checkbox.
     assert "design/job-run-1.request.json" not in members
+
+
+def test_a_selected_runs_log_keeps_only_its_last_two_megabytes(tmp_path: Path) -> None:
+    """A long sweep's log is unbounded, and the failure is at the end of it."""
+
+    oversized = "FIRST LINE\n" + "noise\n" * 400_000 + "FINAL LINE\n"
+    assert len(oversized) > MAX_JOB_LOG_BYTES
+    store = FakeStore([{"id": "run-1", "status": "error", "config_json": {}}])
+    store.get_job_log = lambda _job_id: oversized
+    status, _headers, payload = client_for(tmp_path, jobs=FakeRuntime(store)).request(
+        "GET", "/api/diagnostics/bundle", query="job=run-1"
+    )
+    assert status == 200
+    kept = zipfile.ZipFile(io.BytesIO(payload)).read("logs/job-run-1.log")
+    assert kept == oversized[-MAX_JOB_LOG_BYTES:].encode("ascii")
 
 
 def test_a_selected_run_ships_its_request_only_with_the_design_box(tmp_path: Path) -> None:

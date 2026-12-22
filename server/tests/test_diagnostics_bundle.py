@@ -10,7 +10,6 @@ import zipfile
 import pytest
 
 from server.diagnostics.bundle import (
-    MAX_JOB_LOG_BYTES,
     SETTINGS_ALLOWLIST,
     build_bundle,
     build_summary,
@@ -234,16 +233,6 @@ def test_only_wg2_environment_variables_are_reported(paths) -> None:
     system = json.loads(build(paths)["system.json"])
     assert system["wg2_environment"] == {"WG2_SOLVER_WARMUP": "0"}
     assert "hunter2" not in build(paths)["system.json"].decode("utf-8")
-
-
-def test_the_job_log_is_tail_capped(paths) -> None:
-    """A long sweep's log is unbounded, and the failure is at the end of it."""
-
-    oversized = ("noise\n" * 400_000) + "FINAL LINE\n"
-    assert len(oversized) > MAX_JOB_LOG_BYTES
-    members = build(paths, job_id="run-1", job_log=oversized[-MAX_JOB_LOG_BYTES:])
-    assert members["logs/job-run-1.log"].endswith(b"FINAL LINE\n")
-    assert len(members["logs/job-run-1.log"]) <= MAX_JOB_LOG_BYTES
 
 
 def test_the_manifest_lists_every_member(paths) -> None:

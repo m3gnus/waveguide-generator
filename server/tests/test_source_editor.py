@@ -5,6 +5,7 @@ from copy import deepcopy
 import hashlib
 from io import BytesIO
 import json
+from pathlib import Path
 import threading
 from zipfile import ZipFile
 
@@ -387,14 +388,14 @@ def test_preset_authoring_is_opaque_beside_legacy_library_and_deleted(client, tm
     assert json.loads(companion_path.read_text()) == {}
 
 
-@pytest.mark.parametrize("companion", [None, "{broken", "[]", '{"x":null}', '{"x":{"revision":"old","authoring":1}}'])
+@pytest.mark.parametrize("companion", [None, "{broken", "[]", '{"<saved>":null}', '{"x":{"revision":"old","authoring":1}}'])
 def test_optional_or_corrupt_preset_authoring_never_breaks_library(client, tmp_path, companion):
     saved = client.post("/api/source-editor/presets", json={"name": "Legacy", "document": shape(client)["document"]}).json()
     path = tmp_path / "source_preset_authoring.json"
     if companion is None:
         path.unlink(missing_ok=True)
     else:
-        path.write_text(companion)
+        path.write_text(companion.replace("<saved>", saved["id"]))
     assert client.get("/api/source-editor/presets").json() == [saved]
     assert client.put("/api/source-editor/presets/" + saved["id"], json={"name": "Still editable", "document": saved["document"], "expected_revision": saved["revision"]}).status_code == 200
     assert not path.exists() if companion is None else json.loads(path.read_text()) == {}
@@ -422,17 +423,21 @@ def test_authoring_entry_cap_and_failed_atomic_replace_preserve_library(client, 
     assert path.read_bytes() == before and companion.read_bytes() == before_companion
     replace = json_file.os.replace
     observed = []
+    previous = {path: before, companion: before_companion, path.with_name("source_preset_recovery.json"): None}
 
     def inspect_atomic(source, destination):
-        assert source != str(destination)
-        assert Path(source).parent == tmp_path
-        assert json.loads(Path(source).read_text()) is not None
+        source, destination = Path(source), Path(destination)
+        assert source != destination
+        assert source.parent == destination.parent == tmp_path
+        assert json.loads(source.read_text()) is not None
+        # Until the replace, the destination still holds what it held before.
+        assert (destination.read_bytes() if destination.exists() else None) == previous[destination]
         observed.append(destination)
         if destination == path:
             raise OSError("interrupted library replace")
+        previous[destination] = source.read_bytes()
         replace(source, destination)
 
-    from pathlib import Path
     monkeypatch.setattr(json_file.os, "replace", inspect_atomic)
     assert client.put(url, json={**body, "authoring": {"a": 2}}).status_code == 503
     assert observed == [path.with_name("source_preset_recovery.json"), companion, path, companion]

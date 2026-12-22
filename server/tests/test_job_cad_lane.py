@@ -570,8 +570,10 @@ def test_solve_again_refuses_what_it_should_and_retry_reaches_it(h: JobsHarness)
     _accept(h.store, "cmd-bad", bundle_path, "sha256:" + "f" * 64)
     rejected = h.prepare("cmd-bad", setup_revision_id=revision)
     assert (rejected["state"], rejected["reason"]) == ("rejected", "snapshot_changed")
-    with pytest.raises(JobConflictError, match="."):
+    with pytest.raises(JobConflictError, match="changed after Fusion asked") as sent_again:
         h._loop.run(h.runtime.solve_cad_again(h._latest["cmd-bad"]))
+    refusal = _cad(_row(h, h._latest["cmd-bad"]))["refusal"]
+    assert str(sent_again.value) == refusal["message"]
     # A refused, solvable one is solved again by ``retry`` (POST /jobs/{id}/retry).
     h.submit_error = RuntimeError("database is locked")
     refused = h.prepare("cmd-2", setup_revision_id=revision)

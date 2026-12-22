@@ -154,18 +154,21 @@ class _Timers:
             entry["callback"]()
 
 
-def test_holds_expire_and_the_oldest_go_first():
+@pytest.mark.parametrize("max_holds, max_bytes", [(2, 100), (10, 10)], ids=["too many holds", "too many bytes"])
+def test_holds_expire_and_the_oldest_go_first(max_holds, max_bytes):
     now = [0.0]
     timers = _Timers()
-    holds = ArchiveSnapshotHolds(ttl_seconds=10, max_holds=2, max_bytes=10, clock=lambda: now[0], schedule=timers)
+    holds = ArchiveSnapshotHolds(
+        ttl_seconds=10, max_holds=max_holds, max_bytes=max_bytes, clock=lambda: now[0], schedule=timers)
     first = holds.hold("a", {"mesh": b"12345"})
     second = holds.hold("b", {"mesh": b"12345"})
     assert holds.lookup(first, "a", "mesh") == b"12345"
     third = holds.hold("c", {"mesh": b"1"})
-    with pytest.raises(HoldUnavailable):  # over two holds, and over ten bytes
+    with pytest.raises(HoldUnavailable):
         holds.lookup(first, "a", "mesh")
-    assert timers.pending[0]["cancelled"] is True
+    assert [timer["cancelled"] for timer in timers.pending] == [True, False, False]
     assert holds.lookup(second, "b", "mesh") == b"12345"
+    assert holds.lookup(third, "c", "mesh") == b"1"
     now[0] = 10.0
     with pytest.raises(HoldUnavailable):
         holds.lookup(second, "b", "mesh")

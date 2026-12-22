@@ -164,8 +164,11 @@ def test_incomplete_enclosure_fidelity_remains_unmeasured_in_aggregate() -> None
     assert set(fidelity["surfaces"]) == {"horn.inner", "enclosure.front"}
 
 
-def test_real_mesher_dimensions_pass_through_preview_frame_unchanged() -> None:
-    """Exercises both statuses automatically after the mesher pin moves."""
+def test_real_mesher_dimensions_pass_through_preview_frame_unchanged(monkeypatch) -> None:
+    from hornlab_mesher.preview import dimensions
+
+    # A cold readout, whatever else this process has previewed.
+    monkeypatch.setattr(dimensions, "_DIMENSIONS_CACHE", type(dimensions._DIMENSIONS_CACHE)())
     config = {
         "formula": "OSSE", "mode": "enclosure", "scale": 1.037,
         "profile": {"L_mm": 120, "r0_mm": 12.7, "a_deg": 55, "a0_deg": 15.5, "k": 1, "q": 0.995},
@@ -173,8 +176,6 @@ def test_real_mesher_dimensions_pass_through_preview_frame_unchanged() -> None:
     }
     for lod, status in [("coarse", "pending"), ("fine", "current")]:
         geometry = build_preview_geometry(config, preview_options(lod))
-        if "dimensions_mm" not in geometry.metadata:
-            pytest.skip("Pinned mesher 0.2.3 has no C2 dimensions metadata; runs after the mesher pin moves")
         assert geometry.metadata["dimensions_status"] == status
         if status == "pending":
             assert geometry.metadata["dimensions_mm"] is None
@@ -194,8 +195,7 @@ def test_real_mesher_dimensions_pass_through_preview_frame_unchanged() -> None:
 def test_real_mesher_throat_stretch_passes_through_preview_frame(formula) -> None:
     from server.design.throat_stretch import mesher_supports_stretch
 
-    if not mesher_supports_stretch():
-        pytest.skip("Pinned mesher 0.2.3 has no C4 throat stretch; runs after the mesher pin moves")
+    assert mesher_supports_stretch()
     from hornlab_mesher.config_builder import build_geometry_params
     from hornlab_mesher.profile_formulas import calculate_osse_curve, calculate_rosse_curve
 
