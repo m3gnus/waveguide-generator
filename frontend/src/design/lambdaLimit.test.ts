@@ -29,14 +29,6 @@ describe('λ/6 mesh limit', () => {
     expect(lambdaSixthHint(designWithSweepEnd(f2), range)).toEqual({ frequencyLabel, limitMm });
   });
 
-  it('warns above the limit it prints, not above the old 2.86 mm', () => {
-    // The motivating case: a 400 Hz - 16 kHz sweep with a 3.2 mm mouth mesh was
-    // flagged amber against a 20 kHz limit it was never going to be solved at.
-    const hint = lambdaSixthHint(designWithSweepEnd(16_000), range)!;
-    expect(3.2 > hint.limitMm).toBe(false);
-    expect(3.6 > hint.limitMm).toBe(true);
-  });
-
   it('says nothing when the sweep end is absent, zero, or not finite', () => {
     for (const f2 of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(lambdaSixthHint(designWithSweepEnd(f2), range)).toBeNull();

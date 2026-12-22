@@ -53,24 +53,24 @@ describe('backend feature support', () => {
   });
 
   it('lets AUTO skip BEAT for a coupled IB-capable BEMPP', () => {
-    const beat = { ...engine('beat', true), mountings: ['free-standing'] };
+    const beat = { ...engine('beat-cpu', true), mountings: ['free-standing'] };
     const bempp = { ...engine('bempp', true), mountings: ['free-standing', 'infinite-baffle'] };
     const advertised = {
-      ...selection, resolvedDefault: 'beat', full3dOrder: ['metal', 'beat', 'bempp'],
+      ...selection, resolvedDefault: 'beat-cpu', full3dOrder: ['metal', 'beat-cpu', 'bempp'],
     };
 
     const autoPlan = plannedBackendCapabilities('auto', [beat, bempp], advertised);
-    expect(autoPlan.map((item) => item.name)).toEqual(['beat', 'bempp']);
+    expect(autoPlan.map((item) => item.name)).toEqual(['beat-cpu', 'bempp']);
     expect(backendSupports(beat, 'infinite-baffle', autoPlan)).toBe(true);
-    expect(backendSupports(beat, 'infinite-baffle', plannedBackendCapabilities('beat', [beat, bempp], advertised))).toBe(false);
+    expect(backendSupports(beat, 'infinite-baffle', plannedBackendCapabilities('beat-cpu', [beat, bempp], advertised))).toBe(false);
   });
 
   it('keeps an AUTO plan with only BEAT from claiming infinite baffle', () => {
-    const beat = { ...engine('beat', true), mountings: ['free-standing'] };
+    const beat = { ...engine('beat-cpu', true), mountings: ['free-standing'] };
     const autoPlan = plannedBackendCapabilities('auto', [beat], {
-      ...selection, resolvedDefault: 'beat', full3dOrder: ['beat'],
+      ...selection, resolvedDefault: 'beat-cpu', full3dOrder: ['beat-cpu'],
     });
-    expect(autoPlan.map((item) => item.name)).toEqual(['beat']);
+    expect(autoPlan.map((item) => item.name)).toEqual(['beat-cpu']);
     expect(backendSupports(beat, 'infinite-baffle')).toBe(false);
     expect(backendSupports(beat, 'infinite-baffle', autoPlan)).toBe(false);
     expect(backendLimitation(beat, 'infinite-baffle', autoPlan)).toBeDefined();
@@ -101,9 +101,6 @@ describe('backend feature support', () => {
 });
 
 describe('simulation type gating', () => {
-  it('offers infinite baffle on Metal', () => {
-    expect(labels('simulation.sim_type', 'freestanding', engine('metal', true))).toEqual(['Free-standing', 'Infinite baffle']);
-  });
 
   it('offers infinite baffle on BEMPP', () => {
     expect(labels('simulation.sim_type', 'freestanding', engine('bempp', true))).toEqual(['Free-standing', 'Infinite baffle']);

@@ -32,7 +32,9 @@ describe.each(['ath-2026-09a-v2', 'ath-2026-09a-v3'] as const)('ATH import wall 
     expect(state().design.mesh.wall_thickness).toBe(12);
     expect(serializeDesign(state().design).mesh).toMatchObject({ wall_thickness: 12 });
   });
+});
 
+describe('ATH lip and rear control domains', () => {
   it.each(['mesh.ath_roundover.radius', 'mesh.ath_roundover.segments', 'mesh.ath_rear_front_offset', 'mesh.ath_rear_step'])('rejects nonfinite %s', (path) => {
     for (const value of [NaN, Infinity, -Infinity]) expect(athControlError(path, value)).toMatch(/^Enter a/);
   });

@@ -1132,13 +1132,13 @@ describe('field-plane defaults and status copy', () => {
     expect(fieldPlaneErrorMessage(new FieldPlaneHttpError(422, 'unsupported'))).toContain('Keep field plane data');
     expect(fieldPlaneErrorMessage(new FieldPlaneHttpError(
       422,
-      'Axisymmetric meridian solves do not retain exterior field traces.',
+      'This historical Axisymmetric result has no field-plane traces.',
       'unsupported_axisymmetric_formulation',
       null,
-      'Set Solver mode to Full 3D and re-solve with Metal or BEMPP.',
+      'Re-solve with a field-plane-capable configuration.',
     ))).toBe(
-      'Axisymmetric meridian solves do not retain exterior field traces. '
-      + 'Set Solver mode to Full 3D and re-solve with Metal or BEMPP.',
+      'This historical Axisymmetric result has no field-plane traces. '
+      + 'Re-solve with a field-plane-capable configuration.',
     );
     expect(fieldPlaneErrorMessage(new FieldPlaneHttpError(
       422,

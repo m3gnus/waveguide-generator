@@ -273,16 +273,11 @@ describe('live recombine from the rail', () => {
     expect(recall).toHaveBeenCalledTimes(1);
   });
 
-  it('says a run combined from other channels is not this crossover', async () => {
+  it('names a run combined from different channels, and never touches it', async () => {
     render();
     publishShown({ combine: { ...shownCombineOf(), members: ['drive-lf', 'drive-hf'] } as CombineMetadata });
     expect(host.textContent).toContain('drive-lf + drive-hf');
     expect(host.textContent).not.toContain('Changes apply to the shown combined result immediately');
-  });
-
-  it('never touches a run combined from different channels', async () => {
-    render();
-    publishShown({ combine: { ...shownCombineOf(), members: ['drive-lf', 'drive-hf'] } as CombineMetadata });
     setSlope('2');
     await act(async () => { vi.advanceTimersByTime(1_000); await Promise.resolve(); });
     expect(recombineMocks.recombine).not.toHaveBeenCalled();

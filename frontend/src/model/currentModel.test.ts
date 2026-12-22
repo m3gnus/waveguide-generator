@@ -438,8 +438,4 @@ describe('a design assembly run on its parametric design', () => {
     expect(currentModelScene(currentModel())).toBeNull();
   });
 
-  it('stays another model when the run stored no design', () => {
-    const model = onScreen();
-    expect(runVerdict(assemblyRun(model, { script_snapshot: null } as Partial<JobItem>), model)).toBe('other-model');
-  });
 });

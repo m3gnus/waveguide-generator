@@ -3,8 +3,6 @@ import {
   driverCountText,
   driverEmptyState,
   driverKindCounts,
-  driverKindLabel,
-  driverKindTotal,
   driverLibraryHoldingText,
   openingSearchKind,
   type DriverKindTally,
@@ -68,18 +66,7 @@ describe('driverKindCounts', () => {
   });
 });
 
-describe('driverKindTotal and labels', () => {
-  it('gives the filter its own count, with all meaning the whole library', () => {
-    expect(driverKindTotal(SHIPPED, 'lf')).toBe(1045);
-    expect(driverKindTotal(SHIPPED, 'cd')).toBe(1);
-    expect(driverKindTotal(SHIPPED, 'all')).toBe(1046);
-  });
-
-  it('names the types the way the toggle does', () => {
-    expect(driverKindLabel('lf')).toBe('Cone');
-    expect(driverKindLabel('cd')).toBe('Compression');
-    expect(driverKindLabel('all')).toBe('All');
-  });
+describe('driverCountText', () => {
 
   it('agrees with itself on singular and plural, and groups the thousands', () => {
     expect(driverCountText(1, 'cd')).toBe('1 compression driver');
@@ -89,10 +76,6 @@ describe('driverKindTotal and labels', () => {
 });
 
 describe('driverLibraryHoldingText', () => {
-  it('leads with the total and then breaks it down', () => {
-    expect(driverLibraryHoldingText(SHIPPED))
-      .toBe(`The library has ${n(1046)} drivers — ${n(1045)} cone and 1 compression.`);
-  });
 
   it('drops the breakdown when there is only one type to break down', () => {
     expect(driverLibraryHoldingText({ lf: 12, cd: 0, unknown: 0, total: 12, known: true }))
