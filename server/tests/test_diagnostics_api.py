@@ -20,6 +20,7 @@ from server.diagnostics.api import (
 )
 from server.diagnostics.bundle import MAX_JOB_LOG_BYTES
 from server.diagnostics.capabilities import capabilities_or_none
+from server.diagnostics.scrub import scrub_rules
 
 
 BUILD = {"version": "0.3.0", "label": "0.3.0+gabcd1234", "commit_short": "abcd1234", "source": "git"}
@@ -243,20 +244,44 @@ def test_a_selected_runs_log_keeps_only_its_last_two_megabytes(tmp_path: Path) -
     )
     assert status == 200
     kept = zipfile.ZipFile(io.BytesIO(payload)).read("logs/job-run-1.log")
-    assert kept == oversized[-MAX_JOB_LOG_BYTES:].encode("ascii")
+    # The cut falls inside a line, and the rest of that line is left out.
+    assert MAX_JOB_LOG_BYTES - len("noise\n") < len(kept) <= MAX_JOB_LOG_BYTES
+    assert kept.startswith(b"noise\n") and kept.endswith(b"noise\nFINAL LINE\n")
 
 
 @pytest.mark.parametrize("character", ["å", "🦉"])
 def test_a_selected_runs_log_limit_counts_bytes_not_characters(tmp_path, character):
-    text = character * (MAX_JOB_LOG_BYTES // 2 + 10) + "FINAL LINE\n"
+    line = character * 20 + "\n"
+    text = line * (MAX_JOB_LOG_BYTES // 40) + "FINAL LINE\n"
+    assert len(text) < MAX_JOB_LOG_BYTES < len(text.encode())
     store = FakeStore([{"id": "run-1", "status": "error", "config_json": {}}])
     store.get_job_log = lambda _job_id: text
     status, _headers, payload = client_for(tmp_path, jobs=FakeRuntime(store)).request(
         "GET", "/api/diagnostics/bundle", query="job=run-1")
     assert status == 200
     kept = zipfile.ZipFile(io.BytesIO(payload)).read("logs/job-run-1.log")
-    assert MAX_JOB_LOG_BYTES - 4 < len(kept) <= MAX_JOB_LOG_BYTES
-    assert text.endswith(kept.decode("utf-8"))  # No half character at the cut.
+    assert MAX_JOB_LOG_BYTES - len(line.encode()) <= len(kept) <= MAX_JOB_LOG_BYTES
+    assert kept.decode("utf-8").startswith(line) and text.endswith(kept.decode("utf-8"))
+
+
+@pytest.mark.parametrize("rest", ["\nnoise", " noise"], ids=["many-lines", "one-long-line"])
+def test_a_log_cut_inside_a_home_path_does_not_name_the_account(tmp_path, monkeypatch, rest):
+    """No scrubbing rule recognises ``kestrel/Documents``: it needs the whole root."""
+
+    rules = scrub_rules(home="/home/kestrel", environ={}, system="Linux")
+    monkeypatch.setattr("server.diagnostics.api.scrub_rules", lambda: rules)
+    path = "kestrel/Documents/horn.msh"
+    after = (rest * (MAX_JOB_LOG_BYTES // len(rest)))[: MAX_JOB_LOG_BYTES - len(path) - 1] + "\n"
+    text = "wrote /home/" + path + after
+    assert text[-MAX_JOB_LOG_BYTES:].startswith(path)
+    store = FakeStore([{"id": "run-1", "status": "error", "config_json": {}}])
+    store.get_job_log = lambda _job_id: text
+    status, _headers, payload = client_for(tmp_path, jobs=FakeRuntime(store)).request(
+        "GET", "/api/diagnostics/bundle", query="job=run-1")
+    assert status == 200
+    kept = zipfile.ZipFile(io.BytesIO(payload)).read("logs/job-run-1.log")
+    assert b"kestrel" not in kept
+    assert len(kept) <= MAX_JOB_LOG_BYTES
 
 
 def test_a_selected_run_ships_its_request_only_with_the_design_box(tmp_path: Path) -> None:

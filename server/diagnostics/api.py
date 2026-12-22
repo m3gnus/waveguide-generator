@@ -31,6 +31,7 @@ from .bundle import (
     bundle_filename,
     collect_system,
     summary_text,
+    whole_lines,
 )
 from .capabilities import PROBE_TIMEOUT_SECONDS, capabilities_or_none
 from .incidents import (
@@ -341,10 +342,11 @@ def _read_job(store: Any, job_id: str) -> tuple[str | None, Any]:
     except Exception:
         log.warning("Run %s could not be read for a problem report", job_id, exc_info=True)
         return UNREADABLE_RUN_NOTE, request
-    # The ceiling counts bytes, and one character can be four of them; a
-    # character cut in half at the start is dropped.
-    tail = text[-MAX_JOB_LOG_BYTES:].encode("utf-8")[-MAX_JOB_LOG_BYTES:]
-    return tail.decode("utf-8", errors="ignore"), request
+    # The ceiling counts bytes, and one character can be four of them.
+    raw = text.encode("utf-8")
+    if len(raw) > MAX_JOB_LOG_BYTES:
+        text = whole_lines(raw[-MAX_JOB_LOG_BYTES:]).decode("utf-8")
+    return text, request
 
 
 def mount_diagnostics(

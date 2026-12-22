@@ -179,13 +179,23 @@ def read_log_text(path: Path, *, limit: int, tail: bool = False) -> str | None:
     return raw.decode("utf-8", errors="replace")
 
 
-def update_log_tails(logs_dir: Path, rules: ScrubRules) -> dict[str, str | None]:
-    """The last ``MAX_UPDATE_LOG_BYTES`` of each updater log, scrubbed; ``None`` when absent.
+def whole_lines(cut: bytes) -> bytes:
+    """A log's cut-off tail from its first whole line; empty when it has none.
 
     A tail cut in the middle of a line starts with the end of that line, and
     the end of a home path -- ``ada/Library/...`` -- is what no scrubbing rule
-    recognises, since a rule needs the whole root. So a log longer than the
-    limit starts at its first whole line in the tail, never part-way through one.
+    recognises, since a rule needs the whole root.
+    """
+
+    newline = cut.find(b"\n")
+    return cut[newline + 1 :] if newline >= 0 else b""
+
+
+def update_log_tails(logs_dir: Path, rules: ScrubRules) -> dict[str, str | None]:
+    """The last ``MAX_UPDATE_LOG_BYTES`` of each updater log, scrubbed; ``None`` when absent.
+
+    A log longer than the limit starts at its first whole line in the tail,
+    never part-way through one (:func:`whole_lines`).
     """
 
     tails: dict[str, str | None] = {}
@@ -200,8 +210,7 @@ def update_log_tails(logs_dir: Path, rules: ScrubRules) -> dict[str, str | None]
             continue
         raw, start = window
         if start > 0:
-            newline = raw.find(b"\n")
-            raw = raw[newline + 1 :] if newline >= 0 else b""
+            raw = whole_lines(raw)
         tails[name] = scrub_text(raw.decode("utf-8", errors="replace"), rules)
     return tails
 
@@ -594,4 +603,5 @@ __all__ = [
     "flush_log_sinks",
     "read_log_text",
     "summary_text",
+    "whole_lines",
 ]
