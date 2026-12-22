@@ -3,9 +3,14 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
-import importlib.util
+import importlib
+import io
+import json
+import os
 from pathlib import Path
+import subprocess
 import sys
+import tarfile
 import uuid
 from types import SimpleNamespace
 
@@ -247,33 +252,55 @@ def test_rollback_drift_adopted_and_logged_once(tmp_path, caplog):
     assert read_settings(data / 'cadlink_settings.json')['captureDocument'] is False
 
 
-def addin_workspace_module():
-    # Read the sibling add-in checkout without modifying or copying its code.
-    checkout = Path(__file__).resolve().parents[3] / 'addin' / 'fusion-addins' / 'WGLink' / 'wglink_workspace.py'
-    if not checkout.is_file():
-        pytest.skip('Sibling add-in checkout is absent; WGLink mirror interoperability cannot be checked')
-    spec = importlib.util.spec_from_file_location('f1_wglink_workspace', checkout)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+@pytest.fixture
+def addin_workspace(tmp_path, monkeypatch):
+    """The pinned WGLink release's own reader, from a checkout beside this one.
+
+    ``WG2_WGLINK_CHECKOUT`` names the checkout when it is somewhere else. Its
+    files are taken from the pinned commit, not from what is checked out."""
+
+    repository = Path(__file__).resolve().parents[2]
+    checkout = Path(os.environ.get('WG2_WGLINK_CHECKOUT') or repository.parent / 'wglink')
+    pin = json.loads((repository / 'integrations' / 'wglink' / 'source.json').read_text(encoding='utf-8'))['commit']
+    if not checkout.is_dir():
+        pytest.skip('No WGLink checkout beside this one; its mirror reader cannot be checked')
+    archived = subprocess.run(['git', '-C', str(checkout), 'archive', '--format=tar', pin, 'fusion-addins/WGLink'],
+                              capture_output=True)
+    if archived.returncode:
+        pytest.skip(f'The WGLink checkout does not have the pinned commit {pin[:9]}')
+    source = tmp_path / 'wglink-source'
+    with tarfile.open(fileobj=io.BytesIO(archived.stdout)) as archive:
+        archive.extractall(source, filter='data')
+    addin = source / 'fusion-addins' / 'WGLink'
+    before = {name: sys.modules.pop(name) for name in list(sys.modules) if name.startswith('wglink_')}
+    monkeypatch.syspath_prepend(str(addin))
+    module = importlib.import_module('wglink_workspace')
+    assert Path(module.__file__).parent == addin
+    yield module
+    for name in [name for name in sys.modules if name.startswith('wglink_')]:
+        del sys.modules[name]
+    sys.modules.update(before)
 
 
-@pytest.mark.parametrize('capture', [None, {'captureDocument': False, 'captureMode': 'off', 'extra': 'keep'}])
-def test_upgrade_without_cad_choice_does_not_publish_missing_cad_mirror(tmp_path, caplog, capture):
-    module = addin_workspace_module()
+def upgrade_without_cad_choice(tmp_path, capture):
     data, runs = tmp_path / 'data', tmp_path / 'chosen-runs'
     runs.mkdir()
     write(data, 'workspace_settings.json', {'workspacePath': str(runs)})
     if capture is not None:
         write(data, 'cadlink_settings.json', capture)
-    app, root = setup(tmp_path)
-    hooks = {'system': 'Linux', 'environ': {'WG2_DATA_DIR': str(data)}, 'home': tmp_path}
+    return data, *setup(tmp_path)
+
+
+CAPTURES = pytest.mark.parametrize(
+    'capture', [None, {'captureDocument': False, 'captureMode': 'off', 'extra': 'keep'}])
+
+
+@CAPTURES
+def test_upgrade_without_cad_choice_does_not_publish_missing_cad_mirror(tmp_path, caplog, capture):
+    data, app, root = upgrade_without_cad_choice(tmp_path, capture)
     mirror = {'schemaVersion': 1, **(capture or {})}
     assert read_settings(data / 'cadlink_settings.json') == mirror
     assert not (root / 'cadlink').exists()
-    assert module.workspace_root(**hooks) is None
-    assert module.missing_workspace(**hooks) is None
     rollback = api.CadWorkspaceState(data, allow_adoption=False)
     assert rollback.selected_path() is None
     assert 'Persisted WGLink path is unavailable' not in caplog.text
@@ -283,21 +310,36 @@ def test_upgrade_without_cad_choice_does_not_publish_missing_cad_mirror(tmp_path
     asyncio.run(endpoint(app, '/api/cad-workspace/path')())
     app.state.cad_workspace.set_capture_mode('off' if capture else 'run')
     assert 'cadLinkPath' not in read_settings(data / 'cadlink_settings.json')
-    assert module.missing_workspace(**hooks) is None
     chosen = tmp_path / 'chosen-cad'
     chosen.mkdir()
     before_choice = read_settings(data / 'cadlink_settings.json')
     app.state.cad_workspace.select(chosen)
     assert read_settings(data / 'cadlink_settings.json') == {**before_choice, 'cadLinkPath': str(chosen)}
+    chosen.rmdir()
+    restart(data, root)
+    assert not chosen.exists()
+
+
+@CAPTURES
+def test_addin_sees_no_cad_folder_until_one_is_chosen(tmp_path, addin_workspace, capture):
+    module = addin_workspace
+    data, app, root = upgrade_without_cad_choice(tmp_path, capture)
+    hooks = {'system': 'Linux', 'environ': {'WG2_DATA_DIR': str(data)}, 'home': tmp_path}
+    assert module.workspace_root(**hooks) is None
+    assert module.missing_workspace(**hooks) is None
+    app.state.cad_workspace.set_capture_mode('off' if capture else 'run')
+    assert module.missing_workspace(**hooks) is None
+    chosen = tmp_path / 'chosen-cad'
+    chosen.mkdir()
+    app.state.cad_workspace.select(chosen)
     assert module.workspace_root(**hooks) == chosen
     chosen.rmdir()
     restart(data, root)
     assert module.missing_workspace(**hooks) == chosen
-    assert not chosen.exists()
 
 
-def test_addin_reads_mirrors_before_and_after_root_change_and_rollback(tmp_path):
-    module = addin_workspace_module()
+def test_addin_reads_mirrors_before_and_after_root_change_and_rollback(tmp_path, addin_workspace):
+    module = addin_workspace
     app, root = setup(tmp_path)
     data = app.state.folders.data_dir
     hooks = {'system': 'Linux', 'environ': {'WG2_DATA_DIR': str(data)}, 'home': tmp_path}
