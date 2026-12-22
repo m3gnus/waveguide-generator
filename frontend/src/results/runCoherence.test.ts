@@ -276,7 +276,7 @@ it('matches file runs in Imported mesh even when an unrelated CAD return is reta
   const context = contextFor(designForFamily('OSSE'), { kind: 'file', key: 'wgi_file', ingestId: 'wgi_file' });
   const file = { ...cad('wgi_file'), config_summary: { geometry_type: 'imported', import_origin: 'mesh-file' } } as JobItem;
   expect(runVerdict(file, context)).toBe('current');
-  expect(runVerdict(file, context)).toBe('current');
+  expect(runVerdict(file, { ...context, viewportShowing: false })).toBe('model-not-shown');
   expect(runVerdict(cad('wgi_cad'), context)).toBe('other-model');
   expect(runVerdict(file, { ...context, key: null, ingestId: null, prepared: undefined })).toBe('other-model');
 });

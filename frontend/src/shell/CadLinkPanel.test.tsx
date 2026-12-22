@@ -16,7 +16,7 @@ import { expandLegacy, toWire, withDelayMode, withPair } from '../results/crosso
 import { cadRecoveryNoticesStore } from '../stores/cadRecoveryNotices';
 import { useCadConnectionStore } from '../stores/cadConnection';
 import { cadReceiptsStore } from '../stores/cadReceipts';
-import { combineSpecEffective, resetCadReturnStore, useCadReturnStore } from '../stores/cadReturn';
+import { cadPreparationKey, combineSpecEffective, resetCadReturnStore, useCadReturnStore } from '../stores/cadReturn';
 import { resetDocumentStore, useDocumentStore } from '../stores/document';
 import { resetDesignStore, useDesignStore } from '../stores/design';
 import { resetSolveOptionsStore, useImportedSolveOptionsStore } from '../stores/solveOptions';
@@ -847,6 +847,11 @@ describe('CadLinkPanel', () => {
       if (path.includes('/receipts?')) return json({ feed_id: 'panel', receipts: [], cursor: 0, has_more: false });
       if (path.endsWith('/recovery-notices')) return json({ notices: [] });
       if (path.endsWith('/viewport-mesh')) return new Response(meshFixture, { status: 200 });
+      // No engine here can solve it: said only once a solve has been asked for.
+      if (path.endsWith('/api/capabilities')) return json({
+        engines: ['metal', 'beat-metal'].map(name => (
+          { name, available: false, reason: 'No Metal device', version: null, fast_paths: [], geometry_sources: ['parametric'] })),
+      });
       return json({ ...record, project: { lineage_id: 'wgl_speaker' } });
     }));
     await renderAndSelect(true);
@@ -893,7 +898,9 @@ describe('CadLinkPanel', () => {
       }));
     });
     expect(results.querySelector('.solve-readiness')?.textContent).toContain('Choose an available engine, then press Solve.');
-    expect(host.querySelector('.cad-solve-card .solve-readiness')).toBeNull();
+    // Said once, in Results: the CAD rail repeats neither the view nor its words.
+    expect(host.querySelectorAll('.solve-readiness')).toHaveLength(1);
+    expect(host.querySelector('.cadlink-panel')!.textContent).not.toContain('Choose an available engine');
     expect(operationCard('op-fusion')).toBeNull();
     expect(host.querySelector<HTMLButtonElement>('.topbar .solve-button')?.disabled).toBe(false);
     expect([...host.querySelectorAll('button')].some(button => button.textContent === 'Solve now')).toBe(false);
@@ -2352,54 +2359,21 @@ describe('CadLinkPanel', () => {
   });
 
   it('states a stale model once, in its line, with no second notice or error', async () => {
-    await act(async () => { root.render(<CadLinkTestSurface/>); await Promise.resolve(); await Promise.resolve(); });
-    act(() => useCadReturnStore.setState({ ingestStaleReason: 'The return changed after preparation.' }));
+    await renderAndSelect(); await clickIngest();
+    expect(useCadReturnStore.getState().ingestRecord).not.toBeNull();
+    // Already attempted with these settings, so WG does not prepare it again by itself.
+    act(() => {
+      const state = useCadReturnStore.getState();
+      useCadReturnStore.setState({
+        needsIngest: true, ingestStaleReason: 'The return changed after preparation.',
+        attemptedPreparationKey: cadPreparationKey(state, useDocumentStore.getState().identity?.designId ?? null),
+      });
+    });
+    const stale = 'Speaker changed since it was prepared.';
+    expect(host.querySelector('[aria-label="Results"]')!.textContent).toContain(stale);
+    expect(host.textContent!.split(stale)).toHaveLength(2);
     expect(host.textContent).not.toContain('return changed');
     expect(host.querySelector('.notice-error')).toBeNull();
-    expect(host.querySelector('.cad-solver-unavailable')).toBeNull();
-  });
-
-  it('does not claim no engine can solve a CAD model when BEAT · Metal is offered', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const path = String(input);
-      if (path.endsWith('/returns')) return json(listing);
-      if (path.endsWith('/fusion-status')) return json(closedFusion);
-      if (path.includes('/receipts?')) return json({ feed_id: 'panel', receipts: [], cursor: 0, has_more: false });
-      if (path.endsWith('/recovery-notices')) return json({ notices: [] });
-      if (path.endsWith('/api/capabilities')) return json({
-        engines: [
-          { name: 'metal', available: false, reason: 'No Metal device', version: null, fast_paths: [], geometry_sources: ['parametric'] },
-          { name: 'beat-metal', available: true, reason: null, version: null, fast_paths: [], geometry_sources: ['parametric'] },
-        ],
-      });
-      return json(record);
-    }));
-    await renderAndSelect();
-    await clickIngest();
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
-    expect(host.querySelector('.cad-solver-unavailable')).toBeNull();
-    expect(host.textContent).not.toContain('No engine here');
-  });
-
-  it('leaves engine availability to Results when no CAD engine is available', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const path = String(input);
-      if (path.endsWith('/returns')) return json(listing);
-      if (path.endsWith('/fusion-status')) return json(closedFusion);
-      if (path.includes('/receipts?')) return json({ feed_id: 'panel', receipts: [], cursor: 0, has_more: false });
-      if (path.endsWith('/recovery-notices')) return json({ notices: [] });
-      if (path.endsWith('/api/capabilities')) return json({
-        engines: [
-          { name: 'metal', available: false, reason: 'No Metal device', version: null, fast_paths: [], geometry_sources: ['parametric'] },
-          { name: 'beat-metal', available: false, reason: 'No Metal device', version: null, fast_paths: [], geometry_sources: ['parametric'] },
-        ],
-      });
-      return json(record);
-    }));
-    await renderAndSelect();
-    await clickIngest();
-    expect(host.querySelector('.cad-solver-unavailable')).toBeNull();
-    expect(host.textContent).not.toContain('No engine here');
   });
 
   it('shows the connection state with its settings link and the symmetric outbound action', async () => {

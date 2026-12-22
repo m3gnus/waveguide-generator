@@ -1,8 +1,9 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { failureWords, formatApiDetail, httpErrorMessage, fieldSentence, keepRefusalOriginals, LOST_CONTACT, nameFieldsWith, PLAIN_REQUEST_FAILURE, PLAIN_VALIDATION_FAILURE, ProgramFault, readsPlain, refusalText, rowSentence, validationSentence } from './httpError';
 
-const source = (path: string) => readFileSync(new URL(path, import.meta.url).pathname).toString();
+const sources = import.meta.glob<string>(['./httpError.ts', './designIo.ts', './importedModels.ts', './meshReplay.ts', './solverMesh.ts'],
+  { query: '?raw', import: 'default', eager: true });
+const source = (path: string) => sources[path];
 const imports = (path: string) => [...source(path).matchAll(/^import\s+([\s\S]+?)\s+from\s+['"](.+?)['"];?$/gm)]
   .map(([, bindings, owner]) => ({ bindings, owner }));
 

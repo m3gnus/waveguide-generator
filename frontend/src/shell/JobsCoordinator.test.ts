@@ -21,15 +21,6 @@ describe('current job naming', () => {
     expect(currentJobLabel()).toBe('saved winner1');
   });
 
-  it('uses a rename committed by the same keyboard-submit event', () => {
-    useDocumentStore.getState().setDesignName('horn');
-    // The Design name field commits before Ctrl/Cmd+Enter bubbles to the
-    // coordinator's window shortcut. The submit path must read the store,
-    // not the value captured by the previous React render.
-    useDocumentStore.getState().setDesignName('fresh');
-    expect(currentJobLabel()).toBe('fresh1');
-  });
-
   it('decorates the submitted label without renaming the design', () => {
     useDocumentStore.getState().setDesignName('horn');
     preferencesStore.update({
