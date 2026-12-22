@@ -2,22 +2,21 @@ import { describe, expect, it } from 'vitest';
 import { autoExportSubdirectoryForJob, exportStemForJob, exportSubdirectoryForJob, exportTitleSlug } from './exportNaming';
 
 describe('job export naming', () => {
-  it('always leads with the permanent run number', () => {
-    expect(exportStemForJob({ run_number: 123, label: 'asro68', config_summary: {} })).toBe('123_asro68');
-    expect(exportStemForJob({ run_number: null, label: 'asro68', config_summary: {} })).toBe('pending_asro68');
-  });
 
-  it('uses the current job title so a rename changes future export stems', () => {
+  it('leads with the run number and the current title, so a rename changes future export stems', () => {
     const job = { run_number: 123, label: 'asro68', config_summary: {} };
     expect(exportStemForJob(job)).toBe('123_asro68');
     job.label = 'winner';
     expect(exportStemForJob(job)).toBe('123_winner');
+    expect(exportStemForJob({ ...job, run_number: null })).toBe('pending_winner');
   });
 
   it('slugifies Unicode titles only at the filesystem boundary', () => {
     const title = 'Ásró horn / prototype';
     expect(exportTitleSlug(title)).toBe('Asro_horn_prototype');
-    expect(title).toBe('Ásró horn / prototype');
+    const job = { run_number: 123, label: title, config_summary: {} };
+    expect(exportStemForJob(job)).toBe('123_Asro_horn_prototype');
+    expect(job.label).toBe(title);
   });
 
   it('uses the design family, without a UUID, for historical jobs with no title', () => {

@@ -41,13 +41,11 @@ describe('run archive layout', () => {
     expect(needsArchiving(unnumbered)).toBe(false);
     expect(() => buildRunRecord(unnumbered)).toThrow('A run number is required');
   });
-  it('groups a run under its design rather than under its pipeline', () => {
-    expect(exportSubdirectoryForJob(jobItem())).toBe('Big_Horn/3_Big_Horn');
-  });
 
   it('keeps a renamed CAD design writing to the folder its bundle already owns', () => {
     const renamed = jobItem({
       label: 'Big Horn Mk2',
+      archive_folder: 'Big_Horn-2', archive_run: '3_Big_Horn',
       config_summary: { geometry_type: 'imported' },
       cad_source: {
         ingest_id: 'i1', design_id: 'd1', lineage_id: 'l1', archive_stem: 'Big_Horn',
@@ -55,7 +53,8 @@ describe('run archive layout', () => {
       },
     });
 
-    expect(archiveFolderForJob(renamed)).toBe('Big_Horn');
+    expect(archiveFolderForJob(renamed)).toBe('Big_Horn-2');
+    expect(exportSubdirectoryForJob(renamed)).toBe('Big_Horn-2/3_Big_Horn');
     expect(runOrigin(renamed)).toBe('cadlink');
   });
 

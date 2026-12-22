@@ -238,6 +238,34 @@ describe('run archive and automatic export in one Workspace', () => {
     ]);
   });
 
+  it.each([false, true])('writes a complete VXP beside a separately chosen ZMA (that ZMA refused: %s)', async (refused) => {
+    const job = completedJob('vxp-zma');
+    const { files, writes, fetcher } = workspace(job.id);
+    const electrical = { ...result, metadata: { impedance_units: 'ohms', impedance_quantity: 'electrical_input_impedance',
+      impedance_phase_convention: 'engineering_exp_plus_jwt', phase_time_convention: 'exp(+ikr)' } };
+    const names = ['9_OSSE.frd', '9_OSSE.vxp', '9_OSSE.zma'];
+    const written: Array<[string[], string]> = [];
+    const server: typeof fetch = async (input, init) => {
+      if (String(input) === `/api/results/${job.id}`) return json(electrical);
+      if (String(input) === '/api/workspace/write-export') {
+        const form = init!.body as FormData;
+        const own = form.getAll('relative_path').map(String);
+        written.push([[...own].sort(), await (form.getAll('file') as Blob[])[own.indexOf('9_OSSE.zma')].text()]);
+        if (refused && own.length === 1) return json({ detail: 'Export file already exists with different content: 9_OSSE.zma' }, 409);
+      }
+      return fetcher(input, init);
+    };
+
+    const exported = await exportRunAutomatically(job, ['vxp', 'zma'], { preferences: preferencesStore.getSnapshot(), fetcher: server });
+
+    expect(written.map(([own]) => own)).toEqual([names, ['9_OSSE.zma']]);
+    expect(written[1][1]).toBe(written[0][1]);
+    expect(writes.every(write => write.subdirectory === 'OSSE/9_OSSE/exports' && write.existing === 'merge_identical')).toBe(true);
+    expect([...files.keys()].sort()).toEqual(names.map(name => `OSSE/9_OSSE/exports/${name}`));
+    expect([...exported.files].sort()).toEqual(names.map(name => absolute(`OSSE/9_OSSE/exports/${name}`)));
+    expect(exported.failures.map(({ format }) => format)).toEqual(refused ? ['zma'] : []);
+  });
+
   it('archives a run folder an earlier version exported into without refusing or replacing a file', async () => {
     const job = completedJob('legacy-folder');
     const { files, fetcher } = workspace(job.id);

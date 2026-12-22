@@ -15,6 +15,7 @@ import { CadProjectHeader, CadProjectHistory, projectName } from './CadProjectPa
 import { newestReturnForProject } from '../api/cadProjects';
 import { cadWorkspace } from '../stores/cadWorkspace';
 import { JobsPanel } from './JobsPanel';
+import { RunModelDetails } from './RunModelDetails';
 import { jobsCoordinatorBridge } from './JobsCoordinator';
 import { navigationGeneration } from './workspaceNavigation';
 import { preferencesStore } from '../prefs/preferences';
@@ -132,16 +133,17 @@ describe('CAD project history', () => {
 
   it('lists this project’s runs, newest first, and nobody else’s', async () => {
     setJobs([
-      run({ id: 'mine-new' }),
-      { ...run({ id: 'other' }), cad_source: { lineage_id: 'wgl_other', return_state_hash: 'sha256:aaa' } } as JobItem,
-      run({ id: 'mine-old' }),
+      // Finished first, although it was made later and carries the higher number.
+      run({ id: 'mine-old', run_number: 8, created_at: '2026-08-21T09:03:00Z', completed_at: '2026-08-21T09:05:00Z' }),
+      { ...run({ id: 'other', run_number: 9 }), cad_source: { lineage_id: 'wgl_other', return_state_hash: 'sha256:aaa' } } as JobItem,
+      run({ id: 'mine-new', run_number: 7, created_at: '2026-08-21T09:01:00Z', completed_at: '2026-08-21T09:45:00Z' }),
     ]);
 
     await render(<CadProjectHistory/>);
 
     const names = [...host.querySelectorAll('.job-select .job-title')].map((node) => node.textContent);
     // Named exactly as the jobs rail names them: one run has one name.
-    expect(names).toEqual(['#1 \u00b7 run mine-new', '#1 \u00b7 run mine-old']);
+    expect(names).toEqual(['#7 \u00b7 run mine-new', '#8 \u00b7 run mine-old']);
   });
 
   it('keeps alternating models in plain history and offers the selected attachment', async () => {
@@ -158,7 +160,10 @@ describe('CAD project history', () => {
     expect(downloads).toHaveLength(1);
     expect(host.textContent).toContain('Model captured 2026-08-21');
     expect(downloads[0].getAttribute('href')).toBe(`/api/cadlink/projects/${LINEAGE}/documents/sha256%3Abbb`);
-    await act(async () => { compareSelection.setPrimary('a1'); });
+    expect(compareSelection.getSnapshot().primary).toBe('b1');
+    const row = [...host.querySelectorAll<HTMLButtonElement>('.job-select')].find(item => item.textContent?.includes('run a1'))!;
+    await act(async () => { row.click(); });
+    expect(compareSelection.getSnapshot().primary).toBe('a1');
     expect(host.querySelector('.cad-model-download')?.getAttribute('href')).toBe(`/api/cadlink/projects/${LINEAGE}/documents/sha256%3Aaaa`);
   });
 
@@ -229,15 +234,6 @@ describe('CAD project history', () => {
     });
 
     expect(reportError).toHaveBeenCalledExactlyOnceWith('Run is still exporting.', actionNavigation);
-  });
-
-  it('shows a run when its row is chosen', async () => {
-    setJobs([run({ id: 'a' })]);
-    await render(<CadProjectHistory/>);
-
-    act(() => host.querySelector<HTMLButtonElement>('.job-select')!.click());
-
-    expect(compareSelection.getSnapshot().primary).toBe('a');
   });
 
   it('keeps the run list when the archived models cannot be read', async () => {
@@ -434,40 +430,30 @@ describe('CAD project history', () => {
 
   it('ignores a document response for a lineage that is no longer current', async () => {
     const nextLineage = 'wgl_next_project';
-    const oldListing = deferred<Response>();
+    const listings: Record<string, ReturnType<typeof deferred<Response>>> = { [LINEAGE]: deferred<Response>(), [nextLineage]: deferred<Response>() };
+    const asked: string[] = [];
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
-      const path = String(input);
-      if (path.includes(`/${LINEAGE}/documents`)) return oldListing.promise;
-      if (path.includes(`/${nextLineage}/documents`)) {
-        return Promise.resolve(json({ archiveStem: 'Next', folder: '/runs/Next', items: [] }));
-      }
-      return Promise.resolve(json({}));
+      const lineage = Object.keys(listings).find(id => String(input).includes(`/${id}/documents`));
+      if (!lineage) return Promise.resolve(json({}));
+      asked.push(lineage);
+      return listings[lineage].promise;
     }));
-    setJobs([{
-      ...run({ id: 'next', returnStateHash: 'sha256:aaa' }),
-      cad_source: {
-        ingest_id: 'wgi_next', lineage_id: nextLineage, return_state_hash: 'sha256:aaa',
-      },
-    } as JobItem]);
-    await render(<CadProjectHistory/>);
-
-    await act(async () => {
-      useDocumentStore.getState().setCadLink(
-        { designId: 'wgd_next', lineageId: nextLineage, baseEditVersion: 1 }, 'current',
-      );
-      await Promise.resolve();
-      host.querySelector<HTMLButtonElement>('.cad-project-history button')?.click();
-      compareSelection.setPrimary('next');
+    const settle = (lineage: string) => act(async () => {
+      listings[lineage].resolve(json(documents));
+      await listings[lineage].promise;
       await Promise.resolve();
     });
-    expect(host.querySelector('.cad-model-download')).toBeNull();
+    const job = (lineage_id: string) => ({ ...run({ id: 'same' }), cad_source: { ingest_id: 'wgi_same', lineage_id, return_state_hash: 'sha256:aaa' } } as JobItem);
+    const link = () => host.querySelector('.cad-model-download')?.getAttribute('href');
+    await render(<RunModelDetails job={job(LINEAGE)}/>);
+    await render(<RunModelDetails job={job(nextLineage)}/>);
+    expect(asked).toEqual([LINEAGE, nextLineage]);
 
-    await act(async () => {
-      oldListing.resolve(json(documents));
-      await oldListing.promise;
-      await Promise.resolve();
-    });
-    expect(host.querySelector('.cad-model-download')).toBeNull();
+    await settle(nextLineage);
+    expect(link()).toBe(`/api/cadlink/projects/${nextLineage}/documents/sha256%3Aaaa`);
+    await settle(LINEAGE);
+    expect(link()).toBe(`/api/cadlink/projects/${nextLineage}/documents/sha256%3Aaaa`);
+    expect(host.textContent).not.toContain('Loading model attachment');
   });
 
   it('reopens a CAD-only project from the newest return its document sent', async () => {

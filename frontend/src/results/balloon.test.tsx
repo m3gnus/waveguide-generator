@@ -69,8 +69,17 @@ describe('spherical result renderers', () => {
     const context = { scale: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn(), beginPath: vi.fn(), arc: vi.fn(), fill: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(), createImageData, putImageData: vi.fn(), drawImage: vi.fn() };
     const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D);
     act(() => root.render(<><BalloonRenderer result={result}/><ForwardBeamRenderer result={result}/></>));
-    expect(host.querySelector('[aria-label="Balloon frequency"]')).not.toBeNull();
-    expect(host.querySelector('[aria-label="Forward beam frequency"]')).not.toBeNull();
+    const slider = (name: string) => host.querySelector<HTMLInputElement>(`[aria-label="${name} frequency"]`)!;
+    const move = (name: string, value: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider(name), value);
+      slider(name).dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const positions = () => [slider('Balloon').value, slider('Forward beam').value];
+    expect(positions()).toEqual(['1', '1']);
+    move('Balloon', '0');
+    expect(positions()).toEqual(['0', '1']);
+    move('Balloon', '1'); move('Forward beam', '0');
+    expect(positions()).toEqual(['1', '0']);
     act(() => root.unmount()); getContext.mockRestore(); host.remove();
   });
   it('paints the Forward Beam Map per pixel on the continuous ramp, not in ten flat bands', () => {

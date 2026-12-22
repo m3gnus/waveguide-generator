@@ -410,7 +410,7 @@ describe('VituixCAD exports', () => {
     expect(bundle.names).toEqual(bundle.files);
   });
 
-  it('writes VXP dependencies through the automatic workspace flow and de-duplicates selected ZMA', async () => {
+  it('writes a VXP, its FRD and one ZMA together in one workspace bundle', async () => {
     const requests: Array<{ path: string; init?: RequestInit }> = [];
     const fetcher = vi.fn<typeof fetch>(async (input, init) => {
       requests.push({ path: String(input), init });
@@ -432,6 +432,7 @@ describe('VituixCAD exports', () => {
     }, ['vxp', 'zma']);
 
     expect(bundle.failures).toEqual([]);
+    expect(requests).toHaveLength(1);
     const body = requests[0].init?.body as FormData;
     expect(body).toBeInstanceOf(FormData);
     expect(String(body.get('subdirectory'))).toBe('horn_7');

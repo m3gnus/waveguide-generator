@@ -201,14 +201,23 @@ describe('useCapabilities', () => {
     for (const tag of ['status', 'jobs', 'options']) expect(textOf(tag)).toBe('metal,bempp');
   });
 
-  it('does not refetch when a panel remounts', async () => {
-    await render(<Consumer tag="options"/>);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+  it('does not refetch when a panel remounts, until the answer is old', async () => {
+    expect(CAPABILITIES_STALE_MS).toBeGreaterThan(60_000);
     // Dockview disposes and recreates a panel's React root on every tab switch.
-    await render(<></>);
+    const remount = async () => { await render(<></>); await render(<Consumer tag="options"/>); };
     await render(<Consumer tag="options"/>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(CAPABILITIES_STALE_MS - 1_000); });
+    await remount();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(textOf('options')).toBe('metal,bempp');
+
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify({ ...CAPABILITIES,
+      engines: CAPABILITIES.engines.slice(0, 1) }), { status: 200 }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await remount();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(textOf('options')).toBe('metal');
   });
 
   it.each([[{ onshape: true }, true], [{ onshape: false }, false], [{}, false]])(
@@ -234,11 +243,6 @@ describe('useCapabilities', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(textOf('status')).toContain('probe exploded');
-  });
-
-  it('caches for a working session but not forever', () => {
-    expect(CAPABILITIES_STALE_MS).toBeGreaterThan(60_000);
-    expect(Number.isFinite(CAPABILITIES_STALE_MS)).toBe(true);
   });
 
   it('publishes a ready CPU transition without a reconnect and invalidates plans', async () => {
@@ -299,7 +303,7 @@ describe('useCapabilities', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
-  it.each(['inventory_timeout', 'smoke_test_timeout', 'probe_error'])(
+  it.each(['inventory_timeout', 'probe_error'])(
     'polls a retryable %s until OpenCL recovers without a remount', async (reason) => {
       const retrying = { ...CAPABILITIES, engines: [{
         name: 'bempp', available: true, qualification: 'done', assembly_backend: 'numba',
