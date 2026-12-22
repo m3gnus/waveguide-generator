@@ -390,3 +390,19 @@ def test_cadlink_workspace_root_falls_back_when_unset(tmp_path: Path) -> None:
     data_dir = tmp_path / "data"
     resolved = cadlink_evidence.cadlink_workspace_root(data_dir)
     assert resolved == data_paths(data_dir).root / "cadlink"
+
+
+# --- output file ----------------------------------------------------------
+
+
+def test_an_existing_output_is_refused_and_kept(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    data, output = tmp_path / "data", tmp_path / "evidence.zip"
+    data.mkdir()
+    output.write_bytes(b"the evidence of an earlier incident")
+
+    assert cadlink_evidence.main([str(data), "--output", str(output)]) == 1
+
+    assert output.read_bytes() == b"the evidence of an earlier incident"
+    printed = capsys.readouterr()
+    assert printed.out == ""
+    assert f"{output} already exists" in printed.err and "--output" in printed.err

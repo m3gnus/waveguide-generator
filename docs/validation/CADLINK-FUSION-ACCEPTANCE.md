@@ -35,9 +35,9 @@ blank until you run the step; do not mark a row done from memory.
   ```
 
   `scripts/cadlink_evidence.py` is read-only: it never writes to the data
-  directory it reads, and a step you have not reached yet (no operation
-  published, no heartbeat yet) is reported as "not present" in
-  `manifest.json` rather than crashing the collector. See its module
+  directory it reads, it refuses to replace an existing zip, and a step you
+  have not reached yet (no operation published, no heartbeat yet) is reported
+  as "not present" in `manifest.json` rather than crashing the collector. See its module
   docstring for exactly what each zip member is and where it comes from.
 
   `manifest.json`'s `notes` explains that `fusion-status.json` is the
