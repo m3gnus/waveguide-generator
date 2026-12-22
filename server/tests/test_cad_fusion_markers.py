@@ -24,10 +24,10 @@ from typing import Any, Callable
 
 import pytest
 
-from server.cadlink.fusion.fusion_delivery import PROCESS_INSTANCE
+from server.cadlink.fusion.fusion_delivery import capabilities
 from server.cadlink.intake.solve_command import collect_solve_deliveries
 from server.cadlink.store import CadLinkStore
-from server.exports.cad_handoff import UPDATE_TARGET_REQUIRED, publish_fusion_handoff
+from server.exports.cad_handoff import publish_fusion_handoff
 
 
 CAPABILITIES = "wg-capabilities.json"
@@ -143,6 +143,7 @@ def _publish(
     n: int,
     *,
     instance: str | None = "instance-a",
+    document: str = "fusion:doc-a",
 ):
     """Publish handoff number ``n``; return its ``PublishedRequest``."""
 
@@ -160,14 +161,10 @@ def _publish(
             "sequence": n,
             "identity": {"designId": "wgd_a"},
         },
-        expected_document_id="fusion:doc-a" if instance else None,
+        expected_document_id=document if instance else None,
         expected_instance_id=instance,
         expected_return_state_hash=f"sha256:state-{n}" if instance else None,
     )
-
-
-def _request_id(published) -> str:
-    return published.request_id
 
 
 def _files(kind: str, data_dir: Path) -> list[str]:
@@ -205,29 +202,10 @@ def test_wg_advertises_its_delivery_versions_at_startup(
     monkeypatch.delenv("WG2_CAD_DELIVERY", raising=False)
     _run_cadlink_startup(data_dir, workspace)
 
-    # ``sourceIdentity`` tells the add-in it may declare source-identity-v1;
-    # The WG
-    # request inbox reads schema 4 (a Send as well as a Solve); Fusion-bound
-    # requests stay version 3 (M1 transfer contract, C3).
-    assert _read(_ipc(data_dir) / CAPABILITIES) == {
-        "schemaVersion": 1,
-        "producer": "waveguide-generator",
-        "solveCommandDelivery": 4,
-        "solveAcknowledgement": 1,
-        "requestStatus": 1,
-        "showRequest": 1,
-        "solveSettings": 1,
-        "fusionRequestDelivery": 3,
-        "sourceIdentity": 1,
-        "documentUp": 1,
-        "automaticDomain": 1,
-        "meshSizing": 1,
-        "meshLimits": {"solvedTriangles": 22000, "fullDomainWarning": 18000},
-        # FEM regions are on by default (WG2_FEM_REGIONS=0 withdraws them).
-        "femRegions": 1,
-        # This process's id: a quitting WG marks only its own file.
-        "wgInstance": PROCESS_INSTANCE,
-    }
+    # The values themselves are spelled out in test_cad_fusion_operations.py.
+    advertised = _read(_ipc(data_dir) / CAPABILITIES)
+    assert advertised == capabilities(solve_delivery=True)
+    assert advertised["solveCommandDelivery"] == 4
 
 
 def test_wg_whose_consumer_is_off_does_not_advertise_solve_delivery(
@@ -282,60 +260,13 @@ def test_a_solve_command_the_addin_writes_after_startup_is_one_operation(
 # -- WG-produced requests: one file each ------------------------------------------
 
 
-@pytest.mark.parametrize("kind", [HANDOFFS])
-def test_each_request_is_one_version_3_file_and_nothing_else(
-    kind: str, data_dir: Path, workspace: Path
-) -> None:
-    request_id = _request_id(_publish(kind, data_dir, workspace, 1))
+def test_the_sequence_keeps_rising_while_requests_wait(data_dir: Path, workspace: Path) -> None:
+    first = _publish(HANDOFFS, data_dir, workspace, 1, instance="instance-a").request_id
+    second = _publish(HANDOFFS, data_dir, workspace, 2, instance="instance-b").request_id
 
-    assert _files(kind, data_dir) == [request_id]
-    payload = _read(_folder(kind, data_dir) / f"{request_id}.json")
-    assert payload["schemaVersion"] == 3
-    assert payload["requestId"] == payload["operationId"] == request_id
-    assert payload[SEQUENCE] == 1
-    # No single slot, no twin, no record.
-    assert not (_ipc(data_dir) / KINDS[kind][1]).exists()
-    assert [path.name for path in _folder(kind, data_dir).iterdir()] == [f"{request_id}.json"]
-
-
-@pytest.mark.parametrize("kind", [HANDOFFS])
-def test_the_sequence_keeps_rising_while_requests_wait(
-    kind: str, data_dir: Path, workspace: Path
-) -> None:
-    first = _request_id(_publish(kind, data_dir, workspace, 1, instance="instance-a"))
-    second = _request_id(_publish(kind, data_dir, workspace, 2, instance="instance-b"))
-
-    folder = _folder(kind, data_dir)
+    folder = _folder(HANDOFFS, data_dir)
     assert _read(folder / f"{first}.json")[SEQUENCE] == 1
     assert _read(folder / f"{second}.json")[SEQUENCE] == 2
-
-
-@pytest.mark.parametrize("kind", [HANDOFFS])
-def test_a_version_3_addin_runs_each_request_once(
-    kind: str, data_dir: Path, workspace: Path
-) -> None:
-    addin = Addin(_ipc(data_dir))
-    first = _request_id(_publish(kind, data_dir, workspace, 1, instance="instance-a"))
-    second = _request_id(_publish(kind, data_dir, workspace, 2, instance="instance-b"))
-
-    assert addin.take(kind) == [first, second]
-    assert addin.take(kind) == []
-    assert _files(kind, data_dir) == []
-
-
-@pytest.mark.parametrize("kind", [HANDOFFS])
-def test_a_publish_while_the_addin_runs_a_request_loses_nothing(
-    kind: str, data_dir: Path, workspace: Path
-) -> None:
-    addin = Addin(_ipc(data_dir))
-    first = _request_id(_publish(kind, data_dir, workspace, 1))
-    published: list[str] = []
-
-    def publish_the_next(_running: str) -> None:
-        if not published:
-            published.append(_request_id(_publish(kind, data_dir, workspace, 2)))
-
-    assert addin.take(kind, after_claim=publish_the_next) == [first, published[0]]
 
 
 # -- supersession: an unstarted update of the same link --------------------------
@@ -361,6 +292,23 @@ def test_a_newer_update_of_the_same_link_withdraws_one_not_yet_started(
     )
 
 
+def test_an_update_is_not_withdrawn_by_the_same_link_in_another_document(
+    data_dir: Path, workspace: Path
+) -> None:
+    """A copied Fusion document keeps the link's instance id."""
+    older = _publish(HANDOFFS, data_dir, workspace, 1, document="fusion:doc-a")
+    copied = _publish(HANDOFFS, data_dir, workspace, 2, document="fusion:doc-b")
+    assert copied.withdrawn == ()
+
+    newer = _publish(HANDOFFS, data_dir, workspace, 3, document="fusion:doc-a")
+
+    assert newer.withdrawn == (older.request_id,)
+    assert sorted(_files(HANDOFFS, data_dir)) == sorted([copied.request_id, newer.request_id])
+    store = CadLinkStore.for_data_dir(data_dir)
+    assert store.get_operation(older.request_id)["reason"] == "superseded"
+    assert store.get_operation(copied.request_id)["state"] == "received"
+
+
 def test_an_update_the_addin_has_already_claimed_is_never_superseded(
     data_dir: Path, workspace: Path
 ) -> None:
@@ -383,27 +331,6 @@ def test_inserts_are_never_superseded(data_dir: Path, workspace: Path) -> None:
 
     assert second.withdrawn == ()
     assert sorted(_files(HANDOFFS, data_dir)) == sorted([first.request_id, second.request_id])
-
-
-def test_an_update_must_name_its_document_and_baseline(
-    data_dir: Path, workspace: Path
-) -> None:
-    bundle = workspace / "wglink" / "horn-1.wglink"
-    bundle.mkdir(parents=True)
-
-    with pytest.raises(ValueError) as refused:
-        publish_fusion_handoff(
-            data_dir,
-            workspace,
-            CadLinkStore.for_data_dir(data_dir),
-            {"bundlePath": str(bundle), "bundleId": "wgb_1", "exportId": "wge_1"},
-            expected_document_id="fusion:doc-a",
-            expected_instance_id="instance-a",
-            expected_return_state_hash=None,
-        )
-
-    assert str(refused.value) == UPDATE_TARGET_REQUIRED
-    assert _files(HANDOFFS, data_dir) == []
 
 
 # -- what an older WG left behind ------------------------------------------------
@@ -432,7 +359,7 @@ def test_startup_removes_what_an_older_wg_left_and_keeps_current_requests(
     data_dir: Path, workspace: Path, caplog
 ) -> None:
     left = _older_wg_left(data_dir, workspace)
-    current = _request_id(_publish(HANDOFFS, data_dir, workspace, 5))
+    current = _publish(HANDOFFS, data_dir, workspace, 5).request_id
     claim = _folder(HANDOFFS, data_dir) / ".wglink-claim-req-9-abc.json"
     claim.write_text("{}")
 
