@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { INITIAL_SOURCE } from '../../design/sourceContourEditing';
 import { materialiseContext } from '../context';
-import { hornAssemblyContext } from './sourceContext';
-import { INITIAL_ASSEMBLY } from '../../design/sourceContextTestSupport';
+import { standaloneContext } from './sourceContext';
 import { lower, seed, withSourceContext } from './sourceContour';
 import { newerEnvelope, parseSourceAuthoring, serializeSourceAuthoring, SOURCE_AUTHORING_VERSIONS } from './sourceAuthoring';
 
@@ -42,7 +41,7 @@ describe('shared source authoring envelope', () => {
     expect(newerEnvelope({ version: 'wg-source-authoring-v2', sketch: { version: 'wg-sketch-v1' } })).toBeUndefined();
   });
   it('retains materialised context and preset mappings but never persists live context', () => {
-    const context = hornAssemblyContext(INITIAL_ASSEMBLY.dimensions, [], undefined, 8);
+    const context = standaloneContext({ kind: 'horn', dimensions: { length_mm: 24, mouth_radius_mm: 10, housing_radius_mm: 22, backing_depth_mm: 16 } }, 8);
     let state = seed(INITIAL_SOURCE);
     state.sketch = materialiseContext(state.sketch, context, 'horn.mouth').sketch;
     state = withSourceContext(state, context);

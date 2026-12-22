@@ -6,8 +6,7 @@ import { createSession } from '../session';
 import { applyCommand } from '../ops';
 import { parseSketch, toJSON, entityPoints, constraintRefs } from '../model';
 import { contextData, materialiseContext } from '../context';
-import { hornAssemblyContext, standaloneContext } from './sourceContext';
-import { INITIAL_ASSEMBLY } from '../../design/sourceContextTestSupport';
+import { hfThroatContext, standaloneContext } from './sourceContext';
 import { parseSourceAuthoring, serializeSourceAuthoring } from './sourceAuthoring';
 import { withSourceContext } from './sourceContour';
 import { arcGeometry } from '../geometry';
@@ -148,9 +147,9 @@ describe('portable preset context', () => {
   it('keeps nested plug geometry and associative constraints as fixed construction on standalone reload', async () => {
     const document = expandedPreset('flat', { radius_mm: 4 });
     const state = seedPreset(document, 'flat', { radius_mm: 4 });
-    const context = hornAssemblyContext(INITIAL_ASSEMBLY.dimensions, [
+    const context = hfThroatContext(4, [
       { id: 'core', z0_mm: 2, z1_mm: 6, inner0_mm: 0, outer0_mm: 2, inner1_mm: 0, outer1_mm: 3 },
-    ], undefined, 4);
+    ]);
     const picked = materialiseContext(state.sketch, context, 'plug/core/inlet');
     const constrained = applyCommand(picked.sketch, { kind: 'addConstraint', constraint: {
       kind: 'pointLineDistance', point: 'pole', line: picked.id, value: 2, driving: true, label: 'Plug clearance',

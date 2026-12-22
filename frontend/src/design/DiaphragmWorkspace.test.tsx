@@ -8,7 +8,7 @@ import fixture from '../sketch/adapters/frontView.fixture.json';
 import { expandedPreset } from '../sketch/adapters/presetTestSupport';
 import { sourceContourAdapter, seed } from '../sketch/adapters/sourceContour';
 import { realSessionReady } from '../sketch/testSupport';
-import { commitAssembly, emptyAssembly, HF_RADIATOR_ID, setWooferShape, type DesignAssembly } from '../stores/assembly';
+import { commitAssembly, emptyAssembly, HF_RADIATOR_ID, setHfSource, setWooferShape, type DesignAssembly } from '../stores/assembly';
 import { currentDocumentLoad, designForFamily, resetDesignStore, useDesignStore } from '../stores/design';
 import { FRONT_CONTEXT_DELAY_MS, FrontWorkspace } from './FrontWorkspace';
 
@@ -21,8 +21,9 @@ const assembly = () => useDesignStore.getState().design.assembly!;
 const steps = () => useDesignStore.temporal.getState().pastStates.length;
 const tab = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(b => b.textContent === label);
 const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === label)!;
-const fetcher = vi.fn(async () => new Response(JSON.stringify({ ...fixture.before.context,
-  baffle: { x0_mm: -400, x1_mm: 400, y0_mm: -600, y1_mm: 600, edge_mm: 18 } }))) as unknown as typeof fetch;
+const frontContext = async () => new Response(JSON.stringify({ ...fixture.before.context,
+  baffle: { x0_mm: -400, x1_mm: 400, y0_mm: -600, y1_mm: 600, edge_mm: 18 } }));
+const fetcher = vi.fn(frontContext) as unknown as typeof fetch;
 const document = () => expandedPreset('flat', { radius_mm: w.radius_mm });
 function sketched(doc = document()) {
   return { kind: 'sketched' as const, diaphragm: doc,
@@ -46,7 +47,7 @@ beforeEach(() => {
   frames = new Map(); frameId = 0;
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.set(++frameId, callback); return frameId; });
   vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
-  resetDesignStore(); solve.mockClear();
+  resetDesignStore(); solve.mockClear(); vi.mocked(fetcher).mockImplementation(frontContext);
   const design = designForFamily('R-OSSE'); design.enclosure.depth = 250; design.source.shape = 2;
   useDesignStore.getState().replaceDocument({ ...design, assembly: structuredClone(fixture.before.assembly) as DesignAssembly });
   const snapshot = previewSocket.getSnapshot();
@@ -127,6 +128,56 @@ it('converts HF Classic ↔ Sketched and preserves the HF-only assembly', async 
   await act(async () => tab('Front')!.click()); await change(HF_RADIATOR_ID, 'classic');
   expect(assembly().hf_source?.kind).toBe('classic'); expect(assembly().hf_source?.phase_plugs).toBeUndefined();
   await act(async () => useDesignStore.getState().undo()); expect(assembly().hf_source?.phase_plugs).toHaveLength(1);
+});
+
+it('moves an open HF sketch with the throat of the current preview only, and adds no Undo step', async () => {
+  const doc = expandedPreset('flat', { radius_mm: 12.7 });
+  commitAssembly(setHfSource(assembly(), HF_RADIATOR_ID, { ...sketched(doc), phase_plugs: [] }));
+  const accepted = previewSocket.getSnapshot();
+  let diameter = 25.4, wrong: { stale?: boolean; revision?: number; load?: number } = {}, key = '', current = accepted;
+  vi.mocked(previewSocket.getSnapshot).mockImplementation(() => {
+    const revision = useDesignStore.getState().designRevision, load = currentDocumentLoad();
+    const next = JSON.stringify([revision, load, diameter, wrong]);
+    if (key !== next) {
+      key = next; current = { ...accepted, stale: wrong.stale ?? false, displayedRevision: revision + (wrong.revision ?? 0),
+        frame: { documentLoad: load + (wrong.load ?? 0), header: { previewMetadata: { dimensions_mm: { source_diameter: [diameter, diameter] } } } } as unknown as NonNullable<typeof accepted.frame> };
+    }
+    return current;
+  });
+  const publish = async (value: number, fault: typeof wrong = {}) => { diameter = value; wrong = fault; await mount(); };
+  const throat = () => host.querySelector('.sketch-limit text')?.textContent;
+  const rim = () => assembly().hf_source?.diaphragm?.contour.points.at(-1)?.r_mm;
+  await mount(); await act(async () => tab('HF diaphragm')!.click());
+  await waitFor(() => expect(host.querySelector('.sketch-dof')?.textContent).toMatch(/\d+ DOF/));
+  expect(throat()).toContain('Throat r 12.70');
+  const before = steps();
+  await publish(26);
+  await waitFor(() => expect(rim()).toBe(13));
+  expect(throat()).toContain('Throat r 13.00');
+  expect(steps()).toBe(before);
+  const kept = structuredClone(assembly());
+  for (const fault of [{ stale: true }, { revision: -1 }, { load: -1 }]) {
+    await publish(30, fault);
+    expect(assembly(), JSON.stringify(fault)).toEqual(kept); expect(steps()).toBe(before);
+  }
+});
+
+it('draws the baffle around an off-centre woofer from the middle of the baffle', async () => {
+  commitAssembly(setWooferShape(assembly(), w.id, sketched()));
+  const { context } = fixture.before;
+  vi.mocked(fetcher).mockImplementation(async () => new Response(JSON.stringify({ ...context,
+    woofers: context.woofers.map(woofer => woofer.radiator_id === w.id ? { ...woofer, x_mm: 80, y_mm: 0 } : woofer),
+    baffle: { x0_mm: -100, x1_mm: 200, y0_mm: -300, y1_mm: 300, edge_mm: 18 } })));
+  await mount(); await act(async () => tab(w.label)!.click());
+  await waitFor(() => expect(host.querySelector('[data-context-id="box.side.near"]')).not.toBeNull());
+  const item = (id: string) => host.querySelector(`[data-context-id="${id}"]`)!;
+  expect(item('box.side.near').querySelector('title')?.textContent).toBe('Enclosure side (nearest, +x) 120.00 mm');
+  const line = (id: string) => [...item(id).querySelector('path:not(.sketch-context-hit)')!.getAttribute('d')!.matchAll(/[ML](-?[\d.e+]+),(-?[\d.e+]+)/g)].map(m => ({ x: Number(m[1]), y: Number(m[2]) }));
+  const [axis] = line('rim-plane'), [back, front] = line('box.side.near'), scale = (front.x - axis.x) / 120;
+  expect(scale).toBeGreaterThan(0);
+  expect(front.y).toBeCloseTo(axis.y, 6);
+  // Screen y points down: the back is the 250 mm enclosure depth below the front.
+  expect((back.y - front.y) / scale).toBeCloseTo(250, 6);
 });
 
 it('drops a conversion response after Open instead of writing into the new design', async () => {
