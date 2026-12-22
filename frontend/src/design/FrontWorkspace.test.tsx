@@ -412,14 +412,16 @@ describe('front workspace status', () => {
     expect(button('Build').disabled).toBe(false);
   });
 
-  it('ignores a refusal that arrives after another document was opened at the same revision', async () => {
+  it.each(['before', 'after'] as const)('never holds a new document by the refusal of the one before it (answered %s the switch)', async when => {
     const answers: Array<(response: Response) => void> = [];
     const pending = (() => new Promise<Response>(resolve => { answers.push(resolve); })) as unknown as typeof fetch;
     const open = () => useDesignStore.getState().replaceDocument({ ...enclosed(), assembly: structuredClone(BEFORE) }, { revision: 7 });
+    const refuse = () => act(async () => { answers[0](new Response(JSON.stringify({ error: { code: 'assembly_refused', message: 'Refused for the first design.' } }), { status: 422 })); });
     open();
     await mountWith(pending);
+    if (when === 'before') { await refuse(); expect(status()).toBe('Refused for the first design.'); }
     await act(async () => { open(); });
-    await act(async () => { answers[0](new Response(JSON.stringify({ error: { code: 'assembly_refused', message: 'Refused for the first design.' } }), { status: 422 })); });
+    if (when === 'after') await refuse();
     expect(document.body.textContent).not.toContain('Refused for the first design.');
     expect(status()).toBe(CHECKING);
     expect(button('Build').disabled).toBe(true);
