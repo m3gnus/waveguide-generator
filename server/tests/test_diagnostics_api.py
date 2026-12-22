@@ -246,6 +246,19 @@ def test_a_selected_runs_log_keeps_only_its_last_two_megabytes(tmp_path: Path) -
     assert kept == oversized[-MAX_JOB_LOG_BYTES:].encode("ascii")
 
 
+@pytest.mark.parametrize("character", ["å", "🦉"])
+def test_a_selected_runs_log_limit_counts_bytes_not_characters(tmp_path, character):
+    text = character * (MAX_JOB_LOG_BYTES // 2 + 10) + "FINAL LINE\n"
+    store = FakeStore([{"id": "run-1", "status": "error", "config_json": {}}])
+    store.get_job_log = lambda _job_id: text
+    status, _headers, payload = client_for(tmp_path, jobs=FakeRuntime(store)).request(
+        "GET", "/api/diagnostics/bundle", query="job=run-1")
+    assert status == 200
+    kept = zipfile.ZipFile(io.BytesIO(payload)).read("logs/job-run-1.log")
+    assert MAX_JOB_LOG_BYTES - 4 < len(kept) <= MAX_JOB_LOG_BYTES
+    assert text.endswith(kept.decode("utf-8"))  # No half character at the cut.
+
+
 def test_a_selected_run_ships_its_request_only_with_the_design_box(tmp_path: Path) -> None:
     rows = [{"id": "run-1", "run_number": 1, "status": "error", "config_json": {"throat": 25.4}}]
     client = client_for(tmp_path, jobs=FakeRuntime(FakeStore(rows)))
@@ -270,6 +283,28 @@ def test_a_broken_job_database_still_produces_a_report(tmp_path: Path) -> None:
     assert status == 200
     summary = json.loads(zipfile.ZipFile(io.BytesIO(payload)).read("summary.json"))
     assert summary["recentJobs"] == []
+
+
+@pytest.mark.parametrize("design", ["false", "true"])
+@pytest.mark.parametrize("unreadable", ["get_job_row", "get_job_log"])
+def test_a_selected_run_that_cannot_be_read_still_produces_a_report(tmp_path, unreadable, design):
+    """Choosing the run that failed must not cost the report of a locked database."""
+
+    store = FakeStore([{"id": "run-1", "status": "error", "config_json": {"throat": 25.4}}], broken=True)
+
+    def locked(_job_id):
+        raise RuntimeError("database is locked")
+
+    setattr(store, unreadable, locked)
+    status, _headers, payload = client_for(tmp_path, jobs=FakeRuntime(store)).request(
+        "GET", "/api/diagnostics/bundle", query=f"job=run-1&design={design}")
+    assert status == 200
+    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        assert "manifest.json" in archive.namelist()
+        assert "WG could not read this run" in archive.read("logs/job-run-1.log").decode()
+        # What could be read of it is still there.
+        assert ("design/job-run-1.request.json" in archive.namelist()) == (
+            design == "true" and unreadable == "get_job_log")
 
 
 def test_unreadable_settings_still_produce_a_report(tmp_path: Path) -> None:

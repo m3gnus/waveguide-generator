@@ -57,6 +57,11 @@ RECENT_JOB_COUNT = 10
 MAX_CLIENT_ERRORS = 50
 MAX_CLIENT_ERROR_BYTES = 8 * 1024
 MAX_REPORT_DESCRIPTION_CHARS = 64_000
+#: What a report holds in place of the log of a run WG could not read.
+UNREADABLE_RUN_NOTE = (
+    "WG could not read this run while it made this report, so the run's log is missing. "
+    "The rest of the report is complete. To include the run, save the report again.\n"
+)
 BUNDLE_PATH = "/api/diagnostics/bundle"
 # Enough for 64,000 characters even when JSON uses escaped surrogate pairs.
 MAX_REPORT_BODY_BYTES = 1024 * 1024
@@ -320,18 +325,26 @@ def create_diagnostics_router(
 
 
 def _read_job(store: Any, job_id: str) -> tuple[str | None, Any]:
-    """One run's log and its stored request, or ``(None, None)`` if unknown."""
+    """One run's log and its stored request, or ``(None, None)`` if unknown.
 
-    row = store.get_job_row(job_id)
-    if row is None:
-        return None, None
+    A run that cannot be read is not unknown: a locked job database is often
+    what is being reported, so the report is made and says so in the log's place.
+    """
+
+    request = None
     try:
+        row = store.get_job_row(job_id)
+        if row is None:
+            return None, None
+        request = row.get("config_json")
         text = store.get_job_log(job_id)
     except Exception:
-        text = ""
-    if len(text) > MAX_JOB_LOG_BYTES:
-        text = text[-MAX_JOB_LOG_BYTES:]
-    return text, row.get("config_json")
+        log.warning("Run %s could not be read for a problem report", job_id, exc_info=True)
+        return UNREADABLE_RUN_NOTE, request
+    # The ceiling counts bytes, and one character can be four of them; a
+    # character cut in half at the start is dropped.
+    tail = text[-MAX_JOB_LOG_BYTES:].encode("utf-8")[-MAX_JOB_LOG_BYTES:]
+    return tail.decode("utf-8", errors="ignore"), request
 
 
 def mount_diagnostics(
