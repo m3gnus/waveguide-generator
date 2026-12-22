@@ -14,6 +14,7 @@ from server.cadlink.intake.show_requests import read_show_requests, publish_show
 from server.cadlink.ipc import ipc_folder
 from server.contracts.wglink_protocol import SHOW_REQUEST_CAPABILITY, SHOW_REQUEST_EVENT, SHOW_REQUESTS_DIRECTORY
 from server.jobs.runtime.events import EventBroker
+from server.tests._symlinks import requires_symlinks
 
 
 def pointer(tmp_path, **overrides):
@@ -54,12 +55,14 @@ def test_invalid_pointers_never_publish(tmp_path, overrides):
     assert not read_show_requests(tmp_path)
 
 
+@requires_symlinks
 def test_symlink_is_not_followed(tmp_path):
     path, _ = pointer(tmp_path)
     outside = tmp_path / "outside.json"
     path.rename(outside)
     path.symlink_to(outside)
     assert read_show_requests(tmp_path) == []
+    assert not path.is_symlink()
     assert outside.exists()
 
 

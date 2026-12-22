@@ -28,6 +28,7 @@ from server.cadlink.fusion.fusion_delivery import capabilities
 from server.cadlink.intake.solve_command import collect_solve_deliveries
 from server.cadlink.store import CadLinkStore
 from server.exports.cad_handoff import publish_fusion_handoff
+from server.tests._symlinks import requires_symlinks
 
 
 CAPABILITIES = "wg-capabilities.json"
@@ -397,6 +398,7 @@ def test_startup_removes_unstarted_pull_requests_an_earlier_wg_left(
     assert claim.exists()
 
 
+@requires_symlinks
 def test_startup_never_follows_a_linked_pull_request_folder(
     data_dir: Path, workspace: Path, tmp_path: Path
 ) -> None:
