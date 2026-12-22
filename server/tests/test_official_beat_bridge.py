@@ -977,14 +977,19 @@ def test_explicit_solve_proves_only_selected_backend(runtime, monkeypatch, backe
     assert observed == list(readiness.BACKENDS)
 
 
-@pytest.mark.parametrize("phase", ["get_worker", "acquire", "ensure_started", "submit"])
-@pytest.mark.parametrize("error_name", ["discovery", "record", "host", "os"])
+@pytest.mark.parametrize(("error_name", "phase"), [
+    *((error_name, phase) for error_name in ("discovery", "record", "host", "os")
+      for phase in ("get_worker", "acquire", "ensure_started", "submit")),
+    # A plain error is a launch failure only while the worker is being launched.
+    ("value", "get_worker"), ("runtime", "get_worker"),
+])
 def test_prelease_runtime_failure_revokes_proof(runtime, monkeypatch, phase, error_name):
     from server.solver.beat_runtime import discovery, warm_cache
     from server.solver.beat_runtime.client import HostError
 
     error_type = {"discovery": discovery.JuliaDiscoveryError, "record": registry.RecordRefused,
-                  "host": HostError, "os": OSError}[error_name]
+                  "host": HostError, "os": OSError,
+                  "value": ValueError, "runtime": RuntimeError}[error_name]
     def fail(*a, **kw):
         raise error_type("runtime launch failed")
     if phase == "get_worker":
@@ -997,19 +1002,6 @@ def test_prelease_runtime_failure_revokes_proof(runtime, monkeypatch, phase, err
             monkeypatch.setattr(managed.worker, phase, fail)
     before = warm_cache.generation()
     with pytest.raises(bridge.OfficialBeatUnavailable, match="runtime launch failed"):
-        beat.solve_beat_from_msh_text(MESH.read_text(), _context(), backend="cpu")
-    assert warm_cache.generation() > before
-
-
-@pytest.mark.parametrize("error_type", [ValueError, RuntimeError])
-def test_plain_host_launch_errors_are_unavailable_and_revoke_proof(runtime, monkeypatch, error_type):
-    from server.solver.beat_runtime import warm_cache
-
-    def fail(*a, **kw):
-        raise error_type("host launch failed")
-    monkeypatch.setattr(runtime.manager, "get_worker", fail)
-    before = warm_cache.generation()
-    with pytest.raises(bridge.OfficialBeatUnavailable, match="host launch failed"):
         beat.solve_beat_from_msh_text(MESH.read_text(), _context(), backend="cpu")
     assert warm_cache.generation() > before
 

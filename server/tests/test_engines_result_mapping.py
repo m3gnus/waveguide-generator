@@ -566,13 +566,16 @@ def test_coupled_infinite_baffle_frame_uses_the_aperture_centroid() -> None:
 def test_a_mesh_without_a_source_tag_keeps_the_native_inference() -> None:
     """No source cap means no frame to supply; the backend still gets a config."""
 
-    from server.solver.result_mapping import observation_config
+    from server.solver.result_mapping import native_observation_frame, observation_config
 
     class NativeObservationConfig:
         def __init__(self, *, custom_points: dict[str, object] | None = None, **_: object) -> None:
             self.custom_points = custom_points
 
-    sourceless = _cabinet_msh(back_z=-0.28).replace("1 2 2 2 2 1 2 3", "1 2 2 1 1 1 2 3")
+    tagged = _cabinet_msh(back_z=-0.28)
+    sourceless = tagged.replace("1 2 2 2 2 1 2 3", "1 2 2 1 1 1 2 3")
+    assert sourceless != tagged
+    assert native_observation_frame(_context(), sourceless, SimpleNamespace) is None
     native = observation_config(
         _context(),
         NativeObservationConfig,

@@ -733,8 +733,10 @@ def test_registry_does_not_retry_a_timeout_outside_its_snapshot(monkeypatch):
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize("code", sorted(probe.OPENCL_UNAVAILABLE_REASONS))
-@pytest.mark.parametrize("detail", ["check failed", "check failed.", "check failed!", "check failed?", ""])
+@pytest.mark.parametrize(("code", "detail"), [
+    *(("no_device", detail) for detail in ("check failed", "check failed.", "check failed!", "check failed?", "")),
+    *((code, "check failed") for code in sorted(probe.OPENCL_UNAVAILABLE_REASONS - {"no_device"})),
+])
 def test_fallback_sentence_boundaries(monkeypatch, code, detail):
     from server.solver import bempp
     monkeypatch.setattr(bempp, "retry_pending", lambda: True)

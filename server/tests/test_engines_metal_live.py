@@ -21,6 +21,17 @@ if _pytest_config is not None:
     _pytest_config.addinivalue_line("markers", "live: real native solver qualification")
 
 
+def _assert_every_frequency_solved(results) -> None:
+    """Both frequencies of the small qualification solve, with nothing missing."""
+    assert results["metadata"]["partial_success"] is False
+    spl = results["spl_on_axis"]["spl"]
+    impedance = results["impedance"]
+    for values in (spl, impedance["real"], impedance["imaginary"]):
+        assert len(values) == 2
+        assert all(value is not None and math.isfinite(value) for value in values), values
+    assert all(abs(value) < 200.0 for value in spl)
+
+
 @pytest.mark.live
 @pytest.mark.real_runtime
 @pytest.mark.skipif(
@@ -81,9 +92,7 @@ def test_tiny_osse_freestanding_metal_full_pipeline(tmp_path: Path) -> None:
         # acceleration drive) legitimately lands near 0 dB absolute SPL at 1 m
         # (overseer-measured [-0.28, 8.10] dB on 2026-08-03), so assert
         # finiteness and sane magnitude rather than a loudspeaker-scale window.
-        assert all(value is None or (math.isfinite(value) and abs(value) < 200.0) for value in results["spl_on_axis"]["spl"])
-        assert any(value is not None for value in results["spl_on_axis"]["spl"])
-        assert all(value is None or math.isfinite(value) for value in results["impedance"]["real"])
+        _assert_every_frequency_solved(results)
         assert results["metadata"]["solver_backend"] == "metal"
         assert results["metadata"]["solver_mode"] == "full_3d"
         assert results["metadata"]["solve_path"] == "full-3d"
