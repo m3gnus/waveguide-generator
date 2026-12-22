@@ -16,6 +16,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from hornlab_mesher.errors import UserRefusal
+from hornlab_mesher.mesher import MesherError
+
 from server.cadlink.intake import design_assembly
 from server.cadlink.intake.design_assembly import (
     AssemblyBuildFence,
@@ -30,6 +33,7 @@ from server.jobs.store import JobStore
 from server.mesh.builder import AssemblyRefusal, _build_sync
 from server.mesh.file_import import mesh_text, parse_file_mesh, prepare_file_mesh
 from server.mesh.prepared_gc import collect_prepared_meshes
+from server.preview.errors import user_error_message
 from server.mesh.prepared_record import check_prepared_record, seal_prepared_record, solve_model_sha256
 
 UID = "wgu_01JABCDEFGHJKMNPQRSTVWXYZ0"
@@ -366,8 +370,16 @@ def test_unsupported_assemblies_are_refused_precisely(store, tmp_path, dump, mes
 
 
 def test_an_overlapping_woofer_is_refused_by_the_design_mesher(store, tmp_path):
-    with pytest.raises(Exception, match="clearance|overlap|mouth"):
+    with pytest.raises(MesherError) as refused:
         compile_(store, tmp_path, design(assembly=assembly(woofer(gap=0))))
+    # The build failure carries the refusal across the mesher's process.
+    refusal = refused.value.user_refusal
+    assert isinstance(refusal, UserRefusal)
+    assert refusal.field == "Enclosure and placement"
+    assert user_error_message(refused.value) == (
+        "A woofer opening is too close to the horn mouth or baffle edge. "
+        "Move the woofer or increase the enclosure margins to leave at least 0.1 mm clearance."
+    )
     assert store.list_model_ingests(design_model_id(UID)) == []
 
 

@@ -443,11 +443,17 @@ def test_wired_submission_selects_by_coupled_capability(engine, available, metal
     )
     if available and engine in {"auto", "beat-cpu", "beat-metal"}:
         resolved = asyncio.run(resolve_imported_submission(validated, registry, request_refusal=None))
-        assert resolved.engine_name in {"beat-cpu", "beat-metal"}
+        expected = "beat-metal" if engine == "auto" else engine
+        plan = resolved.symmetry_metadata["solver_plan"]
+        assert (plan["requested"], plan["engine"]) == (engine, expected)
+        assert (resolved.engine_name, resolved.request.options.engine) == (expected, expected)
         assert resolved.request.geometry.wiring_groups == validated.geometry.wiring_groups
     elif metal_couples and engine == "metal":
         resolved = asyncio.run(resolve_imported_submission(validated, registry, request_refusal=None))
-        assert resolved.engine_name == "metal"
+        plan = resolved.symmetry_metadata["solver_plan"]
+        assert (plan["requested"], plan["engine"]) == ("metal", "metal")
+        assert (resolved.engine_name, resolved.request.options.engine) == ("metal", "metal")
+        assert resolved.request.geometry.wiring_groups == validated.geometry.wiring_groups
     else:
         # Metal-BEM is named only where this host declares its coupled drivers.
         need = "BEAT CPU, BEAT Metal or Metal-BEM;" if metal_couples else "BEAT CPU or BEAT Metal;"

@@ -121,6 +121,8 @@ def test_assembly_jobs_are_created_through_the_model_solve_for_each_engine(compi
             assert len(set(jobs)) == 4
             for job_id, (engine, drivers) in zip(jobs, presses):
                 row = await asyncio.to_thread(runtime.store.get_job_row, job_id)
+                plan = row["task_metadata"]["solver_plan"]
+                assert (row["config_json"]["options"]["engine"], plan["requested"], plan["engine"]) == (engine,) * 3
                 geometry = row["config_json"]["geometry"]
                 assert geometry["required_features"] == ["wg-design-assembly-v1"]
                 assert row["task_metadata"]["imported_geometry"]["model_id"] == model_id
@@ -300,13 +302,16 @@ def test_drivers_on_an_engine_without_coupling_are_refused_with_the_reason(compi
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize(("change", "status", "code"), [
-    (lambda setup: setup["geometry"].update(required_features=[]), 422, None),
+@pytest.mark.parametrize(("change", "code", "reason"), [
+    (lambda setup: setup["geometry"].update(required_features=[]),
+     "native_source_contract", "negotiates exactly its compiled record's feature"),
     (lambda setup: setup["geometry"]["combine"]["channels"].update(
-        {next(iter(setup["geometry"]["combine"]["channels"])): {"gain": {"mode": "max"}}}), 422, None),
-    (lambda setup: setup["geometry"]["drive_channels"].pop(), 422, "native_source_contract"),
+        {next(iter(setup["geometry"]["combine"]["channels"])): {"gain": {"mode": "max"}}}),
+     "setup_refused", "maximum-output gain is not available with coupled exterior drivers"),
+    (lambda setup: setup["geometry"]["drive_channels"].pop(),
+     "native_source_contract", "channels must match the compiled radiator excitations"),
 ])
-def test_an_assembly_setup_is_held_to_its_record(compiled_app, change, status, code):
+def test_an_assembly_setup_is_held_to_its_record(compiled_app, change, code, reason):
     app, runtime, _store = compiled_app
 
     async def scenario():
@@ -314,14 +319,15 @@ def test_an_assembly_setup_is_held_to_its_record(compiled_app, change, status, c
             compiled = await call(app, "POST", "/api/models/assembly/compile", compile_body())
             record = compiled["prepared"]
             setup = setup_for(record, engine="beat-cpu", drivers=True)
-            if code == "native_source_contract":
+            if reason.startswith("channels"):
                 setup["geometry"].pop("combine")
                 setup["geometry"]["driver_groups"] = None
             change(setup)
             refused = await call(app, "POST", f"/api/models/{compiled['model']['model_id']}/solve", {
-                "prepared_id": record["ingest_id"], "client_request_id": "press-x", "setup": setup}, expected=status)
-            if code is not None:
-                assert refused["error"]["code"] == code
+                "prepared_id": record["ingest_id"], "client_request_id": "press-x", "setup": setup}, expected=422)
+            assert refused["error"]["code"] == code
+            assert reason in refused["error"]["message"]
+            assert runtime.store.list_jobs() == ([], 0)
         finally:
             await runtime.shutdown()
     asyncio.run(scenario())
@@ -401,6 +407,42 @@ def test_compile_omits_only_a_mesh_the_client_already_holds(compiled_app, monkey
         finally:
             await runtime.shutdown()
 
+    asyncio.run(scenario())
+
+
+def test_a_compiled_assembly_with_a_damaged_mesh_is_built_again(compiled_app):
+    from pathlib import Path
+
+    from server.mesh.artifact import mesh_text_sha256
+
+    app, runtime, store = compiled_app
+
+    async def scenario():
+        try:
+            first = (await call(app, "POST", "/api/models/assembly/compile", compile_body()))["prepared"]
+            retained = json.loads(store.get_ingest(first["ingest_id"])["record_json"])
+            path = Path(retained["mesh_store_path"])
+            damaged = bytearray(path.read_bytes())
+            digit = damaged.rindex(b"1")
+            damaged[digit:digit + 1] = b"2"
+            path.write_bytes(damaged)
+
+            # The design is the same and the client says it holds the old mesh.
+            again = {**compile_body(2), "known_prepared_id": first["ingest_id"]}
+            rebuilt = await call(app, "POST", "/api/models/assembly/compile", again)
+            assert not rebuilt["reused"]
+            prepared = rebuilt["prepared"]
+            assert prepared["ingest_id"] != first["ingest_id"]
+            record = json.loads(store.get_ingest(prepared["ingest_id"])["record_json"])
+            assert mesh_text_sha256(prepared["msh_text"]) == record["mesh_content_sha256"]
+            assert prepared["msh_text"] == first["msh_text"]
+            model = await call(app, "GET", f"/api/models/{rebuilt['model']['model_id']}")
+            assert model["latest_prepared"]["ingest_id"] == prepared["ingest_id"]
+
+            third = await call(app, "POST", "/api/models/assembly/compile", compile_body(3))
+            assert third["reused"] and third["prepared"]["ingest_id"] == prepared["ingest_id"]
+        finally:
+            await runtime.shutdown()
     asyncio.run(scenario())
 
 
