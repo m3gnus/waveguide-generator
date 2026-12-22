@@ -1449,12 +1449,35 @@ def test_rating_after_terminal_transition_exempts_mesh_from_retention(
 
 
 def test_snapshot_cursor_and_rows_are_from_one_store_view(tmp_path: Path) -> None:
-    store = JobStore(tmp_path / "jobs.db")
-    store.initialize()
-    store.create_job(_job("snapshot"), initial_event=("queued", {}))
-    rows, cursor = store.snapshot_jobs()
-    assert cursor == 1
-    assert [row["id"] for row in rows] == ["snapshot"]
+    reader = JobStore(tmp_path / "jobs.db")
+    reader.initialize()
+    writer = JobStore(tmp_path / "jobs.db")
+    writer.initialize()
+    writer.create_job(_job("before"), initial_event=("queued", {}))
+    read_cursor = reader._event_cursor
+    interrupted = []
+
+    def cursor_then_commit(conn: sqlite3.Connection) -> int:
+        # Another connection commits between the snapshot's two queries, once.
+        cursor = read_cursor(conn)
+        if not interrupted:
+            interrupted.append(cursor)
+            writer.create_job(_job("between"), initial_event=("queued", {}))
+        return cursor
+
+    reader._event_cursor = cursor_then_commit  # type: ignore[method-assign]
+    try:
+        rows, cursor = reader.snapshot_jobs()
+        assert interrupted == [1]
+        assert cursor == 1
+        assert [row["id"] for row in rows] == ["before"]
+
+        rows, cursor = reader.snapshot_jobs()
+        assert cursor == 2
+        assert {row["id"] for row in rows} == {"before", "between"}
+    finally:
+        reader.close()
+        writer.close()
 
 
 def test_default_off_adaptive_option_replays_a_stored_pre_change_submission_hash(tmp_path):

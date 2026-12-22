@@ -3,11 +3,14 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping
 from datetime import datetime
+import json
 from pathlib import Path
 import threading
 from typing import Any
 
-from server.jobs.events import CLOSE_UNSUPPORTED_VERSION, JobsProtocol
+import pytest
+
+from server.jobs.events import CLOSE_TOO_LARGE, CLOSE_UNSUPPORTED_VERSION, JobsProtocol
 from server.jobs.runtime import JobRuntime
 from server.jobs.store import JobStore
 
@@ -161,21 +164,121 @@ def test_protocol_builds_snapshot_off_the_event_loop(tmp_path: Path) -> None:
 
 
 def test_resume_replays_retained_events_or_returns_fresh_snapshot(tmp_path: Path) -> None:
-    store = JobStore(tmp_path / "jobs.db", event_retention=2)
-    store.initialize()
-    store.create_job(_job("resume"), initial_event=("queued", {}))
-    for progress in (0.1, 0.2, 0.3):
-        store.update_job_with_event(
-            "resume", {"progress": progress}, "progress", {"progress": progress}
+    async def scenario() -> None:
+        store = JobStore(tmp_path / "jobs.db", event_retention=2)
+        store.initialize()
+        store.create_job(_job("resume"), initial_event=("queued", {}))
+        for progress in (0.1, 0.2, 0.3):
+            store.update_job_with_event(
+                "resume", {"progress": progress}, "progress", {"progress": progress}
+            )
+        runtime = JobRuntime(store)
+        runtime._started = True
+        protocol = JobsProtocol(runtime, epoch=3)
+
+        def resume(cursor: int) -> dict[str, Any]:
+            return {"v": 1, "kind": "resume", "epoch": 3, "cursor": cursor}
+
+        retained = FakeTransport()
+        assert await protocol._handle_message(retained, resume(2)) == (True, 4)
+        assert [message["kind"] for message in retained.json] == ["event", "event"]
+        assert [message["cursor"] for message in retained.json] == [3, 4]
+        assert [message["epoch"] for message in retained.json] == [3, 3]
+
+        # Event 2 is no longer retained, so a replay from 1 would have a hole.
+        stale = FakeTransport()
+        assert await protocol._handle_message(stale, resume(1)) == (True, 4)
+        [snapshot] = stale.json
+        assert snapshot["kind"] == "snapshot"
+        assert snapshot["cursor"] == 4
+        assert snapshot["epoch"] == 3
+        assert [(job["id"], job["progress"]) for job in snapshot["jobs"]] == [("resume", 0.3)]
+        assert retained.closes == stale.closes == []
+
+    asyncio.run(scenario())
+
+
+def test_an_event_already_replayed_is_not_delivered_again_live(tmp_path: Path) -> None:
+    """A resume can overtake the publish of an event that is already stored."""
+
+    async def scenario() -> None:
+        store = JobStore(tmp_path / "jobs.db")
+        store.initialize()
+        store.create_job(_job("one"), initial_event=("queued", {}))
+        runtime = JobRuntime(store)
+        runtime._started = True
+        transport = FakeTransport()
+        protocol = JobsProtocol(runtime, epoch=11, heartbeat_seconds=30)
+        task = asyncio.create_task(protocol.run(transport))
+        try:
+            await _wait_until(lambda: len(transport.json) >= 2)
+            assert transport.json[1]["cursor"] == 1
+
+            _, replayed = store.update_job_with_event("one", {"progress": 0.5}, "progress", {})
+            await transport.incoming.put({"v": 1, "kind": "resume", "epoch": 11, "cursor": 1})
+            await _wait_until(lambda: len(transport.json) >= 3)
+
+            notice = {"v": 1, "kind": "cadAddinStatusChanged"}
+            _, newer = store.update_job_with_event("one", {"progress": 0.6}, "progress", {})
+            for event in (replayed, notice, newer):
+                runtime.events.publish(event)
+            await _wait_until(lambda: transport.json[-1].get("cursor") == 3)
+            assert [(m["kind"], m.get("cursor")) for m in transport.json[2:]] == [
+                ("event", 2), ("cadAddinStatusChanged", None), ("event", 3),
+            ]
+        finally:
+            await transport.incoming.put(None)
+            await task
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("encode", [str, str.encode], ids=["text", "bytes"])
+def test_the_frame_limit_counts_utf8_bytes(encode, tmp_path: Path) -> None:
+    """A frame of exactly the limit is served; one byte more closes the socket."""
+
+    def frame(note: str) -> str:
+        return json.dumps(
+            {"v": 1, "kind": "resume", "epoch": 7, "cursor": 0, "note": note}, ensure_ascii=False
         )
-    runtime = JobRuntime(store)
-    runtime._started = True
-    protocol = JobsProtocol(runtime, epoch=3)
-    retained = protocol.resume_payload(2)
-    assert [event["cursor"] for event in retained] == [3, 4]
-    stale = protocol.resume_payload(1)
-    assert stale["kind"] == "snapshot"
-    assert stale["cursor"] == 4
+
+    async def scenario() -> None:
+        store = JobStore(tmp_path / "jobs.db")
+        store.initialize()
+        store.create_job(_job("one"), initial_event=("queued", {}))
+        runtime = JobRuntime(store)
+        runtime._started = True
+        text = frame("höger µ 日本 🎺")
+        limit = len(text.encode("utf-8"))
+        assert limit > len(text) + 1  # characters and bytes give different answers
+        protocol = JobsProtocol(runtime, epoch=7, max_message_bytes=limit)
+
+        served = FakeTransport()
+        assert await protocol._handle_message(served, encode(text)) == (True, 1)
+        assert [message["cursor"] for message in served.json] == [1]
+        assert served.closes == []
+
+        refused = FakeTransport()
+        assert await protocol._handle_message(refused, encode(frame("höger µ 日本 🎺x"))) == (False, None)
+        assert refused.closes == [CLOSE_TOO_LARGE]
+        assert refused.json == []
+
+    asyncio.run(scenario())
+
+
+def test_invalid_utf8_closes_4400(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        store = JobStore(tmp_path / "jobs.db")
+        store.initialize()
+        runtime = JobRuntime(store)
+        runtime._started = True
+        transport = FakeTransport()
+        frame = b'{"v":1,"kind":"resume","epoch":7,"cursor":0,"note":"\xff"}'
+        assert await JobsProtocol(runtime, epoch=7)._handle_message(transport, frame) == (False, None)
+        assert transport.closes == [CLOSE_UNSUPPORTED_VERSION]
+        assert transport.json == []
+
+    asyncio.run(scenario())
 
 
 def test_unknown_protocol_major_closes_4400(tmp_path: Path) -> None:
@@ -213,78 +316,19 @@ def test_log_event_chunks_are_bounded(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
-def test_protocol_forwards_a_cad_operation_update_without_a_cursor(tmp_path: Path) -> None:
-    """A CAD operation's new state is ephemeral on this channel.
-
-    It is stored before it is published (cadlink.db), so a client that misses
-    it reads GET /api/cadlink/operations; the jobs cursor is not involved.
-    """
-
-    async def scenario() -> None:
-        store = JobStore(tmp_path / "jobs.db")
-        store.initialize()
-        runtime = JobRuntime(store)
-        runtime._started = True
-        transport = FakeTransport()
-        protocol = JobsProtocol(runtime, epoch=5, heartbeat_seconds=1)
-        task = asyncio.create_task(protocol.run(transport))
-        await _wait_until(lambda: len(transport.json) >= 2)
-
-        runtime.events.publish(
-            {"v": 1, "kind": "cadOperation", "operation": {"operationId": "cmd-1", "stage": "ready"}}
-        )
-        await _wait_until(lambda: len(transport.json) >= 3)
-
-        assert transport.json[2] == {
-            "v": 1,
-            "kind": "cadOperation",
-            "operation": {"operationId": "cmd-1", "stage": "ready"},
-            "epoch": 5,
-        }
-        await transport.incoming.put(None)
-        await task
-
-    asyncio.run(scenario())
-
-
-def test_protocol_forwards_cad_viewport_readiness_without_a_cursor(tmp_path: Path) -> None:
-    async def scenario() -> None:
-        store = JobStore(tmp_path / "jobs.db")
-        store.initialize()
-        runtime = JobRuntime(store)
-        runtime._started = True
-        transport = FakeTransport()
-        protocol = JobsProtocol(runtime, epoch=6, heartbeat_seconds=1)
-        task = asyncio.create_task(protocol.run(transport))
-        await _wait_until(lambda: len(transport.json) >= 2)
-
-        runtime.events.publish(
-            {"v": 1, "kind": "cadViewportReady", "ingestId": "wgi_1"}
-        )
-        await _wait_until(lambda: len(transport.json) >= 3)
-
-        assert transport.json[2] == {
-            "v": 1,
-            "kind": "cadViewportReady",
-            "ingestId": "wgi_1",
-            "epoch": 6,
-        }
-        await transport.incoming.put(None)
-        await task
-
-    asyncio.run(scenario())
-
-
 def test_protocol_forwards_every_cursorless_cad_notice_and_keeps_the_connection(
     tmp_path: Path,
 ) -> None:
-    """Delivery status, add-in changes and inbox refusals carry no cursor either.
+    """CAD notices are ephemeral on this channel: none carries a jobs cursor.
 
-    Each one used to raise ``KeyError: 'cursor'`` in the handler, which closed
+    Each is stored before it is published, or has its own HTTP recovery, so the
+    jobs cursor is not involved. The last three used to raise ``KeyError: 'cursor'`` in the handler, which closed
     the page's jobs connection and lost whatever was queued behind it.
     """
 
     notices = [
+        {"v": 1, "kind": "cadOperation", "operation": {"operationId": "cmd-1", "stage": "ready"}},
+        {"v": 1, "kind": "cadViewportReady", "ingestId": "wgi_1"},
         {"v": 1, "kind": "cadDeliveryStatus", "status": {"consumer": "running"}},
         {"v": 1, "kind": "cadAddinStatusChanged"},
         {"v": 1, "kind": "cadInboxRefusal", "refusal": {"code": "x", "message": "no"}},
@@ -305,12 +349,12 @@ def test_protocol_forwards_every_cursorless_cad_notice_and_keeps_the_connection(
         event = store.create_job(_job("job-after"), initial_event=("queued", {}))
         assert event is not None
         runtime.events.publish(event)
-        await _wait_until(lambda: len(transport.json) >= 6)
+        await _wait_until(lambda: len(transport.json) >= 8)
 
         assert not task.done()
-        assert transport.json[2:5] == [{**notice, "epoch": 7} for notice in notices]
-        assert transport.json[5]["kind"] == "event"
-        assert transport.json[5]["jobId"] == "job-after"
+        assert transport.json[2:7] == [{**notice, "epoch": 7} for notice in notices]
+        assert transport.json[7]["kind"] == "event"
+        assert transport.json[7]["jobId"] == "job-after"
         await transport.incoming.put(None)
         await task
 

@@ -1999,6 +1999,8 @@ def test_no_queued_job_starts_once_a_stop_has_begun(tmp_path: Path) -> None:
             await runtime.submit(_bare_request(engine="bempp"))
             assert await asyncio.to_thread(first_started.wait, 5.0)
             queued_id = await runtime.submit(_bare_request(engine="bempp"))
+            scheduler = runtime._scheduler_task
+            assert scheduler is not None
 
             # The backstop's thread, the moment the stop begins.
             await asyncio.to_thread(
@@ -2006,9 +2008,10 @@ def test_no_queued_job_starts_once_a_stop_has_begun(tmp_path: Path) -> None:
             )
             # The running job finishes during the drain; nothing may take its place.
             release.set()
-            deadline = time.monotonic() + 3.0
-            while len(solves_started) < 2 and time.monotonic() < deadline:
-                await asyncio.sleep(0.05)
+            # Only this task starts jobs. Once it has ended without a successor,
+            # nothing is left that could start the queued one.
+            await asyncio.wait_for(scheduler, 30.0)
+            assert runtime._scheduler_task is None, "a new scheduler was started"
             status = str(runtime.store.get_job_row(queued_id)["status"])
             return len(solves_started), status
         finally:
