@@ -214,7 +214,9 @@ describe('openingSearchKind', () => {
 
 describe('locale', () => {
   it('formats counts through the runtime locale, not a fixed separator', () => {
-    const spy = vi.spyOn(Number.prototype, 'toLocaleString').mockImplementation(function (this: number) { return `<${Number(this)}>`; });
+    const spy = vi.spyOn(Number.prototype, 'toLocaleString').mockImplementation(function (this: number, locales?: unknown) {
+      return locales === undefined ? `<${Number(this)}>` : `fixed ${String(locales)}`;
+    });
     try {
       expect(driverCountText(1045, 'lf')).toBe('<1045> cone drivers');
       expect(driverLibraryHoldingText(SHIPPED)).toBe('The library has <1046> drivers — <1045> cone and <1> compression.');

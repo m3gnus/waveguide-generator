@@ -293,8 +293,12 @@ describe('frameToScene', () => {
 
   it('bounds edge extraction before allocating per-edge storage', () => {
     const sceneSurface = frameToScene(fixture()).surfaces[0];
-    sceneSurface.indices = new Uint32Array((MAX_EDGE_TRIANGLES + 1) * 3);
-    expect(surfaceBoundaryPositions(sceneSurface)).toHaveLength(0);
+    expect(surfaceBoundaryPositions(sceneSurface).length).toBeGreaterThan(0);
+    const oversized = new Uint32Array((MAX_EDGE_TRIANGLES + 1) * 3);
+    oversized.set([0, 1, 2]);
+    // Reading one coordinate is already too late to have refused.
+    const positions = new Proxy(new Float32Array(9), { get: () => { throw new Error('read the mesh before refusing it'); } });
+    expect(surfaceBoundaryPositions({ ...sceneSurface, indices: oversized, positions })).toHaveLength(0);
   });
 
   it('keeps over-cap fill geometry and marks edge mode unavailable', () => {

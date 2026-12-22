@@ -113,10 +113,15 @@ describe('simulation type gating', () => {
   /* An ATH .cfg with `ABEC.SimType = 1`, or a .wg file authored on a Mac,
    * arrives already set to a value this host cannot solve. Removing the option
    * would leave the select blank and the design unfixable. */
-  it('keeps a selected BEMPP infinite baffle supported', () => {
-    expect(labels('simulation.sim_type', 'infinite-baffle', engine('bempp', true))).toEqual(['Free-standing', 'Infinite baffle']);
-    expect(fieldUnsupportedFeature(field('simulation.sim_type'), 'infinite-baffle', engine('bempp', true)))
-      .toBeUndefined();
+  it('keeps an infinite baffle the host cannot solve selectable, and names what is missing', () => {
+    const limited = { ...engine('bempp', true), mountings: ['free-standing'] };
+    const baffle = (held: string) => fieldOptionsForBackend(field('simulation.sim_type'), held, limited, undefined, [limited])
+      .find(option => option.label === 'Infinite baffle');
+    expect(baffle('infinite-baffle')).toBeDefined();
+    expect(baffle('infinite-baffle')!.unavailableReason).toBeUndefined();
+    expect(fieldUnsupportedFeature(field('simulation.sim_type'), 'infinite-baffle', limited)).toBe('infinite-baffle');
+    // Once another value is chosen, it cannot be chosen again here.
+    expect(baffle('freestanding')!.unavailableReason).toEqual(expect.any(String));
   });
 });
 

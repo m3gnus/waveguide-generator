@@ -294,6 +294,10 @@ describe('NumberField', () => {
       pointer('pointermove', 100, 80);
       flushFrame();
       pointer(ending, 100, 80);
+      // The gesture is over: moving on without a new press changes nothing.
+      pointer('pointermove', 180, 80);
+      flushFrame();
+      expect(host.querySelector('.scrub-tip')).toBeNull();
       const input = host.querySelector('input')!;
       act(() => input.focus());
       act(() => input.blur());

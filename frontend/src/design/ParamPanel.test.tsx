@@ -3091,6 +3091,13 @@ describe('ParamPanel inventory UX', () => {
     expect(hint()?.textContent).toBe('λ/6 at 20 kHz ≈ 2.86 mm');
     expect(hint()?.classList.contains('warning')).toBe(true);
 
+    // The printed limit itself is fine enough; the next step up is not.
+    act(() => useDesignStore.getState().updateValue('mesh.mouth_resolution', 2.86));
+    expect(hint()?.classList.contains('warning')).toBe(false);
+    act(() => useDesignStore.getState().updateValue('mesh.mouth_resolution', 2.87));
+    expect(hint()?.classList.contains('warning')).toBe(true);
+    act(() => useDesignStore.getState().updateValue('mesh.mouth_resolution', 3.2));
+
     // An explicit list replaces the design's range, so the mesh has to answer to
     // the list instead.
     act(() => {

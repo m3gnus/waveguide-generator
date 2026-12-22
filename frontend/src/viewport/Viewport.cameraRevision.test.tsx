@@ -126,6 +126,37 @@ describe('Viewport camera revision policy', () => {
     expect(latestNonce()).toBe(0);
   });
 
+  it('aims again when another axis is chosen for the same CAD mesh', () => {
+    const ingestId = 'camera-axis';
+    const choose = (axis: '-y' | '+z') => useCadSolverFrameStore.setState({ frames: {
+      [ingestId]: {
+        ingestId, status: 'ready', linked: false, axis, picked: true, changedFrom: null, error: null,
+        frame: { axes: (['-y', '+z'] as const).map(item => ({ axis: item, previewFromRecord: frameFixture.axes[item], allowed: true })) },
+      },
+    } as never });
+    act(() => {
+      choose('-y');
+      useCadReturnStore.setState({ ingestRecord: { ingest_id: ingestId } as never });
+      importedMeshStore.setCad({
+        source: 'cad', ingestId, name: 'CAD', artifactToken: ingestId,
+        scene: frameToScene(frame), triangleCount: 1, solvedTriangleCount: 1, physicalGroupCount: 1,
+      } as never);
+      workspaceModeStore.setMode('cad');
+    });
+    expect(latestRequest()).toMatchObject({ direction: [0, -1, 0], up: [0, 0, 1] });
+    const first = latestNonce();
+    const shown = importedMeshStore.getSnapshot();
+
+    act(() => choose('+z'));
+    expect(latestRequest()).toMatchObject({ direction: [0, 0, 1], up: [0, 1, 0] });
+    expect(latestNonce()).toBeGreaterThan(first);
+    expect(importedMeshStore.getSnapshot()).toBe(shown);
+
+    const second = latestNonce();
+    act(() => choose('+z'));
+    expect(latestNonce()).toBe(second);
+  });
+
   it('restores the parametric front after a CAD aim and re-aims on return to CAD', () => {
     const ingestId = 'camera-transition';
     const matrix = frameFixture.axes['-y'];

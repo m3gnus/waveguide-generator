@@ -223,22 +223,25 @@ describe('SketchCanvas with real slvs', () => {
     await key('Escape');
     expect(host.querySelector('[aria-label="Dimension measurement"]')).toBeNull();
   });
-  it('keeps the canvas offset and flow siblings unchanged when dimensioning starts', async () => {
-    const style = document.createElement('style');
-    style.textContent = new TextDecoder().decode(readFileSync('src/sketch/sketchCanvas.css'));
-    document.head.append(style);
-    try {
-      await mount();
-      const surface = host.querySelector<HTMLElement>('.sketch-surface')!;
-      const siblings = [...surface.parentElement!.children];
-      const offset = svg().getBoundingClientRect().top;
-      await act(async () => button('Dimension (D)').click());
-      expect(host.querySelector('.sketch-dimension-context')).toBeNull();
-      expect([...surface.parentElement!.children]).toEqual(siblings);
-      expect(svg().getBoundingClientRect().top).toBe(offset);
-      expect(button('Apply dimension')).toBeUndefined();
-      await key('Escape'); expect(svg().getBoundingClientRect().top).toBe(offset);
-    } finally { style.remove(); }
+  it('adds nothing beside the drawing surface while a dimension is started, previewed and cancelled', async () => {
+    await mount();
+    const surface = host.querySelector<HTMLElement>('.sketch-surface')!;
+    const siblings = [...surface.parentElement!.children];
+    const undisturbed = () => {
+      const now = [...surface.parentElement!.children];
+      expect(now).toHaveLength(siblings.length);
+      expect(now.every((element, index) => element === siblings[index])).toBe(true);
+      expect(button('Apply dimension value')).toBeUndefined();
+    };
+    await act(async () => button('Dimension (D)').click());
+    undisturbed();
+    await pointer(host.querySelector('[data-id="line"]')!, 'pointerdown');
+    await pointer(svg(), 'pointermove', 320, 60);
+    expect(host.querySelector('.sketch-dimension-preview')).not.toBeNull();
+    undisturbed();
+    await key('Escape');
+    expect(host.querySelector('.sketch-dimension-preview')).toBeNull();
+    undisturbed();
   });
   it('previews then places a measured dimension, selects its focused value and keeps it on Esc', async () => {
     await mount(); await act(async () => button('Dimension (D)').click());
