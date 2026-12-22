@@ -30,6 +30,10 @@ MAX_DOWNLOAD_BYTES = MAX_STEP_INPUT_BYTES
 #: One ``wgreturn.json`` manifest.
 MAX_WGRETURN_JSON_BYTES = 1 * _MIB
 
+#: Nesting of that manifest. Real ones are about 10 deep; a listing of deeper
+#: ones could be parsed but not written back out as JSON.
+MAX_WGRETURN_JSON_DEPTH = 64
+
 #: Entity records in one STEP Part 21 file.
 MAX_STEP_RECORDS = 1_000_000
 
@@ -73,6 +77,7 @@ __all__ = [
     "MAX_STEP_RECORDS",
     "MAX_STEP_RECORD_BYTES",
     "MAX_WGRETURN_JSON_BYTES",
+    "MAX_WGRETURN_JSON_DEPTH",
     "MESH_MEMORY_BYTES",
     "MESH_TIMEOUT_S",
 ]

@@ -406,6 +406,30 @@ def test_a_manifest_nested_too_deeply_is_shown_unreadable_beside_the_other_retur
     assert outcomes == {"wgreturn/good.wgreturn": "accepted", "wgreturn/deep.wgreturn": "unreadable"}
 
 
+@pytest.mark.parametrize("depth, readable", [(20, True), (300, False), (3000, False)])
+def test_the_returns_listing_survives_a_deeply_nested_manifest(store, tmp_path, depth, readable):
+    """Nesting the parser still accepts is refused by the writer of the answer."""
+    from server.cadlink.api import router as cadlink_router
+    from server.tests.test_app_batch_e import TestClient
+
+    for name, levels in (("good", 1), ("deep", depth)):
+        folder = tmp_path / "wgreturn" / f"{name}.wgreturn"
+        folder.mkdir(parents=True)
+        (folder / "wgreturn.json").write_text(
+            '{"document": {"name": "%s"}, "sources": [], "instances": [], "mesh": {"x": %s}}'
+            % (name, "[" * levels + "]" * levels))
+    app = FastAPI()
+    app.include_router(cadlink_router)
+    app.state.cadlink_store = store
+    app.state.cad_workspace = SimpleNamespace(selected_path=lambda: tmp_path)
+    response = TestClient(app).get("/api/cadlink/returns")
+    assert response.status_code == 200
+    listed = {item["name"]: item for item in response.json()["items"]}
+    assert listed["good.wgreturn"]["readable"] is True
+    assert listed["deep.wgreturn"]["readable"] is readable
+    assert readable or "Send it again from CAD" in listed["deep.wgreturn"]["reason"]
+
+
 def test_http_caches_inventory_and_hashes_across_pages_but_refreshes_changed_source(store, tmp_path, monkeypatch):
     from pathlib import Path
     import hashlib
