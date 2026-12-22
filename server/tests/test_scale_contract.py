@@ -57,8 +57,10 @@ def _stl_source_bounds(design: DesignConfig) -> np.ndarray:
 
 
 @pytest.mark.slow
-def test_scale_two_doubles_preview_step_and_stl_geometry_bounds_once() -> None:
+def test_doubling_the_scale_doubles_preview_step_and_stl_bounds_once() -> None:
+    # Both exports sample to a fixed tolerance in mm, so the small pair is the
+    # cheap one; Scale 1 stays in it as the size every other number is read at.
+    half = _design(0.5)
     unscaled = _design(1)
-    scaled = _design(2)
     for bounds in (_preview_bounds, _step_source_bounds, _stl_source_bounds):
-        np.testing.assert_allclose(bounds(scaled), bounds(unscaled) * 2, rtol=1e-8, atol=1e-10)
+        np.testing.assert_allclose(bounds(unscaled), bounds(half) * 2, rtol=1e-8, atol=1e-10)
