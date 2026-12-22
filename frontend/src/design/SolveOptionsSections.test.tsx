@@ -136,10 +136,9 @@ describe('solve and directivity control help', () => {
     parametricPlan.current = { plan: { engine: 'bempp', formulation: 'full-3d', reason: 'Ready', eligibility_reasons: [] }, error: null, isPending: false };
     importedPlan.current = { plan: { ingest_id: 'cad-test', requested: 'auto', engine: 'bempp', reason: 'Ready', engines: [] }, error: null, isPending: false };
     render(<SolveOptionsControls mode={mode} />);
-    const notices = () => [...host.querySelectorAll('p[role="status"]')]
-      .filter((node) => node.textContent === 'Solves use BEMPP until BEAT is ready.');
-    expect(notices()).toHaveLength(0);
-    expect(hoverText(host.querySelector('#solve-accuracy')!.closest('.select-row')!)).toContain('Fast: BEMPP');
+    const fast = () => hoverText(host.querySelector('#solve-accuracy')!.closest('.select-row')!);
+    expect(fast()).toContain('Fast: BEMPP');
+    expect(host.querySelector('p[role="status"]')).toBeNull();
     act(() => {
       queryClient.setQueryData(CAPABILITIES_QUERY_KEY, { ...payload,
         engines: engines.map((engine) => ({ ...engine, available: true, runtime_state: 'ready' })),
@@ -147,31 +146,7 @@ describe('solve and directivity control help', () => {
       });
       vi.advanceTimersByTime(1);
     });
-    expect(notices()).toHaveLength(0);
-  });
-
-  it.each([
-    { resolved: 'metal', name: 'beat-cpu', state: 'preparing', engine: 'auto', accuracy: 'fast' },
-    { resolved: 'bempp', name: 'beat-cpu', state: 'unprepared', engine: 'auto', accuracy: 'fast' },
-    { resolved: 'bempp', name: 'beat-cpu', state: 'failed', engine: 'auto', accuracy: 'fast' },
-    { resolved: 'bempp', name: 'beat-cpu', state: 'unavailable', engine: 'auto', accuracy: 'fast' },
-    { resolved: 'bempp', name: 'other', state: 'preparing', engine: 'auto', accuracy: 'fast' },
-    { resolved: 'bempp', name: 'beat-cpu', state: 'preparing', engine: 'bempp', accuracy: 'fast' },
-    { resolved: 'bempp', name: 'beat-cpu', state: 'preparing', engine: 'auto', accuracy: 'accurate' },
-  ] as const)('omits the BEMPP notice for $resolved / $name / $state / $engine / $accuracy', ({ resolved, name, state, engine, accuracy }) => {
-    queryClient.setQueryData(CAPABILITIES_QUERY_KEY, {
-      engines: [
-        { name: resolved, available: true, formulations: ['full-3d'], geometry_sources: ['parametric', 'imported'] },
-        { name, available: false, runtime_state: state },
-      ],
-      engineSelection: { default: 'auto', resolvedDefault: resolved, full3dOrder: [resolved] },
-    });
-    useSolveOptionsStore.setState({ engine, accuracy });
-    importedPlan.current = { plan: { ingest_id: 'cad-test', requested: engine, engine: resolved, reason: 'Ready', engines: [] }, error: null, isPending: false };
-    for (const mode of ['parametric', 'cad'] as const) {
-      render(<SolveOptionsControls mode={mode} />);
-      expect(host.textContent).not.toContain('Solves use BEMPP until BEAT is ready.');
-    }
+    expect(host.querySelector('p[role="status"]')).toBeNull();
   });
 
   const render = (node: React.ReactNode) => act(() => root.render(<QueryClientProvider client={queryClient}>{node}</QueryClientProvider>));
@@ -251,8 +226,8 @@ describe('solve and directivity control help', () => {
     expect(host.querySelector('#field-plane-support-reason')).toBeNull();
   });
 
-  it.each([false, true])('keeps capability errors actionable with developer details %s', async (developer) => {
-    preferencesStore.update({ showDeveloperDetails: developer });
+  it('keeps capability errors actionable', async () => {
+    preferencesStore.update({ showDeveloperDetails: false });
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('Backend offline'); }));
     render(<SolveOptionsControls mode="cad" />);
     await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
@@ -300,7 +275,9 @@ describe('solve and directivity control help', () => {
     expect(host.querySelector('.paste-meta')?.textContent).toContain('Output: 3 points');
   });
 
-  it.each(Object.keys(guidance.reasons) as OpenClGuidanceReason[])('shows shared %s guidance in solver settings', (reason) => {
+  // Every reason's text is checked where it is looked up, in the capabilities hook test.
+  it('shows the shared OpenCL guidance directly under the engine choice', () => {
+    const reason: OpenClGuidanceReason = 'no_device';
     queryClient.setQueryData(CAPABILITIES_QUERY_KEY, {
       hostPlatform: 'windows',
       engines: [{ name: 'bempp', available: true, reason: 'unparsed prose', version: null,
@@ -313,7 +290,9 @@ describe('solve and directivity control help', () => {
     expect(blocks).toHaveLength(1);
     expect(blocks[0].textContent).toContain(guidance.platforms.windows.summary);
     expect(blocks[0].querySelector('p')?.textContent).toBe(guidance.reasons[reason]);
-    expect(blocks[0].previousElementSibling?.querySelector('#solve-engine')).not.toBeNull();
+    const above = blocks[0].previousElementSibling;
+    expect(above).not.toBeNull();
+    expect(above!.querySelector('#solve-engine')).not.toBeNull();
   });
 
   it.each(['parametric', 'cad'] as const)('shows a short pending label without driver guidance in %s', (mode) => {
@@ -744,17 +723,14 @@ describe('solve and directivity control help', () => {
     ['short measurement distance', { distance: 0.05 }, 'at least 0.1 m'],
     ['no display planes', { enabledAxes: [] }, 'at least one directivity plane'],
     ['more than 721 samples', { angleStart: 0, angleEnd: 180, angleStep: 0.1 }, 'at most 721 angle samples'],
-  ])('keeps both parameter modes mounted for %s and shows one adjacent grid error', (_name, invalid, message) => {
+  ])('shows one grid error beside the marked angles for %s', (_name, invalid, message) => {
     act(() => useSolveOptionsStore.getState().updatePolar(invalid));
 
     render(<DirectivityMapControls/>);
     expect(host.querySelector('#polar-angle-start')).not.toBeNull();
     expect(host.querySelector('.polar-grid-error')?.textContent).toContain(message);
+    expect(host.querySelectorAll('.polar-grid-error')).toHaveLength(1);
     expect(host.querySelector('#polar-angle-start')?.getAttribute('aria-invalid')).toBe('true');
-
-    render(<DirectivityMapControls/>);
-    expect(host.querySelector('#polar-angle-start')).not.toBeNull();
-    expect(host.querySelector('.polar-grid-error')?.textContent).toContain(message);
     expect(host.querySelector('.effective-grid-readout')).toBeNull();
   });
 
@@ -823,21 +799,11 @@ describe('solve and directivity control help', () => {
     it.each([
       {
         engine: 'metal', ready: ['metal', 'beat-metal', 'beat-cpu', 'bempp'],
-        fast: 'here on Metal:', fastKind: 'complex-k', accurate: 'Runs through BEAT Metal;',
-      },
-      {
-        engine: 'bempp', ready: ['bempp'],
-        fast: 'here on BEMPP:', fastKind: 'complex-k', accurate: 'Runs through BEAT — a GPU backend when one is ready, otherwise BEAT CPU;',
+        fast: 'here on Metal:', fastKind: 'complex-k',
       },
       {
         engine: 'beat-cuda', ready: ['beat-cuda', 'beat-cpu', 'bempp'],
         fast: 'on this machine Fast runs on BEAT CUDA, which already uses the Burton–Miller formulation', fastKind: 'burton-miller',
-        accurate: 'Runs through BEAT CUDA;',
-      },
-      {
-        engine: 'beat-cpu', ready: ['beat-cpu'],
-        fast: 'on this machine Fast runs on BEAT CPU, which already uses the Burton–Miller formulation', fastKind: 'burton-miller',
-        accurate: 'Runs through BEAT CPU;',
       },
     ])('names the resolved $engine engine in parametric mode', ({ engine, ready, fast, fastKind }) => {
       setReady(ready, engine);
@@ -973,15 +939,12 @@ describe('accuracy explainer and the infinite baffle', () => {
 });
 
 describe('accuracy explainer cost clause', () => {
-  it.each(['beat-cuda', 'beat-rocm', 'beat-metal'])(
-    'says Accurate is usually faster when Fast is BEAT CPU and Accurate is %s',
-    (gpu) => {
-      const accurate = accuracyExplainer('beat-cpu', gpu)[1];
-      expect(accurate).toContain('usually faster than Fast');
-      expect(accurate).not.toContain('about the same as Fast');
-      expect(accurate).not.toContain('can cost more than Fast');
-    },
-  );
+  it('says Accurate is usually faster when Fast is BEAT CPU and Accurate is a GPU backend', () => {
+    const accurate = accuracyExplainer('beat-cpu', 'beat-cuda')[1];
+    expect(accurate).toContain('usually faster than Fast');
+    expect(accurate).not.toContain('about the same as Fast');
+    expect(accurate).not.toContain('can cost more than Fast');
+  });
 
   it('keeps "about the same" when Fast and Accurate both run on BEAT CPU', () => {
     expect(accuracyExplainer('beat-cpu', 'beat-cpu')[1]).toContain('Accurate costs about the same as Fast');

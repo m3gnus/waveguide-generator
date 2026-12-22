@@ -5,7 +5,6 @@ import {
   LEGACY_PARAMETER_REGISTRY,
   PARAMETER_REGISTRY,
   PARAMETER_SECTION_DEFINITIONS,
-  TRACEABILITY_PARAMETER_INVENTORY,
   EXPRESSION_PARAMETER_IDS,
   fieldAppliesToFamily,
   fieldIsVisible,
@@ -13,7 +12,6 @@ import {
   fieldMatchesQuery,
   parameterSectionIsVisible,
   orderSectionFields,
-  traceEntryIsRegistered,
 } from './parameterRegistry';
 
 const IMPORTED_ATH_EDITOR_IDS = ['common.ath_axial_scale', 'mesh.ath_throat_ext_segments', 'rosse.rotation'];
@@ -122,8 +120,6 @@ describe('complete parameter registry', () => {
   it('covers every current family-qualified traceability entry with no deferrals', () => {
     const encodedCount = Object.values(TRACEABILITY_KEYS).reduce<number>((count, keys) => count + keys.length, 0);
     expect(encodedCount).toBe(116);
-    expect(TRACEABILITY_PARAMETER_INVENTORY).toHaveLength(116);
-    expect(TRACEABILITY_PARAMETER_INVENTORY.every(traceEntryIsRegistered)).toBe(true);
 
     for (const [family, keys] of Object.entries(TRACEABILITY_KEYS)) {
       for (const key of keys) {

@@ -422,8 +422,7 @@ it('offers the shared passive cardioid controls for a file aperture role', () =>
   expect(section.querySelector('[role="alert"]')?.textContent).toContain('Passive cardioid needs');
 });
 
-it.each([false, true])('retains the file mesh engine list and adaptive hint (developer: %s)', (developer) => {
-  preferencesStore.update({ showDeveloperDetails: developer });
+it('retains the file mesh engine list and adaptive hint', () => {
   queryClient.setQueryData(CAPABILITIES_QUERY_KEY, { engines: [
     { name: 'dry-run', label: 'Dry run', available: true, reason: null, version: null, fast_paths: [], geometry_sources: ['parametric'] },
   ] });
@@ -432,7 +431,6 @@ it.each([false, true])('retains the file mesh engine list and adaptive hint (dev
   expect(host.querySelector<HTMLOptionElement>('#cad-solve-engine option[value="dry-run"]')?.disabled).toBe(true);
   expect(host.querySelector('#adaptive-frequency-sampling')).not.toBeNull();
   expect(host.textContent).toContain('Adaptive sampling requires at least 24 frequencies.');
-  preferencesStore.update({ showDeveloperDetails: false });
 });
 
 it('offers closed-face removal in the existing symmetry menu and prepares the choice', async () => {

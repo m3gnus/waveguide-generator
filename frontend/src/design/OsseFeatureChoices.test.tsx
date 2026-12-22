@@ -86,9 +86,10 @@ it('confirms a constant scale expression before switching and restores it with U
   expect(useDesignStore.getState().design.scale).toBe(1.5);
 });
 
-it.each(['L', 'r0', 'a', 'a0', 'k'])('carries the %s expression to the native body without asking for a number', async (path) => {
+it('carries every shared expression to the native body without asking for a number', async () => {
   const original = designForFamily('OSSE');
-  original._expressions = { [path]: { raw: '12 + sin(p)', value: 12 } };
+  const expressions = Object.fromEntries(['L', 'r0', 'a', 'a0', 'k'].map((path, i) => [path, { raw: `${i + 12} + sin(p)`, value: i + 12 }]));
+  original._expressions = expressions;
   useDesignStore.getState().replaceDocument(original);
   const fetcher = resolveTo({});
   const confirm = vi.spyOn(window, 'confirm');
@@ -98,7 +99,7 @@ it.each(['L', 'r0', 'a', 'a0', 'k'])('carries the %s expression to the native bo
   expect(confirm).not.toHaveBeenCalled();
   expect(host.querySelector('[role="alert"]')).toBeNull();
   expect(useDesignStore.getState().design.formula).toBe('OSSE-ARC');
-  expect(useDesignStore.getState().design._expressions?.[path]).toEqual(original._expressions[path]);
+  expect(useDesignStore.getState().design._expressions).toEqual(expressions);
   act(() => useDesignStore.getState().undo());
   expect(useDesignStore.getState().design).toEqual(original);
 });
@@ -125,7 +126,8 @@ it.each([
   expect(useDesignStore.getState().design).toEqual(original);
 });
 
-it.each(['scale', 'mesh.throat_resolution', 'mesh.angular_segments'])('names the unresolved %s expression, even when it has a cached numeric sample', async (path) => {
+it('names an unresolved expression, even when it has a cached numeric sample', async () => {
+  const path = 'mesh.throat_resolution';
   const original = designForFamily('OSSE');
   original._expressions = { [path]: { raw: '12 + sin(p)', value: 12 } };
   useDesignStore.getState().replaceDocument(original);

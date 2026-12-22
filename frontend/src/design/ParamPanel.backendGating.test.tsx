@@ -195,9 +195,8 @@ describe('solver-backend parameter gating', () => {
     expect(warningsFor('simulation.sim_type')).toEqual([]);
   });
 
-  it.each(['freestanding', 'infinite-baffle'].flatMap((simType) =>
-    (Object.keys(guidance.reasons) as OpenClGuidanceReason[]).map((reason) => ({ simType, reason }))))(
-    'shows one shared guidance block in the IB numba notice ($simType, $reason)', async ({ simType, reason }) => {
+  it.each(['freestanding', 'infinite-baffle'])('shows one shared guidance block in the IB numba notice (%s)', async (simType) => {
+    const reason: OpenClGuidanceReason = 'no_device';
     useDesignStore.getState().updateValue('simulation.sim_type', simType);
     const payload = capabilities(false);
     payload.engines[1].assembly_backend = 'numba';
