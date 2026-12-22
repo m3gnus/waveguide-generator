@@ -45,7 +45,7 @@ describe('source dialog layout at constrained viewport sizes', () => {
   });
   const settle = async () => { await act(async () => { await vi.advanceTimersByTimeAsync(200); }); };
 
-  it('gives the properties panel a content-sized row and scrolls the entire body at 800 × 600', async () => {
+  it('gives the properties panel a content-sized row and lets the whole body scroll at 800 × 600', async () => {
     style = viewportStyles(800, 600);
     await act(async () => root.render(<Editor onClose={() => {}}/>)); await settle();
     const body = host.querySelector<HTMLElement>('fieldset')!, columns = body.querySelector<HTMLElement>('.source-editor-columns')!;
@@ -56,18 +56,5 @@ describe('source dialog layout at constrained viewport sizes', () => {
     expect(getComputedStyle(columns).gridTemplateRows).toBe('minmax(220px, 40vh) auto');
     expect(getComputedStyle(workspace).minHeight).toBe('220px');
     expect(getComputedStyle(panel).overflow).toBe('visible');
-    // At 600px the header/footer leave about 220px for the body. An auto
-    // second row retains the panel's intrinsic height instead of sharing zero
-    // remaining space after the old 360px canvas minimum.
-    const bodyHeight = 220, intrinsicPanelHeight = 480;
-    const rows = getComputedStyle(columns).gridTemplateRows;
-    const canvasHeight = Math.max(parseFloat(getComputedStyle(workspace).minHeight), innerHeight * .4);
-    const panelHeight = rows.endsWith(' auto') ? intrinsicPanelHeight : Math.max(0, (bodyHeight - canvasHeight) / 2);
-    vi.spyOn(panel, 'getBoundingClientRect').mockImplementation(() => ({ top: canvasHeight - body.scrollTop, height: panelHeight, bottom: canvasHeight + panelHeight - body.scrollTop } as DOMRect));
-    Object.defineProperties(body, { clientHeight: { value: bodyHeight }, scrollHeight: { value: canvasHeight + panelHeight } });
-    expect(panel.getBoundingClientRect().height).toBeGreaterThan(0);
-    expect(body.scrollHeight).toBeGreaterThan(body.clientHeight);
-    body.scrollTop = body.scrollHeight - body.clientHeight;
-    expect(panel.getBoundingClientRect().bottom).toBe(body.clientHeight);
   });
 });

@@ -237,9 +237,12 @@ describe('profile canvas UI', () => {
       input.dispatchEvent(new Event('input', { bubbles: true })); await flush();
     });
     expect(profileDraftBlocker()).toContain('edits that need fixing'); expect(button('Revert to last valid').closest('aside')).not.toBeNull();
-    expect(document.querySelector('.profile-canvas-freshness')?.closest('aside')).not.toBeNull();
+    const freshness = () => document.querySelector<HTMLElement>('aside[aria-label="Profile properties and preview"] .profile-canvas-freshness[role="status"]')!;
+    expect(freshness().textContent).toBe('Fix the marked values. Showing the last valid profile.');
+    expect(freshness().dataset.stale).toBe('true');
     expect(document.querySelector('.sketch-conflict-banner')).toBeNull();
     await act(async () => { button('Revert to last valid').click(); await flush(); });
+    expect(freshness().textContent).not.toContain('Fix the marked values');
     expect(document.querySelector('[role="dialog"]')).not.toBeNull();
     expect(profileDraftBlocker()).toBeNull(); expect(useDesignStore.temporal.getState().pastStates).toHaveLength(0); unregister?.();
   });

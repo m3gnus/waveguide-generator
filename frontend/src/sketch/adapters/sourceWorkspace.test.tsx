@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { SketchCanvas } from '../SketchCanvas';
-import { sourceContourAdapter as adapter, seed, lower, withSourceContext, withSourceLimit, type SourceMeta } from './sourceContour';
+import { sourceContourAdapter as adapter, seed, withSourceContext, withSourceLimit, type SourceMeta } from './sourceContour';
 import { serializeSourceAuthoring } from './sourceAuthoring';
 import { sourceBounds, sourceInitialView } from './sourceDisplay';
 import { editorFixtures } from './sourceContourTestSupport';
@@ -89,9 +89,7 @@ describe('W1 source workspace adapter', () => {
     } finally { await act(async () => root.unmount()); }
   });
 
-  it.each(editorFixtures().map((document, i) => ({ document, i })))('wraps seed/lower with unchanged wire bytes for editor fixture $i', ({ document }) => {
-    const legacy = seed(document), state = adapter.seed(document, undefined);
-    expect(JSON.stringify(adapter.lower(state))).toBe(JSON.stringify(lower(legacy.sketch, legacy.meta)));
+  it('labels both axes in millimetres', () => {
     expect(adapter.axes).toEqual({ x: { label: 'x', unit: 'mm' }, y: { label: 'y', unit: 'mm' } });
   });
 

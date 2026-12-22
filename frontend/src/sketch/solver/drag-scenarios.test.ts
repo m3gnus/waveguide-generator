@@ -34,12 +34,7 @@ for (const n of [8, 24]) describe(`equivalent drag n=${n}`, () => {
       const r = results.get(name)![0]; expect(r.frames).toHaveLength(60);
       expect(r.failedFrames).toBe(0); expect(r.maxCursorError).toBeLessThan(1e-6); expect(r.maxResidual).toBeLessThan(1e-5);
     });
-    it(`${name}: unreachable drag keeps every frame valid on the constraint locus`, () => {
-      const r = results.get(name)![1]; expect(r.frames).toHaveLength(60);
-      expect(r.failedFrames).toBe(0); expect(r.maxResidual).toBeLessThan(1e-5);
-    });
-    const projectionTest = it;
-    projectionTest(`${name}: unreachable targets project to rim locus with minimum cursor movement`, () => {
+    it(`${name}: unreachable targets project to rim locus with minimum cursor movement`, () => {
       const r = results.get(name)![1]; expect(r.frames).toHaveLength(60);
       expect(r.failedFrames).toBe(0); expect(r.maxResidual).toBeLessThan(1e-5);
       expect(maximum(r.frames.map(f => f.projectionError!))).toBeLessThan(1e-6); expect(r.finalCursorError).toBeCloseTo(5, 6);
@@ -50,6 +45,23 @@ for (const n of [8, 24]) describe(`equivalent drag n=${n}`, () => {
       for (const f of r.frames) expect(Object.values(f.interior).flatMap(p => [p.x, p.y]).every(Number.isFinite)).toBe(true);
       if (name === 'planegcs') expect(maximum(Object.values(r.maxDeviationFromPlanegcs!))).toBe(0);
     });
+  }
+});
+
+it('measures the largest deviation of each interior point at matching frames', () => {
+  const trajectory = (n = 8, frames = 60): DragMeasurement => ({ name: 'trajectory', n, plannedFrames: 60, failedFrames: 0,
+    maxCursorError: 0, finalCursorError: 0, maxResidual: 0, finalResiduals: {}, branchFlips: 0,
+    frames: Array.from({ length: frames }, (_, frame) => ({ frame, target: { pointId: 'rim', x: frame, y: 0 }, cursor: { x: frame, y: 0 }, cursorError: 0,
+      maxResidual: 0, status: 'ok', interior: { a: { x: frame, y: 1 }, b: { x: frame, y: 2 }, c: { x: frame, y: 3 } },
+      updateMs: 0, solveMs: 0, readbackMs: 0, totalMs: 0 })) });
+  const measured = trajectory();
+  measured.frames[10].interior.a = { x: 13, y: 5 };
+  measured.frames[40].interior.b = { x: 40, y: 4 };
+  compareTrajectory(measured, trajectory());
+  expect(measured.maxDeviationFromPlanegcs).toEqual({ a: 5, b: 2, c: 0 });
+  for (const [unlike, reference] of [[trajectory(24), trajectory()], [trajectory(8, 59), trajectory()], [trajectory(), trajectory(8, 59)]]) {
+    compareTrajectory(unlike, reference);
+    expect(unlike.maxDeviationFromPlanegcs).toBeUndefined();
   }
 });
 
