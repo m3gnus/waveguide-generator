@@ -17,6 +17,8 @@ import zipfile
 
 import pytest
 
+from server.tests._symlinks import requires_symlinks
+
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILDER = ROOT / "scripts" / "build_wglink_package.py"
@@ -482,13 +484,14 @@ def test_developer_marker_wins_over_a_stale_wg_ownership_marker(
 
 @pytest.mark.parametrize("ownership", [
     "managed", "hand-copied", "developer", "wrong-root", "invalid-schema",
-    "invalid-pin", "malformed", "symlink-target", "symlink-marker",
+    "invalid-pin", "malformed",
+    pytest.param("symlink-target", marks=requires_symlinks),
+    pytest.param("symlink-marker", marks=requires_symlinks),
 ])
 def test_windows_upgrade_query_and_install_share_the_ownership_gate(
     short_tmp_path: Path, ownership: str, capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Exercise the query setup uses, then the actual offline update it gates."""
-    from server.tests._symlinks import requires_symlinks
 
     installer = _load_installer()
     root, archive = _package(short_tmp_path, "a" * 40)
@@ -517,7 +520,6 @@ def test_windows_upgrade_query_and_install_share_the_ownership_gate(
     elif ownership == "malformed":
         marker_path.write_text("{", encoding="utf-8")
     elif ownership.startswith("symlink-"):
-        requires_symlinks(short_tmp_path)
         link = target if ownership == "symlink-target" else marker_path
         original = link.with_name(link.name + ".original")
         link.rename(original)

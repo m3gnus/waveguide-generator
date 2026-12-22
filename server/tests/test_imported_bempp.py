@@ -383,9 +383,9 @@ def test_an_axial_channel_passes_one_explicit_snapped_axis_per_source_tag(
     assert tag == 103
     axis = np.asarray(second.source_axes[103])
     # MESH's tag 103 is a tilted face: its axis is its unit net area vector,
-    # not a frame axis, and needs no sign vote.
-    net = np.asarray([-0.0004, -0.0002, 0.0002]) * 0 + _net_area_vector(MESH, 103)
-    np.testing.assert_allclose(axis, net / np.linalg.norm(net), atol=1e-12)
+    # not a frame axis, and needs no sign vote. Worked out by hand from its
+    # corners (10, 0, 0), (0, 0, 30) and (10, 20, 30) mm.
+    np.testing.assert_allclose(axis, np.asarray([-6.0, 3.0, -2.0]) / 7.0, atol=1e-12)
     right = envelope["channels"]["right"]["metadata"]
     assert right["source_motion"] == "axial"
     assert right["axial_contract"] == "per-source-axis-v2"
@@ -394,14 +394,6 @@ def test_an_axial_channel_passes_one_explicit_snapped_axis_per_source_tag(
     assert "axial_contract" not in envelope["channels"]["left"]["metadata"]
     stored = json.loads(str(np.load(io.BytesIO(envelope["_channel_bases_npz"]))["metadata::right"].item()))
     assert stored["axial_contract"] == "per-source-axis-v2" and stored["source_motion"] == "axial"
-
-
-def _net_area_vector(msh_text: str, tag: int) -> np.ndarray:
-    from server.solver.imported import _msh_triangles
-
-    coordinates, corners, tags = _msh_triangles(msh_text)
-    points = coordinates[corners[tags == tag]]
-    return 0.5 * np.cross(points[:, 1] - points[:, 0], points[:, 2] - points[:, 0]).sum(axis=0)
 
 
 def test_a_module_without_source_axes_refuses_and_never_falls_back_to_the_frame_axis(

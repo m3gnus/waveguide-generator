@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -289,17 +290,25 @@ def test_the_acknowledgement_folder_is_flushed_after_the_replace(
 ) -> None:
     if os.name == "nt":
         pytest.skip("directories are not flushed on Windows")
-    synced: list[bool] = []
-    real_fsync = os.fsync
+    steps: list[str] = []
+    real_fsync, real_replace = os.fsync, os.replace
 
     def fsync(descriptor):
-        synced.append(True)
-        return real_fsync(descriptor)
+        real_fsync(descriptor)
+        steps.append("folder" if stat.S_ISDIR(os.fstat(descriptor).st_mode) else "file")
 
-    monkeypatch.setattr(solve_command.os, "fsync", fsync)
-    write_acknowledgement(data_dir, "cmd-1", "accepted", job_id="job-1")
-    # The staged file, then the folder.
-    assert len(synced) == 2
+    def replace(source, target, **kwargs):
+        real_replace(source, target, **kwargs)
+        steps.append(f"replace {Path(target).name}")
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "replace", replace)
+    assert write_acknowledgement(data_dir, "cmd-1", "accepted", job_id="job-1")
+
+    # A folder flushed before the replace would not make the new name durable.
+    assert steps == ["file", "replace cmd-1.json", "folder"]
+    receipt = _ack(data_dir, "cmd-1")
+    assert (receipt["outcome"], receipt["jobId"]) == ("accepted", "job-1")
 
 
 def test_an_unusable_acknowledgement_folder_is_given_up_once_after_a_bounded_number_of_passes(

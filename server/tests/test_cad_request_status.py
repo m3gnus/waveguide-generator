@@ -976,9 +976,8 @@ def test_a_solve_cancelled_before_admission_reads_cancelled_not_refused(h) -> No
     _receipt(h, outcome="refused", reason="This solve was cancelled before admission.")
     _publisher(h).tick(h.jobs_store)
     record = _status(h)
-    assert row["state"] in {"cancelled", "cancel_requested"}
-    if row["state"] == "cancelled":
-        assert (record["state"], record["cancelReason"]) == ("cancelled", "stopped")
+    assert row["state"] == "cancelled"
+    assert (record["state"], record["cancelReason"]) == ("cancelled", "stopped")
     projected, _ = project_request_status(
         {"commandId": "cmd-1", "outcome": "refused", "kind": "prepare_and_solve"},
         {"state": "cancelled", "kind": "prepare_and_solve"}, None, None)

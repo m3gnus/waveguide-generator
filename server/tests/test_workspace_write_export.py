@@ -691,9 +691,23 @@ def test_write_export_rejects_oversize_before_writing(tmp_path: Path, monkeypatc
     assert list(workspace.iterdir()) == []
 
 
-def test_workspace_export_request_envelope_holds_the_upload_cap_and_its_framing() -> None:
+def test_workspace_export_request_envelope_holds_the_upload_cap_and_its_framing(
+    tmp_path: Path,
+) -> None:
     # Multipart framing and form fields ride on top of the uploaded bytes.
     assert workspace_api.MAX_EXPORT_REQUEST_BODY_BYTES > workspace_api.MAX_EXPORT_BYTES
+    # The body is read before the route can check it, so the ceiling that counts
+    # is the one the application registers for this path.
+    limits = [
+        middleware.kwargs["path_limits"]
+        for middleware in app_module.create_app(data_dir=tmp_path).user_middleware
+        if "path_limits" in getattr(middleware, "kwargs", {})
+    ]
+    assert len(limits) == 1
+    assert (
+        limits[0].get("/api/workspace/write-export")
+        == workspace_api.MAX_EXPORT_REQUEST_BODY_BYTES
+    )
 
 
 def test_the_retired_json_form_is_refused_without_writing(tmp_path: Path) -> None:
