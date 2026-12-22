@@ -57,16 +57,15 @@ def test_released_windows_command_line_is_understood_by_current_setup(tag):
 
 
 @posix_only
-def test_released_helper_updates_current_linux_installer(tmp_path):
+def test_released_helper_updates_current_linux_installer(tmp_path, installed_linux):
     from scripts.tests.test_installer_helper import helper, native_layout, set_native_entry, wait_for
     from scripts.tests.test_installer_journal import sandbox
-    from scripts.tests.test_linux_bundle_install_update import installed_dir, run
+    from scripts.tests.test_linux_bundle_install_update import copy_installation, installed_dir
 
     frozen = extract_release("v0.3.5", tmp_path / "released")
     env = sandbox(tmp_path)
     started = tmp_path / "started"
-    old = native_layout(tmp_path, env, "old")
-    assert run(old, env, "--no-launch").returncode == 0
+    copy_installation(installed_linux, env)
     payload = native_layout(tmp_path, env, "new")
     set_native_entry(payload, started)
     proc, family, _, work = helper(installed_dir(env), payload, env, tmp_path,
@@ -96,9 +95,13 @@ def test_released_helper_updates_current_macos_installer(tmp_path):
     make_app(image_root / APP, version="new")
     asset = tmp_path / "installer.dmg"
     # The helper resets PATH to the system tools, so the disk image is real.
-    subprocess.run(["hdiutil", "create", "-quiet", "-fs", "HFS+", "-format", "UDZO", "-volname", "WG test",
-                    "-srcfolder", str(image_root), str(asset)],
+    # makehybrid writes it directly; "hdiutil create" mounts a scratch volume
+    # first and waits many seconds for it. UDF keeps modes and adds no Finder
+    # information, which the strict signature check would refuse.
+    subprocess.run(["hdiutil", "makehybrid", "-quiet", "-udf", "-udf-volume-name", "WG test",
+                    "-o", str(asset.with_suffix(".iso")), str(image_root)],
                    check=True, capture_output=True, timeout=60, preexec_fn=installer_process_signals)
+    asset.with_suffix(".iso").rename(asset)
     payload = tmp_path / "payload"
     payload.mkdir()
     recovery, work = stage_recovery(target, env, tmp_path)

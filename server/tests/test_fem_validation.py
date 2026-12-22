@@ -275,6 +275,33 @@ def test_ported_qualification_rejects_pressure_scaling_and_pressure_release_tuni
     assert evidence["checks"]["bulk_stiffness_pa_per_m3"]["passed"] is (pressure_scale == 1.)
 
 
+@pytest.mark.parametrize("interior,passes", [(10., True), (.5, False), (1e8, False)])
+def test_open_box_qualification_rejects_an_implausible_interior_pressure(tmp_path, monkeypatch, interior, passes):
+    from server.solver.beat_adapter.results import acceleration_scale
+    from server.tests import test_fem_validation_pipeline_live as live
+
+    monkeypatch.setenv("WG2_FEM_VALIDATION_DIR", str(tmp_path))
+    scale = acceleration_scale(100.)
+    # The far field is exactly right, 2 m from the opening, in every case.
+    far = monopole_pressure(RHO, 100., .040 * .030 * abs(scale), 2.)
+    channel = {"metadata": {"spl_on_axis": {"plane_reference_spl_db": {"horizontal": [20 * math.log10(abs(far) / 20e-6)]}},
+                            "observation_frame_basis": {"origin_m": [0, 0, 0], "axis": [0, 0, 1],
+                                                        "u": [1, 0, 0], "v": [0, 1, 0]}},
+               "directivity": {"horizontal": [[[0., 0.], [90., 0.]]]}}
+    field = {"pressure": np.full((1, 1, 4), interior * scale)}
+    monkeypatch.setattr(live, "_pipeline", lambda *_args: ({"fem_regions": []}, {"channels": {"drive-lf": channel}}, field, {}))
+    monkeypatch.setattr(live, "surface_centroid", lambda *_args: np.zeros(3))
+    if passes:
+        live.test_f11_open_box_monopole(None, tmp_path)
+    else:
+        with pytest.raises(AssertionError):
+            live.test_f11_open_box_monopole(None, tmp_path)
+    evidence = json.loads((tmp_path / "open.json").read_text())
+    assert max(evidence["relative_error"]) < 1e-12
+    assert evidence["passed"] is passes
+    assert evidence["checks"]["interior_pressure_range"]["passed"] is passes
+
+
 def _assert_ingested_validation_return(record, manifest, case):
     region, = record["fem_regions"]
     assert region["stats"]["tetrahedra"] > 0

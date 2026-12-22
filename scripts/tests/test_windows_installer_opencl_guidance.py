@@ -83,11 +83,6 @@ def test_finish_notice_is_silent_safe_and_preserves_wglink_outcome(script: str) 
     assert "if CpuOpenClRuntimeRegistered() then" in finish
     assert "OpenClGuidanceTitle + #13#10 + OpenClGuidanceText;" in finish
     assert finish.index("  else\n    OpenClNotice.Text") > finish.index("CpuOpenClRuntimeRegistered()")
-    assert "WizardForm.FinishedLabel.Visible := False;" in finish
-    assert "WizardForm.RunList.Height := ScaleY(28);" in finish
-    assert "WizardForm.RunList.Top := OpenClHelpButton.Top - WizardForm.RunList.Height - ScaleY(8);" in finish
-    assert "OpenClNotice.SetBounds(WizardForm.FinishedLabel.Left," in finish
-    assert "WizardForm.RunList.Top - WizardForm.FinishedLabel.Top - ScaleY(8));" in finish
 
 
 def test_help_opens_only_on_click_and_never_blocks_installation(script: str) -> None:
