@@ -296,38 +296,6 @@ def test_only_a_viewport_on_the_curvature_heatmap_pays_for_curvature() -> None:
     asyncio.run(scenario())
 
 
-def test_one_pending_slot_is_latest_wins_and_reports_replacement() -> None:
-    async def scenario() -> None:
-        started = threading.Event()
-        release = threading.Event()
-
-        def builder(config: Mapping[str, Any], _options: Any):
-            if float(config["profile"]["L"]) == 100:
-                started.set()
-                assert release.wait(2)
-            return _small_geometry()
-
-        transport = FakeTransport()
-        protocol = PreviewProtocol(epoch=8, preview_builder=builder)
-        task = asyncio.create_task(protocol.run(transport))
-        await _wait_until(lambda: bool(transport.json))
-        await transport.incoming.put(_request(8, 1, design={"formula": "OSSE", "L": 100}))
-        assert await asyncio.to_thread(started.wait, 1)
-        await transport.incoming.put(_request(8, 2, design={"formula": "OSSE", "L": 110}))
-        await transport.incoming.put(_request(8, 3, design={"formula": "OSSE", "L": 120}))
-        await _wait_until(lambda: any(item.get("kind") == "dropped" for item in transport.json))
-        release.set()
-        await _wait_until(lambda: len(transport.binary) == 2)
-        await transport.incoming.put(None)
-        await task
-
-        dropped = [item for item in transport.json if item.get("kind") == "dropped"]
-        assert dropped == [{"v": 1, "epoch": 8, "kind": "dropped", "seq": 2}]
-        assert [decode(frame)[0]["seq"] for frame in transport.binary] == [1, 3]
-
-    asyncio.run(scenario())
-
-
 def test_a_resumed_drag_does_not_wait_for_the_fine_refinement_it_interrupted() -> None:
     """A coarse frame must not be stuck behind a fine build that outlives it.
 
@@ -372,7 +340,8 @@ def test_a_resumed_drag_does_not_wait_for_the_fine_refinement_it_interrupted() -
     asyncio.run(scenario())
 
 
-def test_each_lane_keeps_its_own_latest_wins_slot() -> None:
+@pytest.mark.parametrize("lod", ["coarse", "fine"])
+def test_each_lane_keeps_its_own_latest_wins_slot(lod) -> None:
     """Holding the lanes apart must not widen the queue inside either one."""
 
     async def scenario() -> None:
@@ -390,12 +359,12 @@ def test_each_lane_keeps_its_own_latest_wins_slot() -> None:
         task = asyncio.create_task(protocol.run(transport))
         await _wait_until(lambda: bool(transport.json))
         await transport.incoming.put(
-            _request(66, 1, lod="coarse", design={"formula": "OSSE", "L": 100})
+            _request(66, 1, lod=lod, design={"formula": "OSSE", "L": 100})
         )
         assert await asyncio.to_thread(started.wait, 2)
         for seq, length in ((2, 110), (3, 120)):
             await transport.incoming.put(
-                _request(66, seq, lod="coarse", design={"formula": "OSSE", "L": length})
+                _request(66, seq, lod=lod, design={"formula": "OSSE", "L": length})
             )
         await _wait_until(lambda: any(item.get("kind") == "dropped" for item in transport.json))
         release.set()
@@ -406,6 +375,50 @@ def test_each_lane_keeps_its_own_latest_wins_slot() -> None:
         dropped = [item for item in transport.json if item.get("kind") == "dropped"]
         assert dropped == [{"v": 1, "epoch": 66, "kind": "dropped", "seq": 2}]
         assert [decode(frame)[0]["seq"] for frame in transport.binary] == [1, 3]
+
+    asyncio.run(scenario())
+
+
+def test_both_lanes_can_hold_a_pending_request_at_once() -> None:
+    """A drag's newest coarse request and the refinement after it wait side by side."""
+
+    async def scenario() -> None:
+        started = {"coarse": threading.Event(), "fine": threading.Event()}
+        release = threading.Event()
+
+        def builder(config: Mapping[str, Any], options: Any):
+            if float(config["profile"]["L"]) == 100:
+                started[options.lod].set()
+                assert release.wait(5)
+            return _small_geometry()
+
+        transport = FakeTransport()
+        protocol = PreviewProtocol(epoch=67, preview_builder=builder)
+        task = asyncio.create_task(protocol.run(transport))
+        await _wait_until(lambda: bool(transport.json))
+
+        async def request(seq: int, lod: str, length: int) -> None:
+            await transport.incoming.put(_request(67, seq, lod=lod, design={"formula": "OSSE", "L": length}))
+
+        await request(1, "coarse", 100)
+        await request(2, "fine", 100)
+        for lane in started.values():
+            assert await asyncio.to_thread(lane.wait, 2)
+        await request(3, "coarse", 110)
+        await request(4, "fine", 110)
+        # Only the coarse lane's own successor replaces its pending request.
+        await request(5, "coarse", 120)
+        await _wait_until(lambda: any(item.get("kind") == "dropped" for item in transport.json))
+        release.set()
+        await _wait_until(lambda: len(transport.binary) == 4)
+        await transport.incoming.put(None)
+        await task
+
+        dropped = [item["seq"] for item in transport.json if item.get("kind") == "dropped"]
+        assert dropped == [3]
+        served = [decode(frame)[0] for frame in transport.binary]
+        assert [header["seq"] for header in served if header["lod"] == "coarse"] == [1, 5]
+        assert [header["seq"] for header in served if header["lod"] == "fine"] == [2, 4]
 
     asyncio.run(scenario())
 
