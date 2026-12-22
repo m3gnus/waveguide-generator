@@ -46,7 +46,7 @@ def store():
 
 
 @pytest.mark.parametrize("projects", [False, True])
-@pytest.mark.parametrize("limit", [0, 1, 7, 500, 501])
+@pytest.mark.parametrize("limit", [0, 1, 7, 500])
 def test_listing_preserves_order_ties_bounds_and_export_summaries(store, projects, limit):
     conn = store._connect()
     expected = [dict(row) for row in conn.execute(
@@ -108,7 +108,9 @@ def test_small_listing_does_not_aggregate_exports_of_unlisted_designs(store, pro
 def test_listing_caps_results_at_500_heads(projects):
     store = listing_store(designs=1503, exports_per_design=0)
     try:
-        rows = store.list_projects(limit=501) if projects else store.list_designs(limit=501)
+        listing = store.list_projects if projects else store.list_designs
+        rows = listing(limit=500)
         assert len(rows) == 500
+        assert listing(limit=501) == rows
     finally:
         store.close()
