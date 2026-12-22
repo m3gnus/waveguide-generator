@@ -135,12 +135,30 @@ def test_entries_with_unusable_names_are_dropped_on_read(tmp_path: Path) -> None
     assert SettingsStore(tmp_path, settings_path=path).all() == {"theme": "dark"}
 
 
-def test_a_failed_write_leaves_the_previous_settings_readable(tmp_path: Path) -> None:
+@pytest.mark.parametrize("operation", ["put", "delete"])
+def test_a_failed_write_leaves_the_previous_settings_readable(tmp_path: Path, monkeypatch, operation) -> None:
+    from server.settings import store as settings_store
+
     store = store_for(tmp_path)
-    store.put("theme", "dark")
-    with pytest.raises(SettingsError):
-        store.put("theme", "x" * (MAX_NAMESPACE_BYTES + 1))
-    assert store_for(tmp_path).get("theme") == "dark"
+    before = store.put("theme", "dark", writer="page-1", sequence=1)
+
+    def write(sequence):
+        if operation == "put":
+            return store.put("theme", "light", writer="page-1", sequence=sequence)
+        return store.delete("theme", writer="page-1", sequence=sequence)
+
+    def full_disk(*_args):
+        raise OSError("no space left")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(settings_store, "_write_json_atomic", full_disk)
+        with pytest.raises(OSError, match="no space left"):
+            write(2)
+    assert store.envelope() == store_for(tmp_path).envelope() == before
+    # The failed write was never accepted, so the page can send it again.
+    write(2)
+    expected = None if operation == "delete" else "light"
+    assert store.get("theme") == store_for(tmp_path).get("theme") == expected
 
 
 def test_routes_read_and_write_the_same_store(tmp_path: Path) -> None:
@@ -327,6 +345,40 @@ def test_routes_carry_the_ordering_headers_and_the_tombstone(tmp_path: Path) -> 
     envelope = client.get("/api/settings").json()
     assert envelope["namespaces"] == {}
     assert envelope["deleted"] == ["theme"]
+
+
+@pytest.mark.parametrize("method, body", [("PUT", b'"light"'), ("DELETE", b"")])
+def test_a_save_the_disk_refuses_is_reported_and_changes_nothing(tmp_path, monkeypatch, method, body) -> None:
+    from server.settings import store as settings_store
+    from server.settings.api import SEQUENCE_HEADER, WRITER_HEADER, create_settings_router
+    from server.tests.test_app_batch_e import TestClient
+
+    from fastapi import FastAPI
+
+    store = store_for(tmp_path)
+    before = store.put("theme", "dark")
+    application = FastAPI()
+    application.include_router(create_settings_router(store))
+    client = TestClient(application)
+
+    def send():
+        headers = {"content-type": "application/json", WRITER_HEADER: "page-1", SEQUENCE_HEADER: "1"}
+        return client.request(method, "/api/settings/theme", headers=headers, body=body)
+
+    def full_disk(*_args):
+        raise OSError("no space left on private-volume/ui_settings.json")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(settings_store, "_write_json_atomic", full_disk)
+        refused = send()
+    assert refused.status_code == 500
+    assert refused.json() == {
+        "detail": "WG could not save this setting. Check that the disk has space, then try again."
+    }
+    assert client.get("/api/settings").json() == store_for(tmp_path).envelope() == before
+    # The same request, sent again once there is space, is not stale.
+    assert send().status_code == 200
+    assert store_for(tmp_path).get("theme") == ("light" if method == "PUT" else None)
 
 
 def test_driver_library_namespace_round_trips(tmp_path: Path) -> None:
