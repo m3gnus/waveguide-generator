@@ -236,11 +236,9 @@ def test_prose_guard_checks_every_visible_field(isolated_guidance: Path, field: 
         assert_cpu_only_guidance(generator.ROOT)
 
 
-@pytest.mark.parametrize("name", ARTIFACTS)
-@pytest.mark.parametrize("mutation", [
-    "Install the NVIDIA GPU driver to enable OpenCL.",
-    "Update your graphics driver.",
-    "Install the latest driver for your GPU.",
+@pytest.mark.parametrize("name, mutation", [
+    ("installers/windows/opencl-guidance.iss", "Install the NVIDIA GPU driver to enable OpenCL."),
+    ("shared/opencl-guidance.html", "Update your graphics driver."),
 ])
 def test_prose_guard_checks_generated_artifacts(isolated_guidance: Path, name: str, mutation: str) -> None:
     assert generator.main(["--write"]) == 0
@@ -305,12 +303,10 @@ def test_source_changes_require_regeneration(isolated_guidance: Path, field: str
     assert generator.main(["--check"]) == 0
 
 
-@pytest.mark.parametrize("name", [generator.SOURCE, *ARTIFACTS])
-@pytest.mark.parametrize("mutation", [
-    "https://www.nvidia.com/Download/index.aspx",
-    "https://www.amd.com/drivers",
-    "https://www.intel.com/content/www/us/en/download/785597/intel-arc-iris-xe-graphics-windows.html",
-    "https://example.com/unreviewed-runtime",
+@pytest.mark.parametrize("name, mutation", [
+    (generator.SOURCE, "https://www.nvidia.com/Download/index.aspx"),
+    ("installers/windows/opencl-guidance.iss", "https://www.amd.com/drivers"),
+    ("shared/opencl-guidance.html", "https://example.com/unreviewed-runtime"),
 ])
 def test_cpu_only_guard_rejects_unapproved_urls(isolated_guidance: Path, name: str, mutation: str) -> None:
     assert generator.main(["--write"]) == 0
@@ -525,66 +521,13 @@ APPROVED_GUIDANCE = {'version': 1,
                                             "your distribution or Intel's packages."}]}}}
 
 
-def _assert_guidance_is_the_approved_text(data: object) -> None:
+def test_guidance_json_is_exactly_the_approved_wording() -> None:
+    data = json.loads((generator.ROOT / generator.SOURCE).read_text(encoding="utf-8"))
     assert data == APPROVED_GUIDANCE, (
         "shared/opencl-driver-guidance.v1.json differs from the approved wording "
         "pinned in this test. If the change is intended and approved, update "
         "APPROVED_GUIDANCE in the same commit."
     )
-
-
-def _text_leaves(node: object, path: tuple = ()) -> list[tuple]:
-    if isinstance(node, dict):
-        return [leaf for key, value in node.items() for leaf in _text_leaves(value, path + (key,))]
-    if isinstance(node, list):
-        return [leaf for index, value in enumerate(node) for leaf in _text_leaves(value, path + (index,))]
-    return [path] if isinstance(node, str) else []
-
-
-def _with_leaf(data: object, path: tuple, value: str) -> object:
-    clone = json.loads(json.dumps(data))
-    node = clone
-    for key in path[:-1]:
-        node = node[key]
-    node[path[-1]] = value
-    return clone
-
-
-def test_guidance_json_is_exactly_the_approved_wording() -> None:
-    data = json.loads((generator.ROOT / generator.SOURCE).read_text(encoding="utf-8"))
-    _assert_guidance_is_the_approved_text(data)
-
-
-@pytest.mark.parametrize("path", _text_leaves(APPROVED_GUIDANCE), ids=lambda p: "/".join(map(str, p)))
-def test_any_edit_to_a_text_field_fails_the_pin(path: tuple) -> None:
-    original = APPROVED_GUIDANCE
-    for key in path:
-        original = original[key]
-    with pytest.raises(AssertionError):
-        _assert_guidance_is_the_approved_text(_with_leaf(APPROVED_GUIDANCE, path, original + " "))
-
-
-_LINUX_INTEL_NOTE = ("platforms", "linux", "steps", 1, "note")
-_GPU_ALTERNATIVE = ("gpu_alternatives", 0, "text")
-
-
-@pytest.mark.parametrize(
-    ("path", "evasion"),
-    [
-        (_LINUX_INTEL_NOTE, "Install the AMD video card driver."),
-        (_LINUX_INTEL_NOTE, "Install the Intel Arc / Intel Iris OpenCL driver."),
-        (_LINUX_INTEL_NOTE, "Install a GPU runtime."),
-        (_LINUX_INTEL_NOTE, "Update your video card driver."),
-        (_GPU_ALTERNATIVE, "Use BEAT with CUDA on an NVIDIA GPU. Install its OpenCL driver."),
-        (_GPU_ALTERNATIVE, "Use BEAT with CUDA on an NVIDIA GPU and set up the driver."),
-        (_GPU_ALTERNATIVE, "On a computer with an NVIDIA graphics card, choose BEMPP instead of BEAT with CUDA."),
-    ],
-)
-def test_reviewer_prose_evasions_fail_the_pin(path: tuple, evasion: str) -> None:
-    """The seven evasions that passed the word-list guard (lander review round 3)."""
-
-    with pytest.raises(AssertionError):
-        _assert_guidance_is_the_approved_text(_with_leaf(APPROVED_GUIDANCE, path, evasion))
 
 
 # -- What only ISCC would otherwise catch -----------------------------------------

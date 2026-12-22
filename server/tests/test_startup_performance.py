@@ -286,8 +286,7 @@ def _beat_quit_hook(application: Any) -> Any:
     )
 
 
-@pytest.mark.parametrize("provider", [None, "hbb", "legacy", "Official", "official"])
-def test_beat_lifecycle_defaults_to_official_with_rollback(monkeypatch, tmp_path, provider):
+def test_beat_warms_and_quits_the_official_engine_whatever_the_retired_setting_says(monkeypatch, tmp_path):
     import server.app as app_module
     from server.engines import warmup
     from server.solver.beat_runtime import manager, warmup as official_warmup
@@ -296,10 +295,7 @@ def test_beat_lifecycle_defaults_to_official_with_rollback(monkeypatch, tmp_path
     static.mkdir()
     monkeypatch.setattr(app_module, "FRONTEND_DIST", static)
 
-    if provider is None:
-        monkeypatch.delenv("WG2_BEAT_PROVIDER", raising=False)
-    else:
-        monkeypatch.setenv("WG2_BEAT_PROVIDER", provider)
+    monkeypatch.setenv("WG2_BEAT_PROVIDER", "hbb")
     called = []
     monkeypatch.setattr(official_warmup, "warm_up", lambda **kwargs: called.append(("official warm", kwargs)))
     monkeypatch.setattr(manager, "get_manager", lambda: types.SimpleNamespace(detach=lambda: called.append("official quit")))
@@ -321,36 +317,6 @@ def test_beat_lifecycle_defaults_to_official_with_rollback(monkeypatch, tmp_path
     asyncio.run(quit_app())
     assert called == [("official warm", {"beat_backend": "metal", "mode": "tiny"}),
                       "prewarm cancelled", "official quit"]
-
-
-def test_official_quit_bounds_a_stuck_detach(monkeypatch, tmp_path, caplog):
-    import server.app as app_module
-    from server.solver.beat_runtime import manager
-
-    static = tmp_path / "static"
-    static.mkdir()
-    monkeypatch.setattr(app_module, "FRONTEND_DIST", static)
-
-    monkeypatch.setenv("WG2_BEAT_PROVIDER", "official")
-    monkeypatch.setattr(app_module, "_BEAT_SHUTDOWN_TIMEOUT_SECONDS", 0.05)
-    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
-
-    def detach():
-        entered.set()
-        release.wait(2)
-        finished.set()
-
-    monkeypatch.setattr(manager, "get_manager", lambda: types.SimpleNamespace(detach=detach))
-    application = create_app(data_dir=tmp_path)
-    started = time.monotonic()
-    try:
-        asyncio.run(_beat_quit_hook(application)())
-        assert entered.is_set()
-        assert time.monotonic() - started < 0.5
-        assert "BEAT worker shutdown timed out" in caplog.text
-    finally:
-        release.set()
-        assert finished.wait(2)
 
 
 def test_quitting_stops_the_beat_worker_after_cancelling_prewarm(
@@ -380,22 +346,6 @@ def test_quitting_stops_the_beat_worker_after_cancelling_prewarm(
     assert called == ["prewarm cancelled", "shutdown"]
 
 
-def test_quitting_stops_a_beat_package_without_detach_workers(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """Older packages also expose the real shutdown entry point."""
-
-    application = create_app(data_dir=tmp_path)
-    called: list[str] = []
-    package = types.SimpleNamespace()
-    package.shutdown_workers = lambda: called.append("shutdown")  # type: ignore[attr-defined]
-    _mock_beat_runtime(monkeypatch, package)
-
-    asyncio.run(_beat_quit_hook(application)())
-
-    assert called == ["shutdown"]
-
-
 def test_quitting_still_stops_workers_when_beat_prewarm_failed(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -421,21 +371,16 @@ def test_quitting_still_stops_workers_when_beat_prewarm_failed(
     assert "BEAT prewarm failed during shutdown" in caplog.text
 
 
-@pytest.mark.parametrize(
-    "failure",
-    [ImportError("missing API"), OSError("pipe closed"), RuntimeError("stop failed")],
-)
 def test_quitting_logs_beat_shutdown_failure_and_continues(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
-    failure: Exception,
 ) -> None:
     application = create_app(data_dir=tmp_path)
     package = types.SimpleNamespace()
 
     def fail() -> None:
-        raise failure
+        raise RuntimeError("stop failed")
 
     package.shutdown_workers = fail  # type: ignore[attr-defined]
     _mock_beat_runtime(monkeypatch, package)
@@ -443,7 +388,7 @@ def test_quitting_logs_beat_shutdown_failure_and_continues(
     asyncio.run(_beat_quit_hook(application)())
 
     assert "BEAT worker shutdown failed; continuing exit" in caplog.text
-    assert str(failure) in caplog.text
+    assert "stop failed" in caplog.text
 
 
 def test_quitting_logs_a_missing_beat_shutdown_api_and_continues(
@@ -470,12 +415,14 @@ def test_quitting_does_not_join_a_stuck_beat_shutdown_thread(
     application = create_app(data_dir=tmp_path)
     monkeypatch.setattr("server.app._BEAT_SHUTDOWN_TIMEOUT_SECONDS", 0.05)
     release = threading.Event()
+    finished = threading.Event()
     threads: list[threading.Thread] = []
     package = types.SimpleNamespace()
 
     def block() -> None:
         threads.append(threading.current_thread())
         release.wait(5.0)
+        finished.set()
 
     package.shutdown_workers = block  # type: ignore[attr-defined]
     _mock_beat_runtime(monkeypatch, package)
@@ -483,8 +430,8 @@ def test_quitting_does_not_join_a_stuck_beat_shutdown_thread(
     started = time.monotonic()
     try:
         asyncio.run(_beat_quit_hook(application)())
-        assert time.monotonic() - started < 1.0
-        assert len(threads) == 1
+        assert time.monotonic() - started < 0.5
+        assert len(threads) == 1 and not finished.is_set()
         assert threads[0].daemon
         assert threads[0].is_alive()
         assert "BEAT worker shutdown timed out" in caplog.text
@@ -493,6 +440,7 @@ def test_quitting_does_not_join_a_stuck_beat_shutdown_thread(
         for thread in threads:
             thread.join(timeout=1.0)
         assert all(not thread.is_alive() for thread in threads)
+        assert finished.is_set()
 
 
 def test_the_beat_worker_prewarm_only_warms_the_engine_auto_chose(

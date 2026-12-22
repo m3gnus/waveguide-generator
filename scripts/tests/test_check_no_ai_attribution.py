@@ -270,21 +270,12 @@ def test_upstream_still_overrides_a_local_base_ref(
 
 
 def test_a_push_is_measured_against_the_commit_the_ref_was_at() -> None:
+    """Never against `origin/main`: on the push that lands a batch that moving
+    ref already points at the batch, so it cannot be the push's own base."""
+
     assert (
         select_upstream(event_name="push", base_ref="", before="abc1234") == "abc1234"
     )
-
-
-def test_a_push_never_selects_a_moving_remote_ref() -> None:
-    """The whole defect in one assertion.
-
-    `origin/main` is a moving ref: on the push that lands a batch it already
-    points at the batch. It can never be that push's historical base.
-    """
-
-    chosen = select_upstream(event_name="push", base_ref="", before="abc1234")
-    assert chosen is not None
-    assert not chosen.startswith("origin/")
 
 
 @pytest.mark.parametrize("before", [ZERO_SHA, "0000000", ""])
@@ -499,34 +490,24 @@ def test_every_commit_of_a_multi_commit_push_is_inspected(
     assert main(["--event", "push", "--before", before, "--head", "HEAD"]) == 1
 
 
-def test_a_clean_push_to_trunk_passes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """And it passes over commits it really read, not over an empty range."""
-
-    repo = _repo(tmp_path)
-    before = _rev(repo, "HEAD")
-    _commit(repo, "two\n", "Land a thing\n\nBecause of a reason.")
-    _commit(repo, "three\n", "Land another\n\nAnd a reason for it.")
-    _git("update-ref", "refs/remotes/origin/main", "HEAD", cwd=repo)
-    monkeypatch.chdir(repo)
-
-    assert main(["--event", "push", "--before", before, "--head", "HEAD"]) == 0
-
-
 def test_history_before_the_push_is_still_not_the_pushs_problem(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """`8a5b6bd3` is on `main`. A correct range must not resurrect it."""
+    """`8a5b6bd3` is on `main`. A correct range must not resurrect it.
+
+    And it passes over the two commits it really read, not over an empty range.
+    """
 
     repo = _repo(tmp_path)
     _commit(repo, "two\n", f"Old and already merged\n\n{REAL_TRAILER}")
     before = _rev(repo, "HEAD")
-    _commit(repo, "three\n", "New work, clean")
+    _commit(repo, "three\n", "Land a thing\n\nBecause of a reason.")
+    _commit(repo, "four\n", "Land another\n\nAnd a reason for it.")
     _git("update-ref", "refs/remotes/origin/main", "HEAD", cwd=repo)
     monkeypatch.chdir(repo)
 
     assert main(["--event", "push", "--before", before, "--head", "HEAD"]) == 0
+    assert "2 new commit(s)" in capsys.readouterr().out
 
 
 def test_a_first_push_inspects_the_tip_rather_than_nothing(
