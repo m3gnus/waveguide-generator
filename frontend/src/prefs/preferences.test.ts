@@ -65,8 +65,17 @@ describe('client preferences', () => {
   });
 
   it('persists the complete format selection and clamps the run sequence', () => {
-    expect(EXPORT_FORMATS).toHaveLength(19);
-    expect(CHART_TYPES).toHaveLength(20);
+    // Written out here, so an id dropped from a catalogue is noticed; adding one is not a failure.
+    const formats = EXPORT_FORMATS.map(({ id }) => id);
+    const charts = CHART_TYPES.map(({ id }) => id);
+    expect(new Set(formats).size).toBe(formats.length);
+    expect(new Set(charts).size).toBe(charts.length);
+    expect(formats).toEqual(expect.arrayContaining(['mwg_config', 'step', 'png', 'on_axis_frd', 'polar_frd', 'csv', 'json',
+      'pressure_basis', 'derived_acoustics', 'html_report', 'txt', 'polar_csv', 'impedance_csv', 'radiation_impedance_csv',
+      'radiation_impedance_npz', 'zma', 'vxp', 'stl', 'fusion_csv']));
+    expect(charts).toEqual(expect.arrayContaining(['directivity_map_h', 'directivity_map_v', 'directivity_map_d', 'directivity_map',
+      'frequency_response', 'directivity_index', 'power_response', 'beam_shape', 'beam_fit', 'beam_map', 'balloon', 'polar_response',
+      'phase_response', 'group_delay', 'impedance', 'radiation_impedance', 'drive_power', 'excursion', 'max_output', 'summary']));
     expect(MAP_REFERENCES).toEqual([-3, -6, -9, -12]);
     preferencesStore.update({ exportFormats: [] });
     preferencesStore.toggleFormat('csv');
@@ -74,7 +83,11 @@ describe('client preferences', () => {
     preferencesStore.update({ runSequenceName: ' Tritonia-M ', runSequenceNext: 2_000_000 });
     expect(preferencesStore.getSnapshot().exportFormats).toEqual(['csv', 'stl']);
     expect(preferencesStore.getSnapshot()).toMatchObject({ runSequenceName: 'Tritonia-M', runSequenceNext: 999_999 });
-    expect(JSON.parse(localStorage.getItem('waveguide-v2-g3-preferences') ?? '{}').version).toBe(STORAGE_VERSION);
+    const stored = localStorage.getItem('waveguide-v2-g3-preferences');
+    expect(JSON.parse(stored ?? '{}').version).toBe(STORAGE_VERSION);
+    expect(loadPreferences(stored)).toMatchObject({
+      exportFormats: ['csv', 'stl'], runSequenceName: 'Tritonia-M', runSequenceNext: 999_999,
+    });
   });
   it('uses useful manual defaults without opting into automatic file writing', () => {
     expect(loadPreferences(null)).toMatchObject({
@@ -266,8 +279,10 @@ describe('client preferences', () => {
     expect(loadPreferences('{not json')).toMatchObject({ exportFormats: ['csv', 'png'], autoExportFormats: [] });
     expect(() => loadPreferences(JSON.stringify({ version: STORAGE_VERSION, preferences: null }))).not.toThrow();
   });
-  it('no longer offers the retired VACS spectrum format', () => {
-    expect(EXPORT_FORMATS.map(({ id }) => id)).not.toContain('vacs');
+  it('no longer offers the retired export formats', () => {
+    const formats: string[] = EXPORT_FORMATS.map(({ id }) => id);
+    expect(formats).not.toContain('vacs');
+    expect(formats).not.toContain('radiation_package');
   });
   /**
    * Retiring a format must not bump the stored schema.
@@ -351,12 +366,12 @@ describe('client preferences', () => {
       cadApplication: 'onshape',
     };
     const stored = JSON.stringify({ version: 14, preferences: {
-      ...kept, exportFormats: ['vacs', 'csv', 'stl'], autoExportFormats: ['json', 'vacs'],
+      ...kept, exportFormats: ['csv', 'vacs', 'polar_csv', 'stl'], autoExportFormats: ['json', 'vacs'],
     } });
     const first = readPreferences(stored);
     expect(first.migrated).toBe(true);
     expect(first.value).toMatchObject(kept);
-    expect(first.value.exportFormats).toEqual(['csv', 'stl']);
+    expect(first.value.exportFormats).toEqual(['csv', 'polar_csv', 'stl']);
     expect(first.value.autoExportFormats).toEqual(['json']);
     // Reopening the rewritten copy changes nothing further, and an older build
     // reads it as its own current version rather than resetting it.
@@ -365,13 +380,29 @@ describe('client preferences', () => {
     expect(second.migrated).toBe(false);
     expect(second.value).toEqual(first.value);
   });
-  it('rewrites the durable copy once, so the retired id does not linger in storage', () => {
-    const stored = JSON.stringify({ version: 14, preferences: { exportFormats: ['vacs', 'csv'] } });
-    const first = readPreferences(stored);
-    const rewritten = JSON.stringify({ version: STORAGE_VERSION, preferences: first.value });
-    expect(rewritten).not.toContain('vacs');
-    expect(readPreferences(rewritten).migrated).toBe(false);
-    expect(readPreferences(rewritten).value.exportFormats).toEqual(['csv']);
+  it.each([
+    ['manual', 'vacs', ['vacs', 'csv'], []],
+    ['automatic', 'vacs', ['csv'], ['json', 'vacs']],
+    ['automatic', 'radiation_package', ['csv'], ['json', 'radiation_package']],
+  ])('rewrites the durable copy once when only the %s list names the retired %s', async (_list, retired, exportFormats, autoExportFormats) => {
+    const key = 'waveguide-v2-g3-preferences';
+    // The export theme is already adopted, so only the retired id can ask for the rewrite.
+    localStorage.setItem(key, JSON.stringify({ version: STORAGE_VERSION, preferences: {
+      classicThemeAdopted: true, minRating: 3, exportFormats, autoExportFormats,
+    } }));
+    const writes = vi.spyOn(Storage.prototype, 'setItem');
+    const rewrites = () => writes.mock.calls.filter(([name]) => name === key).length;
+    try {
+      for (const load of ['first', 'second']) {
+        vi.resetModules();
+        const { preferencesStore: reloaded } = await import('./preferences');
+        expect(reloaded.getSnapshot()).toMatchObject({
+          minRating: 3, exportFormats: ['csv'], autoExportFormats: autoExportFormats.filter((id) => id !== retired),
+        });
+        expect(rewrites(), `${load} load`).toBe(1);
+        expect(localStorage.getItem(key)).not.toContain(retired);
+      }
+    } finally { writes.mockRestore(); }
   });
   it('does not claim a rewrite for a current profile that names no retired format', () => {
     // The detection has to be narrow: flagging every read would rewrite the
