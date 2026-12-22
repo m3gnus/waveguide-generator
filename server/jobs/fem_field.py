@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 from pathlib import Path
 import zipfile
+import zlib
 
 import numpy as np
 
@@ -14,6 +15,10 @@ class FemFieldCorrupt(ValueError):
 
 class FemFieldInvalidSelection(ValueError):
     """A requested frequency or channel is not retained."""
+
+
+#: What reading a damaged ``.npz`` raises. ``zlib.error`` is no ``ValueError``.
+DAMAGED_SIDECAR = (KeyError, IndexError, TypeError, ValueError, EOFError, zipfile.BadZipFile, zlib.error)
 
 
 def retained_frequency_index(frequencies: np.ndarray, frequency: float) -> int | None:
@@ -199,5 +204,5 @@ def load_fem_field_payload(path: Path, frequency: float | None,
             }
     except (FemFieldCorrupt, FemFieldInvalidSelection):
         raise
-    except (KeyError, IndexError, TypeError, ValueError, zipfile.BadZipFile, EOFError) as exc:
+    except DAMAGED_SIDECAR as exc:
         raise FemFieldCorrupt("FEM field sidecar is corrupt") from exc

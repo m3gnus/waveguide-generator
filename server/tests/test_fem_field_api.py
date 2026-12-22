@@ -12,7 +12,8 @@ import numpy as np
 import pytest
 
 from server.jobs.api import FemFieldPresentation, create_jobs_router
-from server.jobs.fem_field import _pressure_slice, load_fem_field_payload
+from server.jobs.bem_traces import load_bem_traces
+from server.jobs.fem_field import FemFieldCorrupt, _pressure_slice, load_fem_field_payload
 from server.jobs.models import JobItem, JobStatusResponse
 from server.jobs.runtime import JobRuntime
 from server.jobs.store import JobStore
@@ -277,6 +278,20 @@ def test_v2_refuses_invalid_normalization_axes_and_voltage(field_app, field_arra
     status, payload, _ = _get(app)
     assert status == 500
     assert payload["detail"] == "WG could not read this run’s field data. Solve the design again."
+
+
+@pytest.mark.parametrize("load", [load_fem_field_payload, load_bem_traces])
+def test_damaged_compressed_data_is_reported_as_a_damaged_file(tmp_path, field_arrays, load):
+    path = tmp_path / "field.npz"
+    np.savez_compressed(path, **field_arrays)
+    content = bytearray(path.read_bytes())
+    with zipfile.ZipFile(path) as archive:
+        for member in archive.infolist():
+            name, extra = content[member.header_offset + 26], content[member.header_offset + 28]
+            content[member.header_offset + 30 + name + extra] = 0xFF  # No deflate block starts so.
+    path.write_bytes(content)
+    with pytest.raises(FemFieldCorrupt):
+        load(path, 1000., "front")
 
 
 @pytest.mark.parametrize("index", [0, 1])

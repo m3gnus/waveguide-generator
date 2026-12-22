@@ -7,7 +7,13 @@ from pathlib import Path
 import numpy as np
 
 from server.contracts.conventions import SOLVER_TIME_CONVENTION
-from server.jobs.fem_field import FemFieldCorrupt, FemFieldInvalidSelection, _pressure_slice, retained_frequency_index
+from server.jobs.fem_field import (
+    DAMAGED_SIDECAR,
+    FemFieldCorrupt,
+    FemFieldInvalidSelection,
+    _pressure_slice,
+    retained_frequency_index,
+)
 from server.solver.beat_adapter.mesh import SurfaceMesh
 from server.solver.beat_adapter.trace_retention import MAX_BEM_TRACE_BYTES, check_trace_size as check_trace_size
 
@@ -52,5 +58,5 @@ def load_bem_traces(path: Path, frequency: float, channel: str):
             return SurfaceMesh(xyz, faces, np.ones(len(faces), dtype=int), (), ()), pressure, neumann, speed, density, symmetry, rotation
     except (FemFieldCorrupt, FemFieldInvalidSelection, FileNotFoundError):
         raise
-    except (ValueError, KeyError, TypeError, EOFError, zipfile.BadZipFile) as exc:
+    except DAMAGED_SIDECAR as exc:
         raise FemFieldCorrupt("BEM trace sidecar is corrupt") from exc
