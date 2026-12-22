@@ -61,26 +61,30 @@ describe('a design assembly in the shared Drivers section', () => {
     host = document.createElement('div'); document.body.append(host); root = createRoot(host);
     await act(async () => { root.render(<QueryClientProvider client={new QueryClient()}><ParamPanel tab="simulation"/></QueryClientProvider>); });
   });
-  afterEach(() => { act(() => root.unmount()); host.remove(); vi.clearAllMocks(); });
+  afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers(); vi.clearAllMocks(); });
+  const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
   it('searches the library once per pause in typing, not per keystroke', async () => {
     const { searchDrivers } = await import('../api/drivers');
+    vi.useFakeTimers();
     act(() => solveDriver().click());
     const search = host.querySelector<HTMLInputElement>('[role="combobox"][aria-label="Find driver for Woofer 1"]')!;
     await act(async () => { search.focus(); });
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 200)); });
+    await wait(150);
     vi.mocked(searchDrivers).mockClear();
     const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     for (const text of ['s', 'sb', 'sb1', 'sb15']) {
       await act(async () => { setValue.call(search, text); search.dispatchEvent(new Event('input', { bubbles: true })); });
     }
+    await wait(149);
     expect(searchDrivers).not.toHaveBeenCalled();
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 200)); });
+    await wait(1);
     expect(vi.mocked(searchDrivers).mock.calls.map(([request]) => request?.q)).toEqual(['sb15']);
   });
 
   it('picks the hit for the typed text when Enter beats the search pause', async () => {
     const { searchDrivers } = await import('../api/drivers');
+    vi.useFakeTimers();
     // Each search answers one hit named after its query.
     vi.mocked(searchDrivers).mockImplementation(async (query) => { const q = query?.q ?? ''; return {
       items: [{
@@ -94,16 +98,19 @@ describe('a design assembly in the shared Drivers section', () => {
     act(() => solveDriver().click());
     const search = host.querySelector<HTMLInputElement>('[role="combobox"][aria-label="Find driver for Woofer 1"]')!;
     await act(async () => { search.focus(); });
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 200)); });
+    await wait(150);
     const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     await act(async () => { setValue.call(search, 'sb1'); search.dispatchEvent(new Event('input', { bubbles: true })); });
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 200)); });
+    await wait(150);
     // 'sb1' answered; now type on and press Enter inside the pause.
     await act(async () => { setValue.call(search, 'sb15'); search.dispatchEvent(new Event('input', { bubbles: true })); });
     await act(async () => { search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
-    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    await wait(0);
     expect(vi.mocked(searchDrivers).mock.calls.at(-1)?.[0]?.q).toBe('sb15');
     expect(drivers()?.[woofer].exterior_transducer).toMatchObject({ re_ohm: 5.6 });
+    const asked = vi.mocked(searchDrivers).mock.calls.length;
+    await wait(150);
+    expect(searchDrivers).toHaveBeenCalledTimes(asked);
   });
 
   it('lists the horn and each woofer by name before any build, with the build\'s fixed motion', () => {
