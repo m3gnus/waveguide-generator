@@ -1813,7 +1813,7 @@ if source == {str(install.target)!r}:
         wait_marker(proc, moved)
         os.kill(proc.pid, signal.SIGTERM)
         release_move.touch()
-        wait_marker(proc, capture)
+        wait_marker(proc, capture, timeout=15)  # After the signal: part of the cancellation.
         capture_pid = int(capture.read_text())
         proc.installer_family.live()
         # The child has not installed a trap yet. A second group signal must

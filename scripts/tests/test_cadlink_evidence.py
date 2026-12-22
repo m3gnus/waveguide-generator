@@ -406,3 +406,21 @@ def test_an_existing_output_is_refused_and_kept(tmp_path: Path, capsys: pytest.C
     printed = capsys.readouterr()
     assert printed.out == ""
     assert f"{output} already exists" in printed.err and "--output" in printed.err
+
+
+def test_an_archive_that_could_not_be_finished_leaves_the_name_free(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data, output = tmp_path / "data", tmp_path / "evidence.zip"
+    data.mkdir()
+
+    def disk_full(self, name, payload):
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(zipfile.ZipFile, "writestr", disk_full)
+        with pytest.raises(OSError, match="No space left"):
+            cadlink_evidence.main([str(data), "--output", str(output)])
+    assert not output.exists()
+    assert cadlink_evidence.main([str(data), "--output", str(output)]) == 0
+    assert zipfile.is_zipfile(output)
