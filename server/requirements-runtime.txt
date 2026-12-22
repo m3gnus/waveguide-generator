@@ -1,7 +1,7 @@
 # Waveguide Generator runtime, verified with CPython 3.13.
 # Hornlab-owned modules are locked separately in requirements-pins.txt.
 fastapi==0.136.3
-gmsh==4.15.2
+gmsh==5.0.0
 matplotlib==3.10.9
 meshio==5.3.5
 numpy==2.4.6
