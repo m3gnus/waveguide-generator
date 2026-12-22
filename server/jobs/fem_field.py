@@ -16,6 +16,17 @@ class FemFieldInvalidSelection(ValueError):
     """A requested frequency or channel is not retained."""
 
 
+def retained_frequency_index(frequencies: np.ndarray, frequency: float) -> int | None:
+    """The stored frequency nearest to the one asked for, ``None`` if none matches.
+
+    Stored frequencies may lie closer together than the match tolerance, so the
+    first match is not always the one the user selected.
+    """
+
+    index = int(np.argmin(np.abs(frequencies - frequency)))
+    return index if np.isclose(frequencies[index], frequency, rtol=1e-9, atol=0) else None
+
+
 def _encode(array: np.ndarray, dtype: str) -> str:
     converted = np.asarray(array, dtype=dtype)
     if converted.dtype.kind == "f" and not np.isfinite(converted).all():
@@ -98,10 +109,9 @@ def load_fem_field_payload(path: Path, frequency: float | None,
             if frequency is None:
                 frequency_index = 0
             else:
-                matches = np.flatnonzero(np.isclose(frequencies, frequency, rtol=1e-9, atol=0))
-                if not len(matches):
+                frequency_index = retained_frequency_index(frequencies, frequency)
+                if frequency_index is None:
                     raise FemFieldInvalidSelection("Frequency is not retained in this FEM field")
-                frequency_index = int(matches[0])
             selected_channel = channels[0] if channel is None else channel
             if selected_channel not in channels:
                 raise FemFieldInvalidSelection("Channel is not retained in this FEM field")

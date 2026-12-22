@@ -278,6 +278,18 @@ def test_v2_refuses_invalid_normalization_axes_and_voltage(field_app, field_arra
     assert status == 500
 
 
+@pytest.mark.parametrize("index", [0, 1])
+def test_each_of_two_nearly_equal_frequencies_shows_its_own_field(tmp_path, field_arrays, index):
+    """The frequencies lie closer together than the tolerance a request is matched with."""
+    frequencies = np.asarray([1000., 1000.0000005])
+    path = tmp_path / "field.npz"
+    np.savez(path, **{**field_arrays, "frequencies_hz": frequencies})
+    payload = load_fem_field_payload(path, float(frequencies[index]), "front")
+    assert payload["frequency_hz"] == frequencies[index]
+    np.testing.assert_array_equal(np.frombuffer(base64.b64decode(payload["pressure_real"]), "<f4"),
+                                  field_arrays["pressure"][index, 0].real)
+
+
 @pytest.mark.parametrize("old_voltage", [None, 0.])
 def test_ideal_v2_field_accepts_missing_or_legacy_zero_voltage(field_app, field_arrays, old_voltage):
     app, store = field_app

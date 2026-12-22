@@ -871,6 +871,19 @@ def test_adaptive_dense_feature_bins_bound_memory_and_local_scaling(symmetry):
     assert distance_counts[1] < distance_counts[0] * 2
 
 
+@pytest.mark.parametrize("index", [0, 1])
+def test_each_of_two_nearly_equal_frequencies_loads_its_own_traces(stored, index):
+    store, _, _, _, traces = stored
+    frequencies = np.asarray([1000., 1000.0000005])
+    pressure, neumann = (np.asarray(traces[name])[:1] for name in ("pressure", "neumann"))
+    store.store_bem_trace_arrays("field", {**traces, "frequencies_hz": frequencies,
+        "pressure": np.concatenate([pressure, 2 * pressure]), "neumann": np.concatenate([neumann, 2 * neumann])})
+    channel = np.asarray(traces["channel_ids"]).tolist()[0]
+    _mesh, loaded, flux, *_ = store.load_bem_traces("field", float(frequencies[index]), channel)
+    np.testing.assert_allclose(loaded, (index + 1) * pressure[0, 0], rtol=1e-6)
+    np.testing.assert_allclose(flux, (index + 1) * neumann[0, 0], rtol=1e-6)
+
+
 def test_corrupt_retained_bem_trace_route_returns_gone(stored, caplog):
     store, _, _, _, arrays = stored
     store.store_bem_trace_arrays("field", {**arrays, "neumann": np.full(arrays["neumann"].shape, np.nan, complex)})
