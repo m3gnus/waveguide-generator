@@ -78,7 +78,17 @@ def test_viewport_shares_flush_admission(enclosure_design, lod, margin, refused)
 
 # Below 0.1 mm the baffle is flush, whatever the exact margin; from 0.1 mm it is
 # an ordinary one. Symmetry decides which sides are real, so both kinds are built
-# for every symmetry, and a margin between them once.
+# for every symmetry, and a margin between them once. The whole and the quarter
+# flush box keep the design's own element sizes; the others use coarse ones,
+# which change neither the box nor the rim sampling an enclosure is admitted on.
+AS_SAVED = {("full", 0), ("quarter", 0)}
+
+
+def _with_coarse_elements(design):
+    design["mesh"].update(throat_resolution=10, mouth_resolution=20, rear_resolution=50)
+    design["enclosure"].update(front_resolution=60, back_resolution=80)
+
+
 @pytest.mark.parametrize(("symmetry", "margin", "refused"), [
     *[(symmetry, margin, refused)
       for symmetry in ("auto", "full", "half_xz", "half_yz", "quarter")
@@ -90,6 +100,8 @@ def test_plan_submit_and_solver_mesh_share_enclosure_admission(
 ):
     for name in ("space_l", "space_r", "space_t", "space_b"):
         enclosure_design["enclosure"][name] = margin
+    if (symmetry, margin) not in AS_SAVED:
+        _with_coarse_elements(enclosure_design)
 
     async def no_build(*args, **kwargs):
         pytest.fail("a refused enclosure must not start a mesh build")
