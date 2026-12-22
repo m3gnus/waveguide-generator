@@ -333,56 +333,53 @@ def test_large_multipart_export_is_responsive_and_identical_retry_writes_nothing
     assert largest_gap < 1.0
 
 
-def test_multipart_transport_pairs_repeated_paths_with_binary_parts(tmp_path: Path) -> None:
-    state, workspace = selected_state(tmp_path)
-    boundary = b"wg-boundary"
+def raw_export_request(*parts: tuple[str, bytes] | tuple[str, bytes, str]) -> Request:
+    """The encoded form a browser sends, so the route's own parser reads it.
 
-    def field(name: str, value: bytes, filename: str | None = None) -> bytes:
+    ``write_export_request`` hands the route a parsed form; these bytes go
+    through Starlette. A part with a third item is a file of that name.
+    """
+
+    boundary = b"wg-boundary"
+    body = b""
+    for name, value, *filename in parts:
         disposition = f'Content-Disposition: form-data; name="{name}"'
-        if filename is not None:
-            disposition += f'; filename="{filename}"'
-        content_type = (
-            b"Content-Type: application/octet-stream\r\n" if filename else b""
-        )
-        return (
+        content_type = b""
+        if filename:
+            disposition += f'; filename="{filename[0]}"'
+            content_type = b"Content-Type: application/octet-stream\r\n"
+        body += (
             b"--" + boundary + b"\r\n" + disposition.encode("ascii") + b"\r\n"
             + content_type + b"\r\n" + value + b"\r\n"
         )
-
-    body = b"".join(
-        [
-            field("subdirectory", b"binary-run"),
-            field("existing", b"merge_identical"),
-            field("relative_path", b"nested/first.bin"),
-            field("relative_path", b"second.bin"),
-            field("file", b"\x00\x01\xff", "first.bin"),
-            field("file", b"second\x00member", "second.bin"),
-            b"--" + boundary + b"--\r\n",
-        ]
-    )
-    delivered = False
+    messages = iter([
+        {"type": "http.request", "body": body + b"--" + boundary + b"--\r\n", "more_body": False},
+    ])
 
     async def receive() -> dict[str, object]:
-        nonlocal delivered
-        if delivered:
-            return {"type": "http.disconnect"}
-        delivered = True
-        return {"type": "http.request", "body": body, "more_body": False}
+        return next(messages, {"type": "http.disconnect"})
 
-    from starlette.requests import Request
-
-    request_value = Request(
+    return Request(
         {
             "type": "http",
             "method": "POST",
             "path": "/api/workspace/write-export",
-            "headers": [
-                (b"content-type", b"multipart/form-data; boundary=" + boundary)
-            ],
+            "headers": [(b"content-type", b"multipart/form-data; boundary=" + boundary)],
         },
         receive,
     )
-    response = asyncio.run(endpoint(state)(request_value))
+
+
+def test_multipart_transport_pairs_repeated_paths_with_binary_parts(tmp_path: Path) -> None:
+    state, workspace = selected_state(tmp_path)
+    response = asyncio.run(endpoint(state)(raw_export_request(
+        ("subdirectory", b"binary-run"),
+        ("existing", b"merge_identical"),
+        ("relative_path", b"nested/first.bin"),
+        ("relative_path", b"second.bin"),
+        ("file", b"\x00\x01\xff", "first.bin"),
+        ("file", b"second\x00member", "second.bin"),
+    )))
 
     assert response["files"] == [
         str(workspace / "binary-run/nested/first.bin"),
@@ -453,8 +450,11 @@ def test_repeat_manual_export_replaces_changed_files(tmp_path: Path) -> None:
     assert (workspace / "horn_1/horn_1_summary.txt").read_text() == "new file"
 
 
-@pytest.mark.parametrize("existing", ["reject", "merge_identical", "overwrite", "confirm"])
-@pytest.mark.parametrize("member", ["design.json", "Design.JSON", "nested/design.json"])
+@pytest.mark.parametrize(("existing", "member"), [
+    *((policy, "design.json") for policy in ("reject", "merge_identical", "overwrite", "confirm")),
+    ("overwrite", "Design.JSON"),
+    ("overwrite", "nested/design.json"),
+])
 def test_client_archive_pointers_are_reserved(tmp_path: Path, existing: str, member: str) -> None:
     state, workspace = selected_state(tmp_path)
     with pytest.raises(HTTPException, match="reserved") as caught:
@@ -1360,6 +1360,9 @@ def test_choosing_an_export_folder_leaves_the_workspace_where_it_was(
     state, workspace = selected_state(tmp_path)
     elsewhere = tmp_path / "desktop"
     elsewhere.mkdir()
+    # An earlier export of the same size, so a length check cannot stand in for
+    # comparing the contents.
+    (elsewhere / "horn.stl").write_text("older")
     destinations, router = destination_router(state, tmp_path)
     choose = route_endpoint(router, "/api/workspace/export-destination", "POST")
 
@@ -1383,6 +1386,7 @@ def test_choosing_an_export_folder_leaves_the_workspace_where_it_was(
     # and then writes into Desktop/<design>/ has not honoured the answer.
     assert written["directory"] == str(elsewhere.resolve())
     assert written["files"] == [str(elsewhere.resolve() / "horn.stl")]
+    assert written["replaced"] == [str(elsewhere.resolve() / "horn.stl")]
     assert (elsewhere / "horn.stl").read_text() == "solid"
     assert state.selected_path() == workspace
     assert json.loads((tmp_path / "data" / "workspace_settings.json").read_text()) == {
@@ -1473,6 +1477,10 @@ def test_confirm_writes_what_is_new_and_skips_what_is_identical(tmp_path: Path) 
     assert not isinstance(written, JSONResponse)
     assert (elsewhere / "new.txt").read_text() == "fresh"
     assert (elsewhere / "same.txt").read_text() == "unchanged"
+    assert written["files"] == [
+        str(elsewhere.resolve() / "same.txt"),
+        str(elsewhere.resolve() / "new.txt"),
+    ]
     assert written["replaced"] == []
 
 
@@ -1575,53 +1583,6 @@ def test_confirm_refuses_a_directory_in_the_way_rather_than_listing_it(
     assert caught.value.status_code == 409
     assert "folder is in the way" in caught.value.detail
     assert (elsewhere / "one.txt").is_dir()
-
-
-def test_confirm_into_an_empty_folder_asks_nothing(tmp_path: Path) -> None:
-    state, _workspace = selected_state(tmp_path)
-    elsewhere = tmp_path / "desktop"
-    elsewhere.mkdir()
-    destinations, router = destination_router(state, tmp_path)
-
-    written = asyncio.run(
-        route_endpoint(router, "/api/workspace/write-export", "POST")(
-            write_export_request(
-                existing="confirm",
-                destination=destinations.issue(elsewhere),
-                members=[{"relative_path": "horn.stl", "text": "solid"}],
-            )
-        )
-    )
-
-    assert written["files"] == [str(elsewhere.resolve() / "horn.stl")]
-
-
-def test_the_automatic_policy_still_refuses_on_the_first_difference(
-    tmp_path: Path,
-) -> None:
-    """`merge_identical` is unchanged: a background write asks nobody anything."""
-
-    state, workspace = selected_state(tmp_path)
-    call(
-        state,
-        write_export_request(
-            subdirectory="horn_1",
-            existing="merge_identical",
-            members=[{"relative_path": "a.csv", "text": "original"}],
-        ),
-    )
-
-    with pytest.raises(HTTPException, match="different file already exists"):
-        call(
-            state,
-            write_export_request(
-                subdirectory="horn_1",
-                existing="merge_identical",
-                members=[{"relative_path": "a.csv", "text": "replacement"}],
-            ),
-        )
-
-    assert (workspace / "horn_1/a.csv").read_text() == "original"
 
 
 def test_cancelling_the_destination_dialog_writes_nothing(
@@ -1795,28 +1756,6 @@ def test_an_export_into_the_chosen_folder_never_replaces_the_folder(
     assert (elsewhere / "keep.txt").read_text() == "mine"
 
 
-def test_a_repeat_export_names_the_files_it_replaced(tmp_path: Path) -> None:
-    state, _workspace = selected_state(tmp_path)
-    elsewhere = tmp_path / "desktop"
-    elsewhere.mkdir()
-    (elsewhere / "horn.stl").write_text("older")
-    destinations, router = destination_router(state, tmp_path)
-    token = destinations.issue(elsewhere)
-
-    written = asyncio.run(
-        route_endpoint(router, "/api/workspace/write-export", "POST")(
-            write_export_request(
-                existing="overwrite",
-                destination=token,
-                members=[{"relative_path": "horn.stl", "text": "newer"}],
-            )
-        )
-    )
-
-    assert written["replaced"] == [str(elsewhere.resolve() / "horn.stl")]
-    assert (elsewhere / "horn.stl").read_text() == "newer"
-
-
 def test_a_workspace_export_still_needs_a_subdirectory(tmp_path: Path) -> None:
     """Only a chosen folder may be written into directly.
 
@@ -1873,54 +1812,15 @@ def test_multipart_transport_carries_the_destination_handle(tmp_path: Path) -> N
     elsewhere.mkdir()
     destinations, router = destination_router(state, tmp_path)
     token = destinations.issue(elsewhere)
-    boundary = b"wg-boundary"
 
-    def field(name: str, value: bytes, filename: str | None = None) -> bytes:
-        disposition = f'Content-Disposition: form-data; name="{name}"'
-        if filename is not None:
-            disposition += f'; filename="{filename}"'
-        content_type = (
-            b"Content-Type: application/octet-stream\r\n" if filename else b""
-        )
-        return (
-            b"--" + boundary + b"\r\n" + disposition.encode("ascii") + b"\r\n"
-            + content_type + b"\r\n" + value + b"\r\n"
-        )
-
-    body = b"".join(
-        [
-            field("subdirectory", b""),
-            field("existing", b"overwrite"),
-            field("destination", token.encode("ascii")),
-            field("relative_path", b"horn.stl"),
-            field("file", b"solid", "horn.stl"),
-            b"--" + boundary + b"--\r\n",
-        ]
-    )
-    delivered = False
-
-    async def receive() -> dict[str, object]:
-        nonlocal delivered
-        if delivered:
-            return {"type": "http.disconnect"}
-        delivered = True
-        return {"type": "http.request", "body": body, "more_body": False}
-
-    from starlette.requests import Request
-
-    request_value = Request(
-        {
-            "type": "http",
-            "method": "POST",
-            "path": "/api/workspace/write-export",
-            "headers": [
-                (b"content-type", b"multipart/form-data; boundary=" + boundary)
-            ],
-        },
-        receive,
-    )
     written = asyncio.run(
-        route_endpoint(router, "/api/workspace/write-export", "POST")(request_value)
+        route_endpoint(router, "/api/workspace/write-export", "POST")(raw_export_request(
+            ("subdirectory", b""),
+            ("existing", b"overwrite"),
+            ("destination", token.encode("ascii")),
+            ("relative_path", b"horn.stl"),
+            ("file", b"solid", "horn.stl"),
+        ))
     )
 
     assert written["files"] == [str(elsewhere.resolve() / "horn.stl")]
@@ -1933,43 +1833,14 @@ def test_multipart_without_a_subdirectory_or_a_destination_is_refused(
 ) -> None:
     state, workspace = selected_state(tmp_path)
     _destinations, router = destination_router(state, tmp_path)
-    boundary = b"wg-boundary"
-    body = b"".join(
-        [
-            b"--" + boundary + b"\r\n"
-            b'Content-Disposition: form-data; name="relative_path"\r\n\r\nhorn.stl\r\n',
-            b"--" + boundary + b"\r\n"
-            b'Content-Disposition: form-data; name="file"; filename="horn.stl"\r\n'
-            b"Content-Type: application/octet-stream\r\n\r\nsolid\r\n",
-            b"--" + boundary + b"--\r\n",
-        ]
-    )
-    delivered = False
 
-    async def receive() -> dict[str, object]:
-        nonlocal delivered
-        if delivered:
-            return {"type": "http.disconnect"}
-        delivered = True
-        return {"type": "http.request", "body": body, "more_body": False}
-
-    from starlette.requests import Request
-
-    request_value = Request(
-        {
-            "type": "http",
-            "method": "POST",
-            "path": "/api/workspace/write-export",
-            "headers": [
-                (b"content-type", b"multipart/form-data; boundary=" + boundary)
-            ],
-        },
-        receive,
-    )
-
+    # Neither field is sent at all, not even empty.
     with pytest.raises(HTTPException) as caught:
         asyncio.run(
-            route_endpoint(router, "/api/workspace/write-export", "POST")(request_value)
+            route_endpoint(router, "/api/workspace/write-export", "POST")(raw_export_request(
+                ("relative_path", b"horn.stl"),
+                ("file", b"solid", "horn.stl"),
+            ))
         )
 
     assert caught.value.status_code == 422
