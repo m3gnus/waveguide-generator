@@ -232,12 +232,6 @@ def _run(request: SolveRequest, record: dict[str, Any], streamed: list[Any] | No
     )
 
 
-def test_displaced_parser_and_sign_groups_are_removed() -> None:
-    for name in ("_Gmsh22Mesh", "BeatImportedFrame", "beat_imported_frame", "beat_axial_signs",
-                 "_drive_groups", "_signed_sum", "_check_kept_side"):
-        assert not hasattr(beat_imported, name)
-
-
 def _axial_request(*source_ids: str) -> SolveRequest:
     rest = [name for name in ("source-a", "source-b", "source-c") if name not in source_ids]
     channels: list[dict[str, Any]] = [

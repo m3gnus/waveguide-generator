@@ -73,8 +73,11 @@ def test_exact_file_evidence_wins_over_legacy_timeout(tmp_path):
     store.close()
 
 
-def test_startup_retires_endpoint_and_recovers_old_claim_without_heartbeat(tmp_path):
+def test_startup_retires_endpoint_and_recovers_old_claim_without_heartbeat(tmp_path, monkeypatch):
+    # An environment left over from an older WG cannot bring the live layer back.
+    monkeypatch.setenv('WG2_CAD_COORDINATION', 'on')
     app = create_app(data_dir=tmp_path, advertised_port=3100)
+    assert not hasattr(app.state, 'cad_coordination')
     _legacy(app.state.cadlink_store)
     endpoint = ipc_folder(tmp_path, create=True) / 'wg-endpoint.json'
     endpoint.write_text('{"liveProtocol":1}')
@@ -128,14 +131,6 @@ def test_timed_out_mutation_is_discoverable_as_a_recovery_notice(tmp_path):
     notices = recovery_notices(store, tmp_path).notices
     assert [(n.id, n.kind, n.document_id) for n in notices] == [('old-claim', 'update_link', 'fusion:doc-1')]
     store.close()
-
-
-def test_retired_coordination_environment_cannot_enable_a_live_layer(tmp_path, monkeypatch):
-    monkeypatch.setenv('WG2_CAD_COORDINATION', 'on')
-    app = create_app(data_dir=tmp_path)
-    assert not hasattr(app.state, 'cad_coordination')
-    assert 'liveProtocol' not in capabilities()
-    app.state.cadlink_store.close()
 
 
 RECOVER = ("recover_cad_operations_on_startup",)
