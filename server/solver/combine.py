@@ -764,6 +764,17 @@ def _max_output_payload(
     }
 
 
+def _share_observation_grid(result: Any, field: np.ndarray, other: Any, other_field: np.ndarray) -> bool:
+    """Whether two solved fields were sampled at the same angles of the same planes."""
+
+    return (
+        field.shape == other_field.shape
+        and np.array_equal(np.asarray(result.observation_angles_deg, dtype=np.float64),
+                           np.asarray(other.observation_angles_deg, dtype=np.float64), equal_nan=True)
+        and list(result.observation_planes) == list(other.observation_planes)
+    )
+
+
 def combine_drive_channels(
     results_by_id: Mapping[str, Any],
     *,
@@ -813,7 +824,6 @@ def combine_drive_channels(
                 continue
             results = [results_by_id[channel_id] for channel_id in ids]
             frequencies = np.asarray(base.frequencies_hz)
-            angles = np.asarray(base.observation_angles_deg)
             factors = member_processing_weights(
                 frequencies, {channel_id: member_processing[channel_id] for channel_id in processed}
             ) if processed else {}
@@ -827,9 +837,7 @@ def combine_drive_channels(
             fields = [scaled(np.asarray(result.pressure_complex, dtype=np.complex128), channel_id)
                       for channel_id, result in zip(ids, results, strict=True)]
             if any(not np.array_equal(np.asarray(result.frequencies_hz), frequencies)
-                   or not np.array_equal(np.asarray(result.observation_angles_deg), angles)
-                   or list(result.observation_planes) != list(base.observation_planes)
-                   or field.shape != fields[0].shape
+                   or not _share_observation_grid(result, field, base, fields[0])
                    for result, field in zip(results, fields, strict=True)):
                 raise ValueError("combine members do not share one observation grid")
             spheres = [scaled(getattr(result, "sphere_pressure_complex", None), channel_id)
@@ -888,7 +896,7 @@ def combine_drive_channels(
         field = np.asarray(result.pressure_complex, dtype=np.complex128)
         if field.ndim != 3:
             raise ValueError("combine members must carry (F, P, N) pressure fields")
-        if fields and field.shape != next(iter(fields.values())).shape:
+        if fields and not _share_observation_grid(result, field, base, fields[members[0]]):
             raise ValueError("combine members do not share one observation grid")
         fields[name] = field
 
