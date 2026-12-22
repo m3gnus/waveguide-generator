@@ -194,11 +194,16 @@ def test_ath_roundover_is_named_in_report_and_removed_lip(client):
     assert any(feature['name'] == 'Rolled-back lip removed' for feature in response.json()['report']['features'])
 
 
+#: One conversion serves three tests, so they share the worker that makes it.
+DEFAULT_ROSSE = pytest.mark.xdist_group('default-rosse-conversion')
+
+
 @pytest.fixture(scope='module')
 def default_rosse_conversion():
     return convert({'formula': 'R-OSSE'})
 
 
+@DEFAULT_ROSSE
 def test_default_rosse_converts_through_fold_and_reports_removed_lip(default_rosse_conversion):
     from server.jobs.freeform_conversion import _sample, _meridians, _end_angle, _kept_wall
     result = default_rosse_conversion
@@ -252,6 +257,7 @@ def test_fold_before_later_maximum_still_refuses():
         _kept_wall(np.array([[[0, 1], [2, 3], [1, 4], [3, 5]]]))
 
 
+@DEFAULT_ROSSE
 @pytest.mark.parametrize('mounting', ['infinite-baffle', 'enclosure'])
 def test_lip_dependent_baffle_and_enclosure_changes_are_reported(default_rosse_conversion, mounting):
     from server.jobs.freeform_conversion import _construction_changes
