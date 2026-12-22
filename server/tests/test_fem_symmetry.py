@@ -103,7 +103,9 @@ def symmetry_bundle(root: Path, planes=("x0", "y0"), *, authored=False, sealed=F
             "cut_planes": list(planes), "declared_by": "cad-author",
             "evidence": {p: {"min_mm": 0, "max_mm": 22 if p == "x0" else 17,
                               "tolerance_mm": .001} for p in planes}}
-        manifest["assembly"]["n_bodies_expected"] = len(_run_in_gmsh_session(_surface_count, root / "material.step"))
+        # Count what the file declares: Gmsh 5 writes joined faces as one body.
+        from server.mesh.imported import declared_step_bodies
+        manifest["assembly"]["n_bodies_expected"] = declared_step_bodies(root / "material.step")["surface_models"]
         for plane in planes:
             manifest["assembly"]["bbox_mm"][0][{"x0": 0, "y0": 1}[plane]] = 0
     manifest["scope"]["included"] = [{"object_id": "walls", "name": "Box walls",
@@ -121,14 +123,6 @@ def symmetry_bundle(root: Path, planes=("x0", "y0"), *, authored=False, sealed=F
     member.parent.mkdir(parents=True)
     member.write_bytes(air)
     return bundle, manifest, region
-
-
-def _surface_count(path):
-    import gmsh
-    gmsh.model.add("inventory")
-    roots = gmsh.model.occ.importShapes(str(path))
-    gmsh.model.remove()
-    return roots
 
 
 def mesh_pair(root, planes, *, geometry_planes=None):

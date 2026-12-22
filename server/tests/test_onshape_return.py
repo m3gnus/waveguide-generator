@@ -664,7 +664,7 @@ def test_occ_qualification_then_sewing_does_not_pollute_onshape_returns(tmp_path
             sys.executable,
             "scripts/run_tests.py",
             "server/tests/test_cadlink_isolation.py::test_occ_parallel_preserves_small_fixture_mesh_arrays",
-            "server/tests/test_occ_healing_preserves_solids.py::test_sewing_alone_dissolves_the_solid",
+            "server/tests/test_occ_healing_preserves_solids.py::test_sewing_alone_keeps_the_solid",
             "server/tests/test_onshape_return.py::test_source_bearing_return_passes_the_existing_ingest_pipeline[2.0]",
             "server/tests/test_onshape_return.py::test_an_onshape_return_rebuilds_with_the_local_mesh_controls",
             "-n", "0",
