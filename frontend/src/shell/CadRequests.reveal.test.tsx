@@ -86,9 +86,11 @@ describe('Show reveals the requests it counts', () => {
     expect(workspaceNavigation.getRevealTarget()).toBeNull();
   });
 
-  it.each((['preparing', 'queued', 'running'] as const).flatMap(status =>
-    (['current', 'earlier', 'parametric', 'file'] as const).map(location => ({ status, location })),
-  ))('gives a $status restart-held job Stop at $location and preserves it through Clear all', async ({ status, location }) => {
+  // Every active status passes one predicate (cadRequests.test.ts), so only one of them visits every location.
+  it.each([
+    ...(['current', 'earlier', 'parametric', 'file'] as const).map(location => ({ status: 'preparing' as const, location })),
+    { status: 'queued', location: 'current' }, { status: 'running', location: 'current' },
+  ] as const)('gives a $status restart-held job Stop at $location and preserves it through Clear all', async ({ status, location }) => {
     workspaceModeStore.setMode(location === 'parametric' ? 'parametric' : 'cad');
     workspaceModeStore.setImportedInput(location === 'file' ? 'file' : 'cad');
     const refused = migratedCadRequestFixture();
