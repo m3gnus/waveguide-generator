@@ -55,6 +55,16 @@ function openChain(length: number, offset = 0): Segment[] {
 }
 
 describe('contourPolylines', () => {
+  it.each(['x', 'y'] as const)('joins ends within the tolerance on either side of a bucket edge in %s, and no further', (axis) => {
+    const at = (along: number): [number, number] => axis === 'x' ? [along, 3] : [3, along];
+    // 0.49 and 0.51 quanta round to different buckets, 0.02 quanta apart.
+    const chain = contourPolylines([[...at(-1), ...at(4.9e-8)], [...at(1), ...at(5.1e-8)]]);
+    expect(chain).toHaveLength(1);
+    expect(chain[0]).toHaveLength(3);
+    expect([chain[0][0], chain[0][2]].sort((a, b) => a[0] + a[1] - b[0] - b[1])).toEqual([at(-1), at(1)]);
+    expect(contourPolylines([[...at(-1), ...at(0)], [...at(1), ...at(1e-7)]])).toHaveLength(2);
+  });
+
   it('joins a chain into one polyline regardless of input order', () => {
     const chain = openChain(6);
     const joined = contourPolylines(shuffle(chain, 7));

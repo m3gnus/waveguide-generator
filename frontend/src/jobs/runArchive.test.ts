@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { JobItem } from '../api/jobsSocket';
 import { archiveFolderForJob, exportSubdirectoryForJob } from './exportNaming';
 import { runOrigin } from './runIdentity';
@@ -18,6 +18,8 @@ function jobItem(overrides: Partial<JobItem> = {}): JobItem {
     log_tail: [], ...overrides,
   };
 }
+
+afterEach(() => { vi.useRealTimers(); });
 
 describe('run archive layout', () => {
   it('archives the file mesh transform, physical tag mapping and resolved drive setup', () => {
@@ -66,8 +68,12 @@ describe('run archive layout', () => {
   });
 
   it('archives the same run to identical bytes so a repeat write is a no-op', () => {
-    const job = jobItem();
-    expect(buildRunRecord(job).text).toBe(buildRunRecord(job).text);
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-08-20T09:00:00Z') });
+    const members = ['3_Big_Horn.frd', '3_Big_Horn.zma', '3_Big_Horn.csv'];
+    const first = buildRunRecord(jobItem(), undefined, members).text;
+    expect(JSON.parse(first).artifacts.files).toHaveLength(3);
+    vi.setSystemTime(Date.parse('2026-08-21T11:30:00Z'));
+    expect(buildRunRecord(structuredClone(jobItem()), undefined, [...members].reverse()).text).toBe(first);
   });
 
   it('records the separately retained radiation artifacts and their convention', () => {

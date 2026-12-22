@@ -18,7 +18,7 @@ import { provideExportDestinationPrompt } from './exportDestinationPrompt';
 import { designForFamily, serializeDesign } from '../stores/design';
 import { newRunBadgeLabel } from './ResultsPanel';
 import { resultExportSnapshot } from '../results/exportContext';
-import { beamShapeMissingReason, ChartDetailDialog, chartImageSource, chartImageFilename, chartUnit, COMPARABLE_CHARTS, comparisonContourPointToPixels, directivityIndexOption, directivityMapPanels, driverChartMissingReason, drivePowerOption, formatGroupDelay, groupDelayMissingReason, groupDelayOption, heatmapOption, impedanceOption, measurementAngleEntries, phaseOption, polarOption, powerResponseOption, resolveMeasurementSelection, ResultsChartGrid, resolvedPolarStepNotice, resultLayoutClass, splOption, splSubtitle } from './ResultsPanel';
+import { beamShapeMissingReason, ChartDetailDialog, chartImageSource, chartImageFilename, chartUnit, COMPARABLE_CHARTS, comparisonContourPointToPixels, directivityIndexOption, directivityMapPanels, driverChartMissingReason, drivePowerOption, formatGroupDelay, groupDelayMissingReason, groupDelayOption, heatmapOption, impedanceOption, measurementAngleEntries, phaseOption, polarOption, powerResponseOption, resolveMeasurementSelection, ResultsChartGrid, resolvedPolarStepNotice, splOption, splSubtitle } from './ResultsPanel';
 
 const chartImageMocks = vi.hoisted(() => ({
   copy: vi.fn<(image: (fetcher: typeof fetch) => Promise<Blob>) => Promise<void>>(),
@@ -687,10 +687,10 @@ describe('results chart layouts', () => {
     vi.restoreAllMocks(); vi.useRealTimers();
   });
 
-  it.each([1, 2, 3, 4, 6])('renders the %i-panel layout with the matching number of cards', (count) => {
+  it.each([1, 2, 3, 4, 5, 6])('renders the %i-panel layout with the matching number of cards', (count) => {
     const chartTypes = Array.from({ length: count }, () => 'summary' as ChartType);
     act(() => root.render(createElement(ResultsChartGrid, { chartTypes, result, named: [], tokens })));
-    expect(host.querySelector('.result-grid')?.classList.contains(resultLayoutClass(count))).toBe(true);
+    expect(host.querySelector('.result-grid')?.classList.contains(`result-layout-${count}`)).toBe(true);
     expect(host.querySelectorAll('.result-card')).toHaveLength(count);
   });
 

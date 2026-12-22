@@ -187,10 +187,8 @@ describe('ReportDialog', () => {
     const checkbox = document.querySelector<HTMLInputElement>('.report-design-toggle input')!;
     expect(checkbox.checked).toBe(false);
 
-    await act(async () => {
-      checkbox.checked = true;
-      checkbox.dispatchEvent(new Event('click', { bubbles: true }));
-    });
+    await act(async () => { checkbox.click(); });
+    expect(checkbox.checked).toBe(true);
     // Close and reopen: the opt-in must not survive into a later report.
     await render(false);
     await render();

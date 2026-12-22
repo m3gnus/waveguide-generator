@@ -228,6 +228,8 @@ describe('results LRU', () => {
   it.each([
     ['half-declared identity', { ...result(), result_contract_version: undefined }, 'missing result_contract_version'],
     ['unsupported version', { ...result(), result_contract_version: 999 }, 'unsupported result version 999'],
+    ['parametric result under the multi-channel version', { ...result(), result_contract_version: 2 }, 'unsupported result version 2'],
+    ['multi-channel result under the parametric version', { ...multiChannelResult(), result_contract_version: 1 }, 'unsupported result version 1'],
   ])('rejects a %s final envelope without caching it', async (_case, payload, message) => {
     resultsCache.clear();
     const fetcher = vi.fn(async () => new Response(JSON.stringify(payload), {
