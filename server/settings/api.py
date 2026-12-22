@@ -65,6 +65,8 @@ def create_settings_router(store: SettingsStore) -> APIRouter:
             return store.delete(namespace, writer=writer, sequence=sequence)
         except StaleWriteError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except SettingsError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         except OSError as exc:
             logger.warning("Request failed: %s", exc)
             raise HTTPException(

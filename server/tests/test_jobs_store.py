@@ -1583,3 +1583,11 @@ def test_startup_sweeps_stale_fem_staging_and_keeps_published_fields(tmp_path):
     assert (terminal / "fem-field.npz").read_bytes() == b"terminal field"
     assert not list(store.field_traces_dir.glob("*/.fem-*"))
     store.recover_on_startup("restart")  # The sweep is idempotent.
+
+
+def test_an_invalid_byte_in_a_run_log_does_not_make_it_unreadable(tmp_path: Path) -> None:
+    store = JobStore(tmp_path / "jobs.db")
+    path = store._job_log_path("run-1")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"started\ncrashed \xff here\n")
+    assert store.get_job_log("run-1") == "started\ncrashed \ufffd here\n"

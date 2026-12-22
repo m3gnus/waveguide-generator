@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 
 from server.preview.core import (
+    CLOSE_RESTARTING,
     CLOSE_TOO_LARGE,
     CLOSE_UNSUPPORTED_VERSION,
     PreviewComputeService,
@@ -1043,3 +1044,21 @@ def test_preview_relevant_config_keeps_every_field_the_builder_reads() -> None:
     # Never mutate the config handed to the builder.
     assert config["mesh"]["angularSegments"] == 40.0
     assert _cache_relevant_config({"formula": "OSSE"}) == {"formula": "OSSE"}
+
+
+def test_a_cancelled_connection_leaves_no_receiver_waiting() -> None:
+    async def scenario() -> None:
+        transport = FakeTransport()
+        before = asyncio.all_tasks()
+        connection = asyncio.create_task(PreviewProtocol(epoch=68).run(transport))
+        await _wait_until(lambda: transport.json)
+        for _ in range(5):  # The receiver and the heartbeat start.
+            await asyncio.sleep(0)
+        assert len(asyncio.all_tasks() - before) > 1
+        connection.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await connection
+        assert transport.closes == [CLOSE_RESTARTING]
+        assert not asyncio.all_tasks() - before
+
+    asyncio.run(scenario())

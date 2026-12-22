@@ -412,6 +412,18 @@ def _exception_record(exc: BaseException, redact: Callable[[str], str] = str) ->
     }
 
 
+def whole_lines(cut: bytes) -> bytes:
+    """A log's cut-off tail from its first whole line; empty when it has none.
+
+    A tail cut in the middle of a line starts with the end of that line, and
+    the end of a home path -- ``ada/Library/...`` -- is what no scrubbing rule
+    recognises, since a rule needs the whole root.
+    """
+
+    newline = re.search(rb"\r\n|\r|\n", cut)
+    return cut[newline.end():] if newline is not None else b""
+
+
 def read_log_tail(path: Path, *, limit: int = MAX_JOB_LOG_TAIL_BYTES) -> tuple[str, bool] | None:
     """The last ``limit`` bytes of a log, from its first whole line; ``None`` if absent."""
 
@@ -424,8 +436,7 @@ def read_log_tail(path: Path, *, limit: int = MAX_JOB_LOG_TAIL_BYTES) -> tuple[s
     except (OSError, ValueError):
         return None
     if start > 0:
-        newline = re.search(rb"\r\n|\r|\n", raw)
-        raw = raw[newline.end():] if newline is not None else b""
+        raw = whole_lines(raw)
     # Universal newlines, as the run's own log view reads it
     # (``JobStore.get_job_log``): a log written with ``\r\n`` -- by a Windows
     # text-mode writer, or copied there -- reads the same in a record.
@@ -832,4 +843,5 @@ __all__ = [
     "reset_incidents",
     "retain_job_logs",
     "summary",
+    "whole_lines",
 ]

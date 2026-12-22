@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import errno
 from pathlib import Path
+import shutil
 import time
 
 import pytest
 
 from server.cadlink.intake import ingest
 from server.cadlink.interpretation import domain_decision as dd
+from server.cadlink.joblane.failure_codes import return_failure_code
 from server.cadlink.joblane.job_shims import sweep_pending_solves
 from server.cadlink.joblane.preparation import RETAIN_TRANSIENT, RETAINED, _retain
 from server.jobs.runtime.imported_refusals import _imported_request_refusal
@@ -52,9 +54,10 @@ def test_a_return_cut_short_by_a_full_disk_is_kept_only_once_it_is_whole(h, monk
     bundles = h.data_dir / "imports" / "bundles"
     with monkeypatch.context() as full:
         torn = _fill_the_disk_during_the_step(full)
-        outcome, _code = _retain(h.store, h.data_dir, h.workspace, "cmd-1")
+        outcome, code = _retain(h.store, h.data_dir, h.workspace, "cmd-1")
     assert torn
     assert outcome == RETAIN_TRANSIENT  # Not acknowledged: the delivery waits for another pass.
+    assert code == "disk_full"  # The reason shown is the one the user can act on.
     assert list(bundles.iterdir()) == []
     assert h.row()["snapshot_json"] is None
     assert h.jobs_store.latest_cad_job("cmd-1") is None
@@ -94,3 +97,12 @@ def test_a_solve_behind_a_full_page_of_waiting_ones_is_still_admitted(h) -> None
     assert h.jobs_store.latest_cad_job("ready")["status"] == "preparing"
     assert [name for name in waiting if h.jobs_store.latest_cad_job(name) is not None] == []
     assert h._loop.run(sweep_pending_solves(h.context())) == 0
+
+
+@pytest.mark.parametrize("text, code", [
+    (str(OSError(errno.ENOSPC, "No space left on device", "copy")), "disk_full"),
+    ("[WinError 112] There is not enough space on the disk: 'copy'", "disk_full"),
+    (str(PermissionError(errno.EACCES, "Permission denied", "copy")), "return_unavailable"),
+])
+def test_a_failed_folder_copy_is_classified_by_the_file_errors_it_collected(text, code) -> None:
+    assert return_failure_code(shutil.Error([("other", "copy", "[Errno 5] Input/output error"), ("source", "copy", text)])) == code

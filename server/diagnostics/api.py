@@ -20,6 +20,7 @@ from server.platform.incidents import (
     configure_incidents,
     record_incident,
     summary as incident_summary,
+    whole_lines,
 )
 from server.platform.paths import app_root, data_paths
 from server.platform.process import background_process_kwargs
@@ -40,7 +41,7 @@ from .incidents import (
     incident_versions,
     recent_incidents,
 )
-from .scrub import scrub_rules
+from .scrub import scrub_rules, scrub_text, scrub_value
 
 
 log = logging.getLogger("wg.diagnostics")
@@ -57,6 +58,8 @@ RECENT_JOB_COUNT = 10
 MAX_CLIENT_ERRORS = 50
 MAX_CLIENT_ERROR_BYTES = 8 * 1024
 MAX_REPORT_DESCRIPTION_CHARS = 64_000
+#: What a report holds in place of a log that no whole line of fits its limit.
+LOG_LINE_TOO_LONG = "The last line of this log is longer than this report can hold, so it was left out.\n"
 BUNDLE_PATH = "/api/diagnostics/bundle"
 # Enough for 64,000 characters even when JSON uses escaped surrogate pairs.
 MAX_REPORT_BODY_BYTES = 1024 * 1024
@@ -126,7 +129,9 @@ def create_diagnostics_router(
     def _store() -> Any:
         return getattr(jobs, "store", None)
 
-    def _recent_jobs() -> list[dict[str, Any]]:
+    def _recent_jobs() -> list[dict[str, Any]] | None:
+        """The newest runs, or ``None`` when the job database cannot list them."""
+
         store = _store()
         if store is None:
             return []
@@ -136,7 +141,7 @@ def create_diagnostics_router(
             # A database too damaged to list is itself worth reporting, and it
             # is exactly the state somebody would be reporting from.
             log.warning("Recent jobs could not be listed for a problem report", exc_info=True)
-            return []
+            return None
         return rows
 
     def _settings_envelope() -> dict[str, Any] | None:
@@ -151,7 +156,7 @@ def create_diagnostics_router(
     async def _summary() -> dict[str, Any]:
         capabilities = await capabilities_or_none(engine_registry, timeout=probe_timeout)
         rules = scrub_rules()
-        jobs_rows = await asyncio.to_thread(_recent_jobs)
+        jobs_rows = await asyncio.to_thread(_recent_jobs) or []
         incidents = await asyncio.to_thread(recent_incidents, paths.root)
         return build_summary(
             build=build,
@@ -201,13 +206,14 @@ def create_diagnostics_router(
         rules = scrub_rules()
         system = collect_system()
         jobs_rows = await asyncio.to_thread(_recent_jobs)
+        missing = ["The list of recent runs"] if jobs_rows is None else []
         incidents = await asyncio.to_thread(bundle_incidents, paths.root, job_id=job)
         summary = build_summary(
             build=build,
             version=version,
             data_dir=paths.root,
             capabilities=capabilities,
-            jobs=jobs_rows,
+            jobs=jobs_rows or [],
             frontend_error_count=len(errors),
             rules=rules,
             system=system,
@@ -220,9 +226,14 @@ def create_diagnostics_router(
             store = _store()
             if store is None:
                 raise HTTPException(status_code=404, detail="This copy of WG cannot include runs in a report.")
-            job_log, job_request = await asyncio.to_thread(_read_job, store, job)
-            if job_log is None:
+            selected = await asyncio.to_thread(_read_job, store, job)
+            if selected is None:
                 raise HTTPException(status_code=404, detail="This run no longer exists. Choose another run for the report.")
+            job_log, job_request, row_read = selected
+            if design and not row_read:
+                missing.append("The design of the selected run")
+            if job_log is None:
+                missing.append("The log of the selected run")
 
         envelope = await asyncio.to_thread(_settings_envelope)
         draft = None
@@ -247,6 +258,7 @@ def create_diagnostics_router(
             frontend_errors=errors.snapshot(),
             incidents=incidents,
             description=description,
+            missing=missing,
         )
         log.info(
             "Problem report built: %d bytes, job=%s, design=%s", len(payload), job or "-", design
@@ -283,9 +295,11 @@ def create_diagnostics_router(
         message = str(entry.get("message") or "").strip()
         if not message:
             raise HTTPException(status_code=400, detail="Describe the problem, then send the report.")
+        # Scrubbed before any cut: no rule recognises a home path cut short.
+        rules = scrub_rules()
         record = {
-            "message": message[:MAX_CLIENT_ERROR_BYTES],
-            "stack": str(entry.get("stack") or "")[:MAX_CLIENT_ERROR_BYTES] or None,
+            "message": scrub_text(message, rules)[:MAX_CLIENT_ERROR_BYTES],
+            "stack": scrub_text(str(entry.get("stack") or ""), rules)[:MAX_CLIENT_ERROR_BYTES] or None,
             "source": str(entry.get("source") or "unknown")[:64],
             "at": str(entry.get("at") or "")[:64] or None,
         }
@@ -296,7 +310,10 @@ def create_diagnostics_router(
         if operation:
             record["operation"] = operation
         if context:
-            record["context"] = bounded(context, limit=512)
+            try:
+                record["context"] = bounded(scrub_value(context, rules), limit=512)
+            except RecursionError:
+                record["context"] = "[nested too deeply to keep]"
         if not errors.record(record):
             # 202, not 429: the interface is already failing, and a rejected
             # error report is not a second failure it should try to handle.
@@ -319,19 +336,33 @@ def create_diagnostics_router(
     return router
 
 
-def _read_job(store: Any, job_id: str) -> tuple[str | None, Any]:
-    """One run's log and its stored request, or ``(None, None)`` if unknown."""
+def _read_job(store: Any, job_id: str) -> tuple[str | None, Any, bool] | None:
+    """One run's log, its stored request and whether its row could be read; ``None`` if unknown.
 
-    row = store.get_job_row(job_id)
-    if row is None:
-        return None, None
+    A run that cannot be read is not unknown: a locked job database is often
+    what is being reported. Its log is a file of its own and is still kept; the
+    log is ``None`` when that cannot be read either.
+    """
+
+    request = None
+    row_read = False
+    try:
+        row = store.get_job_row(job_id)
+        if row is None:
+            return None
+        request, row_read = row.get("config_json"), True
+    except Exception:
+        log.warning("Run %s could not be read for a problem report", job_id, exc_info=True)
     try:
         text = store.get_job_log(job_id)
+        # The ceiling counts bytes, and one character can be four of them.
+        raw = text.encode("utf-8", errors="replace")
     except Exception:
-        text = ""
-    if len(text) > MAX_JOB_LOG_BYTES:
-        text = text[-MAX_JOB_LOG_BYTES:]
-    return text, row.get("config_json")
+        log.warning("The log of run %s could not be read for a problem report", job_id, exc_info=True)
+        return None, request, row_read
+    if len(raw) > MAX_JOB_LOG_BYTES:
+        text = whole_lines(raw[-MAX_JOB_LOG_BYTES:]).decode("utf-8") or LOG_LINE_TOO_LONG
+    return text, request, row_read
 
 
 def mount_diagnostics(

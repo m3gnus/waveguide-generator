@@ -609,6 +609,7 @@ class PreviewProtocol:
         heartbeat = asyncio.create_task(self._heartbeat())
         heartbeat.add_done_callback(self._supervise)
         background_failure = asyncio.create_task(self._background_failure.wait())
+        receive: asyncio.Task[Any] | None = None
         try:
             while not self._closed:
                 receive = asyncio.create_task(transport.receive())
@@ -617,8 +618,6 @@ class PreviewProtocol:
                     return_when=asyncio.FIRST_COMPLETED,
                 )
                 if background_failure in done:
-                    receive.cancel()
-                    await asyncio.gather(receive, return_exceptions=True)
                     break
                 message = receive.result()
                 if message is None:
@@ -634,13 +633,16 @@ class PreviewProtocol:
             self._closed = True
             heartbeat.cancel()
             background_failure.cancel()
-            workers = tuple(self._workers.values())
-            for worker in workers:
-                worker.cancel()
+            pending = tuple(self._workers.values())
+            if receive is not None:
+                # ``asyncio.wait`` leaves it running when this task is cancelled.
+                pending += (receive,)
+            for task in pending:
+                task.cancel()
             await asyncio.gather(
                 heartbeat,
                 background_failure,
-                *workers,
+                *pending,
                 return_exceptions=True,
             )
             if self._owns_preview_service:

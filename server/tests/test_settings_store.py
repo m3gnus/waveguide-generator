@@ -115,7 +115,7 @@ def test_a_transient_read_error_cannot_wipe_existing_namespaces(
     monkeypatch.setattr(Path, "read_text", fail_first_read)
     store = SettingsStore(tmp_path, settings_path=path)
 
-    with pytest.raises(SettingsError, match="Could not read settings"):
+    with pytest.raises(SettingsError, match="could not read its settings file"):
         store.put("theme", "dark")
     assert json.loads(real_read_text(path, encoding="utf-8")) == original
 
@@ -387,6 +387,37 @@ def test_a_save_the_disk_refuses_is_reported_and_changes_nothing(tmp_path, monke
     assert store_for(tmp_path).get("theme") == ("light" if method == "PUT" else None)
 
 
+@pytest.mark.parametrize("method, body", [("PUT", b'"light"'), ("DELETE", b"")])
+def test_a_change_to_settings_that_cannot_be_read_is_refused_and_changes_nothing(tmp_path, monkeypatch, method, body):
+    from server.settings.api import create_settings_router
+    from server.tests.test_app_batch_e import TestClient
+
+    from fastapi import FastAPI
+
+    store_for(tmp_path).put("theme", "dark")
+    store = store_for(tmp_path)  # A new process, which has not read the file yet.
+    original = store.settings_path.read_bytes()
+    application = FastAPI()
+    application.include_router(create_settings_router(store))
+    client = TestClient(application)
+
+    def send():
+        return client.request(method, "/api/settings/theme", headers={"content-type": "application/json"}, body=body)
+
+    def unreadable(*_args, **_kwargs):
+        raise OSError("transient failure")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "read_text", unreadable)
+        refused = send()
+    assert refused.status_code == 400
+    detail = refused.json()["detail"]
+    assert "could not read its settings file, ui_settings.json" in detail and "try again" in detail
+    assert str(tmp_path) not in detail and "transient failure" not in detail
+    assert store.settings_path.read_bytes() == original
+    assert send().status_code == 200
+
+
 def draft_key(model: str) -> str:
     from server.settings.cad_drafts import draft_hash
     return f"{draft_hash(model)}_{draft_hash('inventory')}"
@@ -500,7 +531,7 @@ def test_migration_write_error_reports_write_failure_and_retries_without_losing_
     monkeypatch.setattr(settings_store, "_write_json_atomic", fail_write)
     store = store_for(tmp_path)
     for _ in range(2):
-        with pytest.raises(SettingsError, match="Could not write settings file.*migration disk failure"):
+        with pytest.raises(SettingsError, match="could not save its settings file.*disk has space"):
             store.put("designDraft", "new")
         assert json.loads(path.read_text()) == original
     monkeypatch.setattr(settings_store, "_write_json_atomic", real_write)
