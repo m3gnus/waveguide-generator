@@ -28,6 +28,8 @@ and the memory guard are their own choices and are handled by their callers.
 from __future__ import annotations
 
 import errno
+import re
+import shutil
 
 from server.cadlink.intake.ingest import IngestRefusal
 from server.cadlink.wgreturn import SnapshotUnavailable, WgReturnChanged, WgReturnError, WgReturnUnsupported
@@ -46,8 +48,19 @@ _USER_WORDED_STAGES = frozenset({
 MODEL_NEEDS_CHANGE = "model_needs_change"
 
 
+_DISK_FULL_ERRNOS = frozenset({errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)})
+#: How ``str(OSError)`` starts for them; Windows shows ERROR_DISK_FULL (112) instead.
+_DISK_FULL_TEXT = re.compile(
+    rf"\[(?:Errno (?:{'|'.join(str(code) for code in sorted(_DISK_FULL_ERRNOS))})|WinError 112)\]"
+)
+
+
 def _disk_full(exc: BaseException) -> bool:
-    return isinstance(exc, OSError) and exc.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}
+    if isinstance(exc, shutil.Error) and exc.args and isinstance(exc.args[0], list):
+        # ``copytree`` finishes the other files and then raises one error with
+        # no errno: a list of (source, destination, text of the OSError).
+        return any(_DISK_FULL_TEXT.match(str(entry[-1])) for entry in exc.args[0])
+    return isinstance(exc, OSError) and exc.errno in _DISK_FULL_ERRNOS
 
 
 def return_failure_code(exc: BaseException, *, folder_selected: bool = True) -> str:
