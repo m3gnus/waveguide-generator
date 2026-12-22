@@ -226,6 +226,14 @@ def test_beat_unavailable_is_unsupported_with_reason_not_corrupt(monkeypatch, tm
     asyncio.run(scenario())
 
 
+def _write_nonfinite_field(tmp_path, descriptor):
+    """NaN in the declared shape and type, so only the finiteness check can refuse it."""
+    directory = next(tmp_path.glob("wg2-beat-solve-*"))
+    values = np.full(descriptor["shape"], np.nan, dtype=np.dtype(descriptor["dtype"]).newbyteorder("<"))
+    assert values.nbytes == descriptor["nbytes"]
+    (directory / "field.bin").write_bytes(values.tobytes())
+
+
 @pytest.mark.parametrize("backend", ["cpu", "metal"])
 @pytest.mark.parametrize("failure", ["phase", "path", "shape", "precision", "truncated", "nonfinite", "failed", "incomplete", "duplicate"])
 def test_invalid_field_results_do_not_return_pressure(runtime, monkeypatch, tmp_path, failure, backend):
@@ -240,9 +248,11 @@ def test_invalid_field_results_do_not_return_pressure(runtime, monkeypatch, tmp_
             descriptor["shape"] = [2]
         elif failure == "precision":
             descriptor["dtype"] = "complex64" if backend == "cpu" else "complex128"
-        elif failure in {"truncated", "nonfinite"}:
+        elif failure == "truncated":
             directory = next(tmp_path.glob("wg2-beat-solve-*"))
-            (directory / "field.bin").write_bytes(b"" if failure == "truncated" else np.asarray([np.nan], dtype="<c8").tobytes())
+            (directory / "field.bin").write_bytes(b"")
+        elif failure == "nonfinite":
+            _write_nonfinite_field(tmp_path, descriptor)
 
     runtime.mutate = mutate
     runtime.failed = failure == "failed"
@@ -251,7 +261,8 @@ def test_invalid_field_results_do_not_return_pressure(runtime, monkeypatch, tmp_
     path = tmp_path / "mesh.msh"
     path.write_text(MESH_TEXT)
     artifact = _artifact()
-    with pytest.raises(field_plane.FieldPlaneEvaluationFailed, match="BEAT field evaluation failed"):
+    reason = {"truncated": ".*missing or truncated", "nonfinite": ".*nonfinite pressure"}.get(failure, "")
+    with pytest.raises(field_plane.FieldPlaneEvaluationFailed, match=f"BEAT field evaluation failed{reason}"):
         beat_field.evaluate_exterior_from_traces(beat_field.load_mesh(path), 1000., 18.3,
                                                artifact.channels[0].pressure_p1[0], artifact.channels[0].neumann_dp0[0],
                                                [[2., 3., 4.]])
@@ -383,10 +394,7 @@ def test_superseded_field_drains_warm_worker_but_keeps_deadline(runtime, tmp_pat
 def test_evaluation_failures_return_500_not_unavailable(runtime, tmp_path, failure):
     runtime.failed = failure == "failed"
     if failure == "nonfinite":
-        def mutate(event):
-            directory = next(tmp_path.glob("wg2-beat-solve-*"))
-            (directory / "field.bin").write_bytes(np.full(event["values_binary"]["shape"], np.nan, dtype="<c8").tobytes())
-        runtime.mutate = mutate
+        runtime.mutate = lambda event: _write_nonfinite_field(tmp_path, event["values_binary"])
     if failure == "startup":
         def start():
             raise OSError("worker connection failed")
@@ -403,6 +411,7 @@ def test_evaluation_failures_return_500_not_unavailable(runtime, tmp_path, failu
             detail = json.loads(raw)["detail"]
             assert "BEAT field evaluation failed" in detail
             assert "unavailable" not in detail
+            assert ("nonfinite pressure" in detail) == (failure == "nonfinite")
         finally:
             await app.state.jobs_runtime.shutdown()
 

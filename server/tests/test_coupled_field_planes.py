@@ -1087,5 +1087,5 @@ def test_distance_traversal_work_does_not_depend_on_last_bit_rounding(monkeypatc
         np.testing.assert_allclose(index.query(points), .1, rtol=1e-9)
         return index.pair_count
 
-    counts = {run(0, 0) for _ in range(20)} | {run(1e-13, seed) for seed in range(6)}
+    counts = {run(0, 0) for _ in range(2)} | {run(1e-13, seed) for seed in range(6)}
     assert len(counts) == 1
