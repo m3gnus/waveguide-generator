@@ -308,12 +308,20 @@ def test_managed_fake_worker_response_accounting_and_session_reuse(runtime):
     assert len(runtime.requests) == 3
 
 
-def v7_requests(root):
+_quarter_mesh = []
+
+
+def quarter_inputs(root):
+    """V7's quarter chamber, meshed once per process; every caller gets its own copy."""
     from server.tests.test_fem_symmetry import mesh_pair, inputs
 
-    built, region = mesh_pair(root / 'quarter', ('x0', 'y0'))
-    exterior, item = inputs(built, region)
-    quarter = exterior, item
+    if not _quarter_mesh:
+        _quarter_mesh.append(inputs(*mesh_pair(root / 'quarter', ('x0', 'y0'))))
+    return deepcopy(_quarter_mesh[0])
+
+
+def v7_requests(root):
+    quarter = quarter_inputs(root)
     half = reflect_inputs(*quarter, 1)
     full = reflect_inputs(*half, 0)
     requests = []
@@ -436,10 +444,7 @@ def test_shared_driver_in_different_fem_meshes_is_allowed():
 
 def exterior_driven_inputs(root):
     """V7 chamber coupled through its mouth, driven on the outer BEM bottom."""
-    from server.tests.test_fem_symmetry import mesh_pair, inputs
-
-    built, region = mesh_pair(root / 'quarter', ('x0', 'y0'))
-    exterior, item = inputs(built, region)
+    exterior, item = quarter_inputs(root)
     record = deepcopy(item.record)
     for group in record['surface_groups']:
         if group['kind'] == 'moving':
@@ -473,10 +478,7 @@ def exterior_driven_requests(root):
 
 def orbit_two_requests(root):
     """One complete off-plane representative versus two independent full drivers."""
-    from server.tests.test_fem_symmetry import mesh_pair, inputs
-
-    built, region = mesh_pair(root / 'quarter', ('x0', 'y0'))
-    exterior, item = inputs(built, region)
+    exterior, item = quarter_inputs(root)
     exterior, item = reflect_inputs(*reflect_inputs(exterior, item, 1), 0)
     shift = np.array([60., 0., 0.])
     item = replace(item, domain=replace(item.domain, points_mm=item.domain.points_mm + shift))
