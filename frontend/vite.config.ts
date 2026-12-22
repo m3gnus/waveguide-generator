@@ -21,5 +21,5 @@ export default defineConfig({
       '/ws': { target: 'ws://127.0.0.1:3100', ws: true, changeOrigin: true },
     },
   },
-  test: { environment: 'jsdom' },
+  test: { environment: './vitest.environment.ts', globalSetup: './vitest.jsdom.ts' },
 });
