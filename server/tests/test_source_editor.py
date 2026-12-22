@@ -5,6 +5,7 @@ from copy import deepcopy
 import hashlib
 from io import BytesIO
 import json
+import threading
 from zipfile import ZipFile
 
 from fastapi import FastAPI
@@ -149,6 +150,46 @@ def test_invalid_drafts_never_save_or_export(client, mutation, tmp_path):
     )
     assert not (tmp_path / "source_presets.json").exists()
     assert not (tmp_path / "tmp").exists()
+
+
+def test_export_runs_one_at_a_time_and_recovers_from_a_failed_build(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from server import source_editor
+
+    app = FastAPI()
+    app.include_router(create_router(tmp_path))
+    client = TestClient(app, raise_server_exceptions=False)
+    body = {"document": shape(client)["document"], "attachment": {"kind": "baffle", "dimensions": {}}}
+    entered, release = threading.Event(), threading.Event()
+    builds = []
+
+    def build(_body, _root):
+        builds.append(len(builds) + 1)
+        if len(builds) == 1:
+            entered.set()
+            assert release.wait(30)
+            raise RuntimeError("the build failed")
+        return b"PK bundle"
+
+    monkeypatch.setattr(source_editor, "export_bundle", build)
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(client.post, "/api/source-editor/export", json=body)
+        try:
+            assert entered.wait(30)
+            second = client.post("/api/source-editor/export", json=body)
+            assert second.status_code == 409
+            assert "already running" in second.json()["detail"]
+            assert builds == [1]
+        finally:
+            release.set()
+        assert first.result(30).status_code == 500
+
+    third = client.post("/api/source-editor/export", json=body)
+    assert third.status_code == 200
+    assert third.headers["content-type"] == "application/zip"
+    assert third.content == b"PK bundle"
+    assert builds == [1, 2]
 
 
 def test_preset_restart_roundtrip_revision_and_delete(client, tmp_path):

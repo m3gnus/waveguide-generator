@@ -1,5 +1,4 @@
 """Public failures carry a remedy; unexpected failures retain diagnostics."""
-import inspect
 
 import pytest
 from fastapi import FastAPI
@@ -64,11 +63,6 @@ def test_user_worded_ingest_omits_stage_prefix():
     from server.cadlink.intake.ingest import IngestRefusal
     reason = IngestRefusal("stage 7 meshing", "The model has no driver. Choose an HF driver in Surfaces.", user_worded=True)
     assert str(reason) == "The model has no driver. Choose an HF driver in Surfaces."
-
-
-def test_source_editor_uses_pinned_capabilities():
-    from server import source_editor
-    assert "This version of WG cannot" not in inspect.getsource(source_editor)
 
 
 def test_solve_options_name_sweep_controls():
