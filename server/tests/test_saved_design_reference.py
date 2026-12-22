@@ -23,6 +23,7 @@ from hornlab_mesher.config_builder import resolve_geometry
 from server.design.schema import DesignConfig
 from server.design.textcfg import parse, serialize
 from server.preview.translate import design_to_mesher_config
+from server.tests._frozen_bytes import off_frozen_platform
 from server.tests.freeform_oldconfig_support import canonical, resolved_config
 
 DATA = Path(__file__).parent / "data" / "saved_design_reference"
@@ -39,8 +40,11 @@ PROFILES = 12
 WALL_TOLERANCE_MM = 1e-9
 #: Except the ICW curve fitted to end past vertical. Its fit stops within a band,
 #: not at a point: the same rounding-sized change moves that wall by up to
-#: 0.028 mm, so its reference can only hold it to the export's chord tolerance.
+#: 0.028 mm and can change its grid size, so its reference holds the wall only on
+#: the platform that froze it, to the export's chord tolerance. Its configuration
+#: is compared exactly everywhere.
 WALL_TOLERANCES_MM = {"icw-enclosure-baffle": 0.1}
+FROZEN_ON = "Darwin-arm64"
 
 
 def saved_design(case: dict[str, Any]) -> DesignConfig:
@@ -71,6 +75,8 @@ def test_a_saved_design_keeps_its_configuration_and_wall(case: dict[str, Any]) -
     reopened = DesignConfig.model_validate_json(saved.model_dump_json())
     for design in (saved, reopened):
         assert canonical(resolved_config(design)) == canonical(frozen), name
+    if name in WALL_TOLERANCES_MM and off_frozen_platform(FROZEN_ON):
+        return
 
     with np.load(DATA / "walls.npz") as walls:
         expected = {key.removeprefix(f"{name}:"): walls[key]

@@ -348,8 +348,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          # The domain compatibility test loads a pre-M1c reader with git show.
-          # A shallow checkout contains only this candidate and cannot read it.
+          # Some tests read released versions and earlier commits with git.
+          # A shallow checkout contains only this candidate and cannot read them.
           fetch-depth: 0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
