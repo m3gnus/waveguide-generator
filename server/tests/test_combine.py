@@ -694,3 +694,16 @@ def test_each_angle_and_plane_keeps_its_own_sum_and_on_axis_reference() -> None:
     np.testing.assert_allclose(combined.pressure_complex, expected, rtol=1e-12)
     np.testing.assert_allclose(
         combined.directivity_db, 20.0 * np.log10(np.abs(expected) / np.abs(expected[:, :, 1:2])), atol=1e-9)
+
+
+@pytest.mark.parametrize("other", [
+    {"angles": np.asarray([-60.0, 0.0, 60.0])},
+    {"planes": ["vertical", "horizontal"]},
+], ids=["other-angles", "other-plane-order"])
+@pytest.mark.parametrize("grouped", [False, True])
+def test_members_sampled_on_different_observation_grids_are_refused(other, grouped):
+    ones = np.ones(64)
+    results = {"lf": _member(ones), "hf": _member(ones, **other)}
+    group = {"members": ["both"], "member_channels": {"both": ["lf", "hf"]}, "crossovers_hz": []}
+    with pytest.raises(ValueError, match="observation grid"):
+        combine_drive_channels(results, **(group if grouped else {"members": ["lf", "hf"], "crossovers_hz": [1000.0]}))
