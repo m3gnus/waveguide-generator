@@ -322,9 +322,15 @@ def write_zip(evidence: Mapping[str, Any], destination: Path) -> Path:
     members["manifest.json"] = _json_member(manifest)
 
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(destination, "x", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
-        for name, payload in sorted(members.items()):
-            archive.writestr(name, payload)
+    with destination.open("xb") as target:  # Never replaces an archive that is already there.
+        try:
+            with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+                for name, payload in sorted(members.items()):
+                    archive.writestr(name, payload)
+        except BaseException:
+            target.close()  # Windows cannot delete an open file.
+            destination.unlink(missing_ok=True)
+            raise
     return destination
 
 
