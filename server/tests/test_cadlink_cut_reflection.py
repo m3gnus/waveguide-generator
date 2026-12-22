@@ -95,7 +95,6 @@ def _cut_box(
         _surfaces_only()
         if open_bottom:
             _drop_faces(lambda bbox, _tag: abs(bbox[2] - z0) < 1e-6 and abs(bbox[5] - z0) < 1e-6)
-        gmsh.model.occ.healShapes(sewFaces=True, makeSolids=False)
         gmsh.model.occ.synchronize()
         gmsh.write(str(path))
         gmsh.clear()
@@ -869,7 +868,6 @@ def _box_with_port(path: Path, *, port_x: float) -> None:
         shape, _ = occ.cut([(3, box)], [(3, tube)])
         occ.fragment(shape, [(2, occ.addDisk(0.0, 15.0, 0.0, 10.0, 10.0))])
         _surfaces_only()
-        occ.healShapes(sewFaces=True, makeSolids=False)
         occ.synchronize()
         gmsh.write(str(path))
         gmsh.clear()
@@ -923,7 +921,9 @@ def test_a_cut_on_an_oblique_plane_is_refused(tmp_path: Path) -> None:
     record = _ingest(_bundle(tmp_path, "oblique", geometry, _faces_near(centre)), tmp_path / "data")
     decision = _decision(record)
     [oblique] = decision["oblique_cuts"]
-    assert oblique["normal"] == pytest.approx([-math.cos(angle), -math.sin(angle), 0.0], abs=1e-6)
+    # The plane is what is found; which of its two normals is named is arbitrary.
+    across = [math.cos(angle), math.sin(angle), 0.0]
+    assert abs(np.dot(oblique["normal"], across)) == pytest.approx(1.0, abs=1e-6)
     assert decision["input_reading"] == dd.INPUT_CUT
     assert decision["solver_domain"]["planes"] == []
     assert "cut on an oblique plane" in decision["refusal"]["message"]

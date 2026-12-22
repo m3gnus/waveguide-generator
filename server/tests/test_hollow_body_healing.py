@@ -8,8 +8,7 @@ orphan surfaces, and passes all of them while having quietly filled the void. A
 count cannot see the difference between a body and a body's convex hull. A mass
 can.
 
-The two outcomes, measured here rather than asserted from documentation
-(gmsh 4.15.2, a 40 mm box minus a fully enclosed r=10 mm sphere, which OCC's own
+The two outcomes on gmsh 4.15.2 (a 40 mm box minus a fully enclosed r=10 mm sphere, which OCC's own
 STEP writer emits as ``BREP_WITH_VOIDS``):
 
     unhealed              1 volume,  7 surfaces, 59811.209795 mm^3
@@ -20,6 +19,10 @@ The first sewing result is a manufactured body-count mismatch: loud, and wrong
 about why. The second is the solid box -- the void filled and its shell deleted
 -- and is silent. Neither is the body that was exported, so the ladder refuses
 by name instead of choosing between them.
+
+gmsh 5.0.0 keeps the body whole on every rung: 7 surfaces and 59811.209795 mm^3,
+with or without MakeSolids. The kernel tests below pin that. The refusal stays
+until someone decides to lift it.
 
 Nothing is mocked. The fixture is written at test time through OCC's own STEP
 writer, so it is genuinely the format this server round-trips, and every reading
@@ -236,25 +239,23 @@ def test_no_sewing_rung_can_change_the_mass_silently(
 
     assert "interior voids" in str(refusal.value)
 
-    # And the refusal is the only thing standing between the caller and the
-    # filled void: with the gate bypassed, this same rung returns a solid box.
+    # gmsh 4.15.2 filled the void here once the gate was bypassed. 5.0.0 keeps
+    # it, and a return of the fault fails on the mass.
     bypassed = _import_by_hand(step, options + ("Geometry.OCCMakeSolids",))
-    assert bypassed["masses"] == pytest.approx([SOLID_BOX_MASS], rel=1.0e-9), bypassed
-    assert bypassed["masses"] != pytest.approx([HOLLOW_MASS], rel=1.0e-3), (
-        "the void was filled, and no entity count can see it"
-    )
+    assert bypassed["masses"] == pytest.approx([HOLLOW_MASS], rel=1.0e-9), bypassed
+    assert bypassed["surfaces"] == 7, bypassed
 
 
 @pytest.mark.parametrize("rung, options", SEWING_RUNGS, ids=[name for name, _ in SEWING_RUNGS])
-def test_sewing_without_make_solids_dissolves_the_hollow_body(
+def test_sewing_without_make_solids_keeps_the_hollow_body(
     tmp_path: Path, rung: str, options: tuple[str, ...]
 ) -> None:
-    """The other evil, so the refusal names two measured outcomes and not one."""
+    """gmsh 4.15.2 lost the volume here; 5.0.0 keeps the body and its void."""
 
     step = _write_hollow_step(tmp_path / f"hollow-{rung}.step")
     bypassed = _import_by_hand(step, options)
 
-    assert bypassed["masses"] == [], "no volume survives a bare sew"
+    assert bypassed["masses"] == pytest.approx([HOLLOW_MASS], rel=1.0e-9), bypassed
     assert bypassed["surfaces"] == 7, bypassed
 
 

@@ -1522,10 +1522,9 @@ def _cut_step_open(path: Path, planes: tuple[str, ...]) -> None:
             removeTool=True,
         )
         gmsh.model.occ.synchronize()
-        # Sew the trimmed faces back into one shell, so the file has one root
-        # body the way a CAD surface body does rather than eight loose faces.
-        gmsh.model.occ.healShapes(sewFaces=True, makeSolids=False)
-        gmsh.model.occ.synchronize()
+        # gmsh 5 writes faces that share edges as one shell, so the file has one
+        # root body the way a CAD surface body does. healShapes must not be
+        # called here: on 5.0.0 it brings the untrimmed faces back.
         gmsh.write(str(path))
         gmsh.clear()
 
@@ -1560,20 +1559,28 @@ def _name_throat_shell(path: Path, label: str) -> None:
     text = path.read_text(errors="replace")
     face_ids = [int(match) for match in re.findall(r"#(\d+)\s*=\s*ADVANCED_FACE", text)]
     face_id = face_ids[index]
-    shell_match = re.search(
-        r"#(\d+)\s*=\s*OPEN_SHELL\s*\(\s*'[^']*'\s*,\s*\(\s*#" + str(face_id) + r"\s*\)",
-        text,
+    # Gmsh 5 writes the joined faces as one shell. Give the throat its own, as
+    # a CAD export with a separate source body has.
+    shell = re.search(
+        r"OPEN_SHELL\s*\(\s*'[^']*'\s*,\s*\(([^)]*#" + str(face_id) + r"\b[^)]*)\)", text
     )
-    assert shell_match, "each trimmed face is written as its own open shell"
-    shell_id = shell_match.group(1)
-    replaced, count = re.subn(
-        r"(=\s*SHELL_BASED_SURFACE_MODEL\s*\(\s*)'[^']*'(\s*,\s*\(\s*#"
-        + shell_id
-        + r"\s*\))",
-        lambda match: match.group(1) + f"'{label}'" + match.group(2),
-        text,
+    assert shell, "the throat face belongs to an open shell"
+    others = [item.strip() for item in shell.group(1).split(",") if item.strip() != f"#{face_id}"]
+    assert others, "the throat was already on its own"
+    text = text[: shell.start(1)] + ",".join(others) + text[shell.end(1) :]
+    model_id = max(int(match) for match in re.findall(r"#(\d+)\s*=", text)) + 1
+    text, count = re.subn(
+        r"(MANIFOLD_SURFACE_SHAPE_REPRESENTATION\s*\(\s*'[^']*'\s*,\s*\()",
+        rf"\g<1>#{model_id},", text,
     )
     assert count == 1, count
+    end = text.rindex("ENDSEC;")
+    replaced = (
+        text[:end]
+        + f"#{model_id} = SHELL_BASED_SURFACE_MODEL('{label}',(#{model_id + 1}));\n"
+        + f"#{model_id + 1} = OPEN_SHELL('',(#{face_id}));\n"
+        + text[end:]
+    )
     path.write_text(replaced)
 
 
@@ -1616,10 +1623,15 @@ def _reduced_bundle(
     retained = float(source["observed"]["total_area_mm2"]) / float(2 ** len(planes))
     source["observed"]["total_area_mm2"] = retained
     source["observed"]["per_face_area_mm2"] = [retained]
-    # An open half is a surface body, and the inventory has to say so. Gmsh's
-    # STEP writer emits one SHELL_BASED_SURFACE_MODEL per trimmed face, so the
-    # honest inventory for this fixture is one entry per face rather than one
-    # entry that would make the scope gate disagree with the file.
+    if unlinked:
+        # A Fusion-first return: no WG design behind it, so the source is the
+        # CAD body's own name and nothing checks it against a design's throat.
+        # This is the shape of the reported half model, and the shape in
+        # which an undeclared half would otherwise be solved in silence.
+        _name_throat_shell(assembly, "HF")
+    # An open half is a surface body, and the inventory has to say so: one
+    # entry per SHELL_BASED_SURFACE_MODEL the file holds, or the scope gate
+    # disagrees with it.
     faces = _count_step_shell_bodies(bundle / "assembly.step")
     template = manifest["scope"]["included"][0]
     manifest["scope"]["included"] = [
@@ -1628,11 +1640,6 @@ def _reduced_bundle(
     ]
     manifest["assembly"]["n_bodies_expected"] = faces
     if unlinked:
-        # A Fusion-first return: no WG design behind it, so the source is the
-        # CAD body's own name and nothing checks it against a design's throat.
-        # This is the shape of the reported half model, and the shape in
-        # which an undeclared half would otherwise be solved in silence.
-        _name_throat_shell(assembly, "HF")
         step = assembly.read_bytes()
         manifest["files"]["assembly.step"] = {
             "sha256": "sha256:" + hashlib.sha256(step).hexdigest(),

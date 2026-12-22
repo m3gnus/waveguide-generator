@@ -838,7 +838,6 @@ def _open_on_x0_and_z0(path: Path) -> None:
         _drop_faces(
             lambda b, _tag: (abs(b[0]) < 1e-5 and abs(b[3]) < 1e-5) or (abs(b[2]) < 1e-5 and abs(b[5]) < 1e-5)
         )
-        occ.healShapes(sewFaces=True, makeSolids=False)
         occ.synchronize()
         gmsh.write(str(path))
         gmsh.clear()

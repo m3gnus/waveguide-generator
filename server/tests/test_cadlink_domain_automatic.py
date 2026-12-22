@@ -162,7 +162,6 @@ def _cut_open(path: Path, keep: dict[str, tuple[float, float]]) -> None:
             [(2, surface) for surface in surfaces], [(3, tool)], removeObject=True, removeTool=True
         )
         gmsh.model.occ.synchronize()
-        gmsh.model.occ.healShapes(sewFaces=True, makeSolids=False)
         gmsh.model.occ.synchronize()
         gmsh.write(str(path))
         gmsh.clear()
@@ -239,7 +238,6 @@ def _box(
             occ.remove(doomed, recursive=False)
             occ.synchronize()
         if not solid:
-            occ.healShapes(sewFaces=True, makeSolids=False)
             occ.synchronize()
         # Anything floating inside a face (a leftover disc copy) is not the model.
         gmsh.write(str(path))
@@ -452,7 +450,6 @@ def _port_exit_on_plane(path: Path) -> None:
         assert len(exit_face) == 1, exit_face
         occ.remove(exit_face, recursive=False)
         occ.synchronize()
-        occ.healShapes(sewFaces=True, makeSolids=False)
         occ.synchronize()
         gmsh.write(str(path))
         gmsh.clear()
@@ -484,7 +481,6 @@ def _open_x0_box_shell() -> None:
     occ.fragment([(3, box)], [(2, occ.addDisk(30.0, 0.0, 0.0, 10.0, 10.0))])
     _surfaces_only()
     _drop_faces(lambda box, _tag: abs(box[0]) < 1e-6 and abs(box[3]) < 1e-6)
-    occ.healShapes(sewFaces=True, makeSolids=False)
     occ.synchronize()
 
 
@@ -517,7 +513,6 @@ def _winged_open_half(path: Path) -> None:
         occ.fragment(fused, [(2, occ.addDisk(30.0, 0.0, 0.0, 10.0, 10.0))])
         _surfaces_only()
         _drop_faces(lambda box, _tag: abs(box[0]) < 1e-6 and abs(box[3]) < 1e-6)
-        occ.healShapes(sewFaces=True, makeSolids=False)
         occ.synchronize()
         gmsh.write(str(path))
         gmsh.clear()
@@ -568,7 +563,6 @@ def _z_up_top_half(path: Path) -> None:
         occ.fragment([(3, box)], [(2, disc)])
         _surfaces_only()
         _drop_faces(lambda box, _tag: abs(box[2]) < 1e-6 and abs(box[5]) < 1e-6)
-        occ.healShapes(sewFaces=True, makeSolids=False)
         occ.synchronize()
         gmsh.write(str(path))
         gmsh.clear()
@@ -596,7 +590,6 @@ def _open_mouth_horn_facing_minus_y(path: Path) -> None:
         shapes = gmsh.model.getEntities(2)
         gmsh.model.occ.translate(shapes, 0.0, 0.0, -60.0)
         gmsh.model.occ.rotate(shapes, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, math.pi / 2)
-        gmsh.model.occ.healShapes(sewFaces=True, makeSolids=False)
         gmsh.model.occ.synchronize()
         gmsh.write(str(path))
         gmsh.clear()

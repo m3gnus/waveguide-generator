@@ -124,12 +124,11 @@ def test_the_fixture_is_one_declared_solid(tmp_path: Path) -> None:
     assert _topology(step, ())["volumes"] == 1, "unhealed, OCC sees the solid"
 
 
-def test_sewing_alone_dissolves_the_solid(tmp_path: Path) -> None:
-    """The OCC behaviour this pairing exists to cancel.
+def test_sewing_alone_keeps_the_solid(tmp_path: Path) -> None:
+    """gmsh 5.0.0 keeps the solid; 4.15.2 dissolved it, which the pairing cancels.
 
     Set by hand, deliberately, so the test states the kernel behaviour rather
-    than the helper's opinion of it. If a future gmsh stops dissolving solids
-    on a bare sew, this fails and the pairing can be reconsidered on evidence.
+    than the helper's opinion of it. The pairing is harmless on 5.0.0 and stays.
     """
 
     import gmsh
@@ -151,8 +150,7 @@ def test_sewing_alone_dissolves_the_solid(tmp_path: Path) -> None:
 
     observed = _run_in_gmsh_session(probe)
 
-    assert observed["volumes"] == 0, observed
-    assert observed["surfaces"] == 6, "the solid comes apart into its own faces"
+    assert observed == {"volumes": 1, "surfaces": 6}
 
 
 @pytest.mark.parametrize("rung, options", SEWING_RUNGS, ids=[name for name, _ in SEWING_RUNGS])
