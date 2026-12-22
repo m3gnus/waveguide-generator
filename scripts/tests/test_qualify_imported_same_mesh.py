@@ -429,7 +429,7 @@ def test_engines_that_agree_and_converge_pass_every_analytic_order_and_cross_eng
     rows = _synthetic_run("agree")["rows"]
 
     assert sum(row.compared_with == "analytic" for row in rows) >= 2 * 2 * len(qual.LADDER)
-    assert sum(row.compared_with == "refinement" for row in rows) == len(ENGINES)
+    assert sum(row.compared_with == "refinement" for row in rows) == 2 * len(ENGINES)  # one channel, two channels
     assert sum(_cross_engine(row) for row in rows) == 6
     # Every row is judged and passes, except the reduced domains against the
     # whole: the synthetic solver sums quadrature points, and a mirrored half
@@ -473,6 +473,34 @@ def test_engines_wrong_alike_fail_their_analytic_and_order_rows() -> None:
         assert all(row.passed is False for row in ladder), [row.fixture for row in ladder if row.passed is not False]
         assert any(row.engine == engine and row.compared_with == "refinement" for row in failed), engine
     assert not any(_cross_engine(row) for row in failed)
+
+
+def test_a_merged_channel_that_stops_converging_fails_its_own_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two channels converge; the merged one keeps the same error at every level, under every ceiling."""
+
+    pytest.importorskip("scipy")
+    stalled, falling = (6.0e-4,) * 3, (5.0e-4, 2.0e-4, 5.0e-5)
+    calls = dict.fromkeys(ENGINES, 0)
+
+    def solve(engine: str, record: dict, channels: list[dict], **kwargs) -> qual.Solved:
+        solved = _synthetic_solve(engine, record, channels, **kwargs)
+        index, calls[engine] = calls[engine], calls[engine] + 1
+        if index < 2 * len(qual.LADDER):  # The ladder comes first: one channel, then two, per level.
+            level, split = divmod(index, 2)
+            assert len(solved.channel_ids) == 1 + split
+            exact = qual.analytic_observations(solved, "pulsating").reshape(len(solved.frequencies_hz), 3, -1)
+            error = 1.0 + (falling if split else stalled)[level]
+            solved.pressure = {name: exact * error / (1 + split) for name in solved.channel_ids}
+        return solved
+
+    monkeypatch.setattr(qual, "solve", solve)
+    rows = qual.run(ENGINES, report=lambda _line: None)["rows"]
+
+    for engine in ENGINES:
+        assert all(row.passed for row in _ladder_rows(rows, engine))
+        orders = {row.fixture.rsplit(", ", 1)[1]: row.passed for row in rows
+                  if row.engine == engine and row.compared_with == "refinement"}
+        assert orders == {"one channel": False, "two channels": True}
 
 
 def test_a_swap_of_the_repeated_hf_identities_fails() -> None:
@@ -698,6 +726,24 @@ def test_the_tilted_axial_fixture_is_on_no_solver_axis_and_beat_cannot_take_it()
     assert float(np.max(np.abs(tilt))) < math.cos(math.radians(2.0))
     assert float(np.hypot(tilt[0], tilt[1])) > 0.1
     assert np.linalg.det(qual.TILT_ROTATION) == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("position", [0, 2])
+@pytest.mark.parametrize("component", [0.0, 1.0, math.nan, math.inf])
+def test_a_recorded_axis_passes_only_when_every_component_matches(component: float, position: int) -> None:
+    axis = [0.0, 0.0, 1.0]
+    matches = component == axis[position]
+    axis[position] = component
+    axes = {"front": axis, "back": [0.0, 0.0, -1.0]}
+    solved = qual.Solved(
+        engine="metal", channel_ids=list(axes), frequencies_hz=np.asarray([100.0]), angles_deg=np.asarray([0.0]),
+        planes=["horizontal"], pressure={}, sphere={}, sphere_theta_deg=None, sphere_phi_deg=None, wall_seconds=0.0,
+        metadata={"axial": {name: {"axial_contract": qual.AXIAL_CONTRACT, "source_axes": [{"axis": value}]}
+                            for name, value in axes.items()}})
+
+    row = qual.axial_axes_row("axes", "metal", solved, {"front": (0.0, 0.0, 1.0), "back": (0.0, 0.0, -1.0)})
+
+    assert row.passed is matches, row
 
 
 def test_the_axial_tolerances_are_fixed_values_and_never_looser_than_the_normal_ones() -> None:
