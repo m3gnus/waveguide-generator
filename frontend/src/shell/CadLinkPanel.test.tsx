@@ -2445,10 +2445,17 @@ describe('CadLinkPanel', () => {
       fusionChangesAvailable: true,
       link: { ...currentFusion.link!, localBodyState: 'modified' as const },
     };
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    let reported = both;
+    const exports: Array<Record<string, unknown>> = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input);
-      if (path.endsWith('/fusion-status')) return json(both);
+      if (path.endsWith('/fusion-status')) return json(reported);
       if (path.endsWith('/returns')) return json(listing);
+      if (path.endsWith('/cad-workspace/path')) return json({ selected: true, path: '/cad' });
+      if (path.endsWith('/export/wglink')) {
+        exports.push(JSON.parse(String(init!.body)));
+        return json({ sequence: 3, bundlePath: 'wglink/horn.wglink', identity: { designId: 'wgd_a', lineageId: 'wgl_a', baseEditVersion: 3 } });
+      }
       return json(record);
     }));
     await act(async () => { root.render(<CadLinkTestSurface/>); await Promise.resolve(); await Promise.resolve(); });
@@ -2461,7 +2468,19 @@ describe('CadLinkPanel', () => {
       .find((button) => button.textContent === 'Send WG changes to Fusion')!;
     await act(async () => { send.click(); await Promise.resolve(); });
     expect(host.textContent).toContain('Both WG and Fusion changed');
-    expect(host.textContent).toContain('Continue: send WG changes');
+    const proceed = () => [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Continue: send WG changes');
+    const press = () => act(async () => { proceed()!.click(); await new Promise((resolve) => setTimeout(resolve, 20)); });
+
+    // Fusion changed again while the question was open: it is asked again.
+    reported = { ...both, link: { ...both.link, documentSignatureHash: 'sha256:changed-again' } };
+    await press();
+    expect(exports).toEqual([]);
+    expect(proceed()).toBeDefined();
+
+    await press();
+    await vi.waitFor(() => expect(exports).toHaveLength(1));
+    expect(exports[0]).toMatchObject({ expectedFusionDocumentId: 'fusion:doc-a', expectedFusionInstanceId: 'instance-a' });
+    await vi.waitFor(() => expect(proceed()).toBeUndefined());
   });
 
   it('tells the user to send Fusion changes from Fusion, with no control that asks Fusion for them', async () => {

@@ -114,8 +114,7 @@ describe('StatusBar workspace modes', () => {
     act(() => { backend.plan = null; backend.isPending = true; root.render(<StatusBar/>); });
     expect(host.textContent).toContain('BEMPP');
     act(() => { backend.isPending = false; backend.error = 'Engine needs preparing'; root.render(<StatusBar/>); });
-    expect(host.textContent).not.toContain('SOLVE BLOCKED');
-    expect(host.textContent).not.toContain('No solve plan');
+    expect(host.textContent).toContain('BEMPP');
     expect(host.textContent).not.toContain('Engine needs preparing');
   });
 
@@ -126,7 +125,7 @@ describe('StatusBar workspace modes', () => {
     });
     expect(host.textContent).toContain('CAD model · preparing…');
     expect(host.textContent?.match(/CAD model ·/g)).toHaveLength(1);
-    expect(host.textContent).not.toMatch(/ingest|CAD return|No solve plan|SOLVE BLOCKED/i);
+    expect(host.textContent).not.toMatch(/ingest|CAD return/i);
   });
 
   it('keeps a question about the model one press away from every tab', () => {

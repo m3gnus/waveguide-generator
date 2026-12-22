@@ -86,16 +86,16 @@ describe('history selection keeps the current panel visible', () => {
       expect(unchangedSetup(input, record.ingest_id)).toEqual({ setup_revision_id: 'wgs_archived' });
     }
     expect(workspaceModeStore.getSnapshot().mode).toBe(input === 'parametric' ? 'parametric' : 'cad');
+    // Saved records may omit solve_model_sha256; the same ingest still
+    // proves that this is the immutable saved model.
     expect(shownResult(currentModel(), compareSelection.getSnapshot(), [run]).job?.id).toBe(run.id);
     expect(activations).toEqual([]);
     expect(workspaceNavigation.isVisible('jobs')).toBe(true);
   });
 
-  it.each([['cad', false], ['cad', true], ['file', false], ['file', true]] as const)('opens legacy %s results with hash=%s through actual workspace responses', async (input, withHash) => {
+  it.each(['cad', 'file'] as const)('opens %s results that recorded their model hash through actual workspace responses', async (input) => {
     const run = input === 'file' ? fileRun() : cadRun();
-    if (withHash) run.cad_source = { ...run.cad_source!, solve_model_sha256: 'saved-model-sha' };
-    // Public retained file records omit solve_model_sha256; same-ingest
-    // correspondence still proves that this is the immutable saved model.
+    run.cad_source = { ...run.cad_source!, solve_model_sha256: 'saved-model-sha' };
     if (input === 'file') vi.stubGlobal('fetch', vi.fn(async () => json(fileWorkspace())));
     selectJob(run);
     await vi.waitFor(() => expect(useImportedModelStore.getState().phase).toBe('ready'));

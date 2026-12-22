@@ -214,28 +214,30 @@ describe('the group delay unit is switched at the chart', () => {
   const titleUnit = () => host.querySelector('.result-title em')?.textContent;
   const series = () => (chartOption.mock.calls.at(-1)?.[0] as { series?: Array<{ data: number[][] }> } | undefined)?.series;
 
-  it('offers ms and cycles beside the curve, with the stored unit pressed', () => {
+  it('redraws in the unit the chip asks for', () => {
     render([groupDelayResult()]);
     expect(chips().map((chip) => chip.textContent)).toEqual(['ms', 'cycles']);
     expect(pressed()).toEqual(['ms']);
     expect(titleUnit()).toBe('ms');
-  });
-
-  it('redraws in the unit the chip asks for', () => {
-    render([groupDelayResult()]);
+    const drawn = () => {
+      const [line, ...others] = series()!;
+      expect(others).toEqual([]);
+      expect(line.data).toHaveLength(40);
+      return line.data;
+    };
     // A flat 0.3 ms delay in milliseconds; tau[s] * f in cycles, so the very
     // same samples rise with frequency once the chip is pressed.
-    series()!.forEach(({ data }) => data.forEach(([, value]) => expect(value).toBeCloseTo(0.3, 6)));
+    drawn().forEach(([, value]) => expect(value).toBeCloseTo(0.3, 6));
 
     act(() => { chips()[1].click(); });
     expect(pressed()).toEqual(['cycles']);
     expect(titleUnit()).toBe('cycles');
-    series()!.forEach(({ data }) => data.forEach(([frequency, value]) => expect(value).toBeCloseTo(0.0003 * frequency, 9)));
+    drawn().forEach(([frequency, value]) => expect(value).toBeCloseTo(0.0003 * frequency, 9));
 
     act(() => { chips()[0].click(); });
     expect(pressed()).toEqual(['ms']);
     expect(titleUnit()).toBe('ms');
-    series()!.forEach(({ data }) => data.forEach(([, value]) => expect(value).toBeCloseTo(0.3, 6)));
+    drawn().forEach(([, value]) => expect(value).toBeCloseTo(0.3, 6));
   });
 
   /**

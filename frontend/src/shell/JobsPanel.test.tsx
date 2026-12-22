@@ -444,13 +444,18 @@ describe('jobs panel run list', () => {
     expect(requests.some((path) => path.includes('/setup-revisions/'))).toBe(false);
   });
 
-  it('ignores a submission key that is not a string', async () => {
+  it('ignores a submission key or CAD operation that is not a string', async () => {
     const odd = job(15, 'Odd');
-    (odd as unknown as { client_request_id: unknown }).client_request_id = 42;
+    Object.assign(odd, { client_request_id: 42, cad_intent: { operation_id: 42 } });
+    preferencesStore.update({ showDeveloperDetails: true });
+    const fetcher = vi.fn(async (_input: RequestInfo | URL) => new Response('{}', { status: 404 }));
+    vi.stubGlobal('fetch', fetcher);
     publishJobs([odd]);
     await act(async () => root.render(<JobsPanel/>));
-    expect(host.querySelector('.job-card')).not.toBeNull();
+    await act(async () => { compareSelection.setPrimary(odd.id); await Promise.resolve(); });
+    expect(host.querySelector('.job-card.selected')).not.toBeNull();
     expect(host.querySelector('.job-cad-operation')).toBeNull();
+    expect(fetcher.mock.calls.filter(([input]) => String(input).includes('/operations/'))).toEqual([]);
   });
 
   it('recalls a CAD run ingestion into the CAD workspace and viewport', async () => {
@@ -490,7 +495,7 @@ describe('jobs panel run list', () => {
     expect(importedMeshStore.getSnapshot().cad?.name).toBe('Returned speaker');
   });
 
-  it.each(['failed', 'cancelled', 'complete'] as const)('opens retained imported setup from a %s run without results or a parametric design', async status => {
+  it.each(['error', 'cancelled', 'complete'] satisfies JobItem['status'][])('asks for the retained setup of a %s run without results, and reports why it is unavailable', async status => {
     const imported = { ...job(19, 'Retained setup'), status, has_results: false, script_snapshot: null,
       config_summary: { geometry_type: 'imported' }, cad_source: { ingest_id: 'wgi_unavailable' } } as unknown as JobItem;
     const reportStatus = vi.spyOn(cadWorkspace.getSnapshot(), 'reportStatus');
@@ -516,10 +521,11 @@ describe('jobs panel run list', () => {
       manifest_sha256: null, document_name: 'Missing speaker', return_state_hash: null,
     };
     const reportStatus = vi.spyOn(cadWorkspace.getSnapshot(), 'reportStatus');
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(
-      JSON.stringify({ detail: 'Unknown ingestion record wgi_missing' }),
-      { status: 404, headers: { 'Content-Type': 'application/json' } },
-    )));
+    const fetcher = vi.fn(async (input: RequestInfo | URL) => String(input).endsWith('/workspace')
+      ? new Response(JSON.stringify(workspaceFor('wgi_missing')), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      : new Response(JSON.stringify({ detail: 'Unknown ingestion record wgi_missing' }),
+        { status: 404, headers: { 'Content-Type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetcher);
     publishJobs([imported]);
     await act(async () => root.render(<JobsPanel/>));
 
@@ -529,7 +535,11 @@ describe('jobs panel run list', () => {
     });
 
     expect(workspaceModeStore.getSnapshot().mode).toBe('cad');
-    expect(reportStatus).toHaveBeenLastCalledWith(expect.stringContaining('Cannot show Missing speaker'));
+    expect(fetcher.mock.calls.some(([input]) => String(input).includes('/ingest/wgi_missing'))).toBe(true);
+    const said = reportStatus.mock.calls.at(-1)?.[0];
+    expect(said).toContain('Cannot show Missing speaker');
+    expect(said).toContain('The archived CAD model and mesh are no longer available.');
+    expect(importedMeshStore.getSnapshot().cad).toBeNull();
   });
 
   // Setting .value in a test replaces the whole string no matter where the
@@ -993,8 +1003,10 @@ describe('jobs panel run list', () => {
     await act(async () => root.render(<JobsPanel/>));
     if (mode === 'parametric') expect(host.querySelector('.run-name-field [aria-label="Design name"]')).not.toBeNull();
     else expect(host.querySelector('.run-name-field')).toBeNull();
-    expect(host.querySelector('[aria-label="CAD document name"]')).toBeNull();
-    expect(host.querySelector('[aria-label="Job preferences"]')).not.toBeNull();
+    const actions = host.querySelector('[aria-label="Job preferences"]')!.closest('.run-name-field, .jobs-history-actions')!;
+    expect(actions.querySelector('input, textarea, [role="textbox"], [contenteditable="true"]') !== null).toBe(mode === 'parametric');
+    const names = [...host.querySelectorAll('input, textarea')].filter(field => /name/i.test(field.getAttribute('aria-label') ?? ''));
+    expect(names.length > 0).toBe(mode === 'parametric');
   });
 
 });

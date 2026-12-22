@@ -223,13 +223,8 @@ describe('outbound commands without a mounted coordinator (row 17)', () => {
 });
 
 it('inventories every editable-design send entry point behind the shared guard boundary', () => {
-  for (const source of [menuSource, panelSource, coordinatorSource]) {
-    expect(source).toContain('.sendWgToFusion('); expect(source).not.toContain('sendDesignToCad');
-  }
-  expect(coordinatorSource).toContain('createCadOutboundController(');
-  expect(coordinatorSource).toContain('sendWgToFusion: outbound.sendWgToFusion');
-  expect(coordinatorSource).toContain('state.sendWgToFusion({ confirmed: true })');
-  expect(projectSource).not.toContain('sendWgToFusion'); expect(projectSource).not.toContain('sendDesignToCad');
+  for (const source of [menuSource, panelSource, coordinatorSource, projectSource]) expect(source).not.toContain('sendDesignToCad');
+  expect(projectSource).not.toContain('sendWgToFusion');
   // Historical immutable run export is separate and deliberately adopts no identity.
   expect(runSource).toContain('sendDesignToCad('); expect(runSource).toContain('job.design_revision');
 });

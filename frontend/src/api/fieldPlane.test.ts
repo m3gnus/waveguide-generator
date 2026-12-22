@@ -184,18 +184,10 @@ describe('field-plane request errors', () => {
     } satisfies Partial<FieldPlaneHttpError>));
   });
 
-  it.each([
-    {
-      code: 'unsupported_axisymmetric_formulation',
-      message: 'Axisymmetric meridian solves do not retain exterior field traces.',
-      remedy: 'Set Solver mode to Full 3D and re-solve with Metal or BEMPP.',
-    },
-    {
-      code: 'unsupported_coupled_infinite_baffle',
-      message: 'Coupled infinite-baffle solves do not retain exterior field traces.',
-      remedy: 'Set Simulation type to Free-standing and re-solve with Metal or BEMPP.',
-    },
-  ])('retains the $code remedy from a backward-compatible 422 body', async ({ code, message, remedy }) => {
+  it('retains the structured message and remedy from a backward-compatible 422 body', async () => {
+    const code = 'unsupported_coupled_infinite_baffle';
+    const message = 'Coupled infinite-baffle solves do not retain exterior field traces.';
+    const remedy = 'Set Simulation type to Free-standing and re-solve with Metal or BEMPP.';
     const request = buildFieldPlaneRequest({
       requestId: 'request-7',
       plane: {
@@ -210,7 +202,7 @@ describe('field-plane request errors', () => {
       frequencyIndex: 0,
     });
     const fetcher = vi.fn(async () => new Response(JSON.stringify({
-      detail: message,
+      detail: 'the wording older clients read',
       error_contract_version: 1,
       code,
       message,

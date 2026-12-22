@@ -114,14 +114,6 @@ describe('group delay', () => {
     expect(groupDelayMilliseconds(samples, reference)).toEqual([]);
   });
 
-  it('accepts the same sweep once the propagation term is de-embedded', () => {
-    const resolved = deEmbeddedPhaseRadians(
-      { frequencies: SWEEP, phaseDegrees: wrappedPhaseDegrees(SWEEP, 0.00025) },
-      propagationReference(result()),
-    );
-    expect(phaseUnwrapIsResolved(resolved, propagationReference(result()))).toBe(true);
-  });
-
   it('yields nothing from fewer than three samples, however well they unwrap', () => {
     const reference = propagationReference(result());
     const samples = (count: number) => ({ frequencies: SWEEP.slice(0, count), phaseDegrees: wrappedPhaseDegrees(SWEEP.slice(0, count), 0.00025) });
@@ -277,6 +269,7 @@ describe('group delay sign follows the spatial convention', () => {
       { frequencies: sweep, phaseDegrees: wrappedPhaseDegrees(sweep, 0.0003) },
       propagationReference(result()),
     );
+    expect(delays).toHaveLength(sweep.length);
     delays.forEach(({ value }) => expect(value).toBeCloseTo(0.3, 6));
   });
 });

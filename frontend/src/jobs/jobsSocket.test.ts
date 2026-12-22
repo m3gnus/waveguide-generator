@@ -169,7 +169,6 @@ describe('jobs websocket state machine', () => {
     const legacy = manager.getSnapshot().jobs[0];
     expect(legacy.id).toBe('job-1');
     expect(legacy.has_fem_field_artifact).toBeUndefined();
-    expect(Boolean(legacy.has_fem_field_artifact)).toBe(false);
     manager.stop();
   });
 
@@ -1358,10 +1357,12 @@ it('delivers an explicit Fusion history pointer once and unsubscribes it', () =>
   expect(show).toHaveBeenCalledExactlyOnceWith({ operationId: 'request', jobId: 'run', at: expect.any(String) });
   socket.message({ v: 1, kind: 'cadShowRequest', epoch: 1, operationId: '', jobId: 'run' });
   expect(show).toHaveBeenCalledTimes(1);
+  const next = vi.fn(); const stopNext = manager.subscribeCadShowRequest(next);
   stop();
-  socket.message({ v: 1, kind: 'cadShowRequest', epoch: 1, operationId: 'request' });
+  socket.message({ v: 1, kind: 'cadShowRequest', epoch: 1, operationId: 'another' });
+  expect(next).toHaveBeenCalledExactlyOnceWith({ operationId: 'another', at: expect.any(String) });
   expect(show).toHaveBeenCalledTimes(1);
-  manager.stop();
+  stopNext(); manager.stop();
 });
 
 
@@ -1390,7 +1391,17 @@ it('discards an expired cold-launch history pointer', async () => {
   const show = vi.fn(); const stop = manager.subscribeCadShowRequest(show);
   await Promise.resolve();
   expect(show).not.toHaveBeenCalled();
-  stop(); manager.stop();
+  stop();
+  // Fresh on arrival, but nobody was there to show it for two minutes.
+  const received = Date.now();
+  socket.message({ v: 1, kind: 'cadShowRequest', epoch: 1, operationId: 'waited', at: new Date(received).toISOString() });
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(received + 121_000);
+  try {
+    const late = vi.fn(); const stopLate = manager.subscribeCadShowRequest(late);
+    await Promise.resolve();
+    expect(late).not.toHaveBeenCalled();
+    stopLate();
+  } finally { clock.mockRestore(); manager.stop(); }
 });
 
 
