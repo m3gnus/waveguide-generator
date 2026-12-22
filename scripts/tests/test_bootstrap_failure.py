@@ -165,7 +165,7 @@ def test_two_bootstraps_never_run_pip_mutations_concurrently(tmp_path: Path) -> 
     assert second_pip_entered.is_set()
 
 
-def test_check_does_not_rewrite_validation_evidence(
+def test_check_validates_fully_each_time_when_evidence_is_unavailable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     checkout = tmp_path / "checkout"
@@ -174,8 +174,11 @@ def test_check_does_not_rewrite_validation_evidence(
     monkeypatch.setattr(bootstrap, "_fingerprint", lambda: "test-fingerprint")
     monkeypatch.setattr(bootstrap, "_locked_versions", lambda: {})
     monkeypatch.setattr(bootstrap, "_locked_git_commits", lambda: {})
+    commands: list[list[str]] = []
     monkeypatch.setattr(
-        bootstrap, "_run", lambda *_args, **_kwargs: SimpleNamespace(returncode=0)
+        bootstrap,
+        "_run",
+        lambda command, **_kwargs: commands.append(command) or SimpleNamespace(returncode=0),
     )
     environment = tmp_path / ".venv"
     python = bootstrap._venv_python(environment)
@@ -183,10 +186,16 @@ def test_check_does_not_rewrite_validation_evidence(
     python.touch()
     bootstrap._install_cli_entrypoint(environment)
     stamp = environment / bootstrap.STAMP_NAME
-    original = json.dumps({"fingerprint": "test-fingerprint"})
-    stamp.write_text(original, encoding="utf-8")
+    original = json.dumps({"fingerprint": "test-fingerprint"}).encode()
+    stamp.write_bytes(original)
+    # No site-packages folder: nothing cheap proves this environment unchanged.
+    assert bootstrap._venv_evidence(environment) is None
 
-    assert bootstrap.main(["--check", "--venv", str(environment)]) == 0
-
-    assert stamp.read_text(encoding="utf-8") == original
-    assert not stamp.with_name(f"{bootstrap.STAMP_NAME}.tmp").exists()
+    for attempt in (1, 2):
+        commands.clear()
+        assert bootstrap.main(["--check", "--venv", str(environment)]) == 0
+        assert len(commands) == 2, f"check {attempt} skipped part of the validation"
+        assert commands[0][:2] == [str(python), "-c"] and "import fastapi, uvicorn" in commands[0][2]
+        assert commands[1] == [str(python), "-m", "pip", "check"]
+        assert stamp.read_bytes() == original
+        assert not stamp.with_name(f"{bootstrap.STAMP_NAME}.tmp").exists()

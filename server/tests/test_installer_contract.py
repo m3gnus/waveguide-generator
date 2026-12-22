@@ -441,15 +441,38 @@ def test_both_installers_verify_a_solve_can_run():
         assert "check_backends.py" in read(path)
 
 
-def test_the_backend_check_asks_the_capability_probes_not_an_import():
+def test_the_backend_check_asks_the_capability_probes_not_an_import(monkeypatch, capsys):
     # Counting OpenCL devices reported "ready" on hosts where every solve then
     # failed; importing the wrapper proves even less, because it is pure Python.
     source = read(ROOT / "scripts" / "check_backends.py")
     assert "circsym_status" not in source
-    assert "bempp_status" in source
-    assert "beat_status" in source
-    assert "metal_status" in source
     assert "import hornlab_bempp_bem" not in source
+
+    from scripts import check_backends
+    from server.solver import beat, bempp, metal, official_beat
+
+    calls = []
+
+    def unavailable(name):
+        calls.append(name)
+        return {"available": False, "reason": f"{name} probe said no"}
+
+    monkeypatch.setattr(metal, "metal_status", lambda: unavailable("metal"))
+    monkeypatch.setattr(bempp, "bempp_status", lambda: unavailable("bempp"))
+    monkeypatch.setattr(bempp, "_missing_windows_runtime_dlls", lambda: ())
+    monkeypatch.setattr(official_beat, "production_statuses",
+                        lambda: calls.append("beat") or {
+                            backend: {"available": False, "reason": f"beat {backend} probe said no"}
+                            for backend in beat.BEAT_BACKENDS})
+    monkeypatch.setattr(check_backends, "report_dependency_drift", lambda: [])
+
+    # Every module above imports; what the probes answer is what decides.
+    assert check_backends.main() == 1
+    assert sorted(calls) == ["beat", "bempp", "metal"]
+    printed = capsys.readouterr().out
+    assert ": ready" not in printed
+    for name in ("metal", "bempp", *(f"beat {backend}" for backend in beat.BEAT_BACKENDS)):
+        assert printed.count(f"    {name} probe said no\n") == 1
 
 
 def test_the_backend_check_runs_standalone():

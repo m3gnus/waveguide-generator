@@ -10,43 +10,47 @@ import pytest
 from scripts import bootstrap
 
 
-@pytest.mark.parametrize("selector,module", [("official", "server.solver.beat_runtime.cli"),
-                                            (" official ", "server.solver.beat_runtime.cli"),
-                                            ("Official", "server.solver.beat_runtime.cli"),
-                                            ("hbb", "server.solver.beat_runtime.cli"),
-                                            ("legacy", "server.solver.beat_runtime.cli"),
-                                            ("", "server.solver.beat_runtime.cli"),
-                                            (None, "server.solver.beat_runtime.cli")])
-def test_shared_selector_bootstrap_commands(monkeypatch, selector, module):
-    if selector is None:
-        monkeypatch.delenv("WG2_BEAT_PROVIDER", raising=False)
-    else:
-        monkeypatch.setenv("WG2_BEAT_PROVIDER", selector)
+def test_bootstrap_provisions_the_official_engine_whatever_the_retired_setting_says(monkeypatch):
+    monkeypatch.setenv("WG2_BEAT_PROVIDER", "hbb")
     monkeypatch.delenv("WG2_SKIP_GPU_PROVISION", raising=False)
     monkeypatch.delenv("WG2_SKIP_BEAT_CPU_PROVISION", raising=False)
     monkeypatch.setattr(bootstrap.platform, "system", lambda: "Linux")
     calls = []
     monkeypatch.setattr(bootstrap, "_run", lambda command, **kwargs: calls.append(command) or SimpleNamespace(returncode=0))
     bootstrap._provision_beat_runtime(Path("python"))
+    module = "server.solver.beat_runtime.cli"
     assert calls == [["python", "-c", "import beat_engine"],
                      ["python", "-m", module, "--if-gpu"], ["python", "-m", module, "--backend", "cpu"]]
 
 
-def test_optional_official_engine_absent_skips_setup(monkeypatch):
+def test_optional_official_engine_absent_skips_setup(tmp_path, monkeypatch):
     monkeypatch.setenv("WG2_BEAT_PROVIDER", "official")
+    # Neither opt-out nor the platform may be what keeps the later stages away.
+    monkeypatch.delenv("WG2_SKIP_GPU_PROVISION", raising=False)
+    monkeypatch.delenv("WG2_SKIP_BEAT_CPU_PROVISION", raising=False)
+    monkeypatch.setattr(bootstrap.platform, "system", lambda: "Linux")
     calls = []
     monkeypatch.setattr(bootstrap, "_run", lambda command, **kwargs: calls.append(command) or SimpleNamespace(returncode=1))
-    bootstrap._provision_beat_runtime(Path("python"))
-    assert calls == [["python", "-c", "import beat_engine"]]
+    bootstrap._provision_beat_runtime(tmp_path / "python")
+    assert calls == [[str(tmp_path / "python"), "-c", "import beat_engine"]]
 
 
-@pytest.mark.parametrize("skip", ["WG2_SKIP_GPU_PROVISION", "WG2_SKIP_BEAT_CPU_PROVISION"])
-def test_official_bootstrap_preserves_skip_flags(monkeypatch, skip):
+@pytest.mark.parametrize("skip,remaining", [
+    ("WG2_SKIP_GPU_PROVISION", ["--backend", "cpu"]),
+    ("WG2_SKIP_BEAT_CPU_PROVISION", ["--if-gpu"]),
+])
+def test_official_bootstrap_preserves_skip_flags(monkeypatch, skip, remaining):
     monkeypatch.setenv("WG2_BEAT_PROVIDER", "official")
+    monkeypatch.delenv("WG2_SKIP_GPU_PROVISION", raising=False)
+    monkeypatch.delenv("WG2_SKIP_BEAT_CPU_PROVISION", raising=False)
     monkeypatch.setenv(skip, "1")
-    monkeypatch.setattr(bootstrap, "_run", lambda *args, **kwargs: pytest.fail("opted-out stage ran"))
-    action = bootstrap._provision_gpu_runtime if skip == "WG2_SKIP_GPU_PROVISION" else bootstrap._provision_beat_cpu_runtime
-    action(Path("python"))
+    # Linux prepares both runtimes, so only the flag can remove a stage.
+    monkeypatch.setattr(bootstrap.platform, "system", lambda: "Linux")
+    calls = []
+    monkeypatch.setattr(bootstrap, "_run", lambda command, **kwargs: calls.append(command) or SimpleNamespace(returncode=0))
+    bootstrap._provision_beat_runtime(Path("python"))
+    assert calls == [["python", "-c", "import beat_engine"],
+                     ["python", "-m", "server.solver.beat_runtime.cli", *remaining]]
 
 
 def test_official_provision_failure_keeps_bootstrap_nonfatal(monkeypatch, capsys):
