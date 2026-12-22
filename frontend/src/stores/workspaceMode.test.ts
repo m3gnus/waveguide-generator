@@ -59,6 +59,7 @@ describe('late workspace hydration', () => {
     const { workspaceModeStore: store } = await import('./workspaceMode');
     const hydration = durableSettings.hydrate();
     const snapshot = store.getSnapshot();
+    expect(snapshot.mode).toBe('parametric');
     store.setMode('parametric');
     answer(new Response(JSON.stringify({ namespaces: { workspaceMode: 'cad' } })));
     await hydration;
@@ -69,15 +70,6 @@ describe('late workspace hydration', () => {
 describe('workspace mode store', () => {
   beforeEach(() => workspaceModeStore.setMode('parametric'));
 
-  it('defaults to parametric', () => {
-    expect(workspaceModeStore.getSnapshot()).toMatchObject({ mode: 'parametric' });
-  });
-
-  it('changes mode through its single writer', () => {
-    workspaceModeStore.setMode('cad');
-    expect(workspaceModeStore.getSnapshot().mode).toBe('cad');
-  });
-
   it('keeps snapshots reference-stable until the mode changes', () => {
     const initial = workspaceModeStore.getSnapshot();
     expect(workspaceModeStore.getSnapshot()).toBe(initial);
@@ -85,6 +77,7 @@ describe('workspace mode store', () => {
     expect(workspaceModeStore.getSnapshot()).toBe(initial);
     workspaceModeStore.setMode('cad');
     expect(workspaceModeStore.getSnapshot()).not.toBe(initial);
+    expect(workspaceModeStore.getSnapshot().mode).toBe('cad');
   });
 
   it('persists mode across a simulated module reload', async () => {

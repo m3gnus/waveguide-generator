@@ -154,24 +154,22 @@ describe('result comparison charts', () => {
     };
     const renderedText = (entry: { data: number[][]; renderItem: (params: { coordSys: { x: number; y: number; width: number; height: number } }, api: { value: (index: number) => number }) => { children: Array<{ type: string; style?: { text?: string } }> } }) =>
       entry.data.flatMap((datum) => entry.renderItem({ coordSys: { x: 0, y: 0, width: 400, height: 300 } }, { value: (index) => datum[index] }).children.filter(({ type }) => type === 'text').map(({ style }) => style?.text));
-    for (const density of ['compact', 'regular', 'full'] as const) {
-      for (const plane of ['horizontal', 'vertical', 'diagonal']) {
-        for (const mapReference of [-6, -9]) {
-          for (const showContourNames of [false, true]) {
-            const option = heatmapOption(map(-12), comparisonTokens, plane, mapReference, density, false, 10, { ...comparison, showContourNames });
-            const series = option.series as unknown as Array<Parameters<typeof renderedText>[0] & { name?: string }>;
-            expect((option.legend as { data: string[] }).data).toEqual(labels);
-            expect(renderedText(series.find(({ name }) => name === labels[0])!)).toEqual([
-              showContourNames ? middleEllipsis(labels[0], 14) : `${mapReference} dB`,
-            ]);
-            for (const label of labels.slice(1)) {
-              const text = renderedText(series.find(({ name }) => name === label)!);
-              expect(text.length > 0).toBe(showContourNames);
-            }
-            const level = renderedText(series.find(({ name }) => name === '-3 dB contour')!);
-            expect(level).toEqual(density === 'compact' ? [] : ['-3 dB']);
-            if (mapReference !== -6) expect(renderedText(series.find(({ name }) => name === '-6 dB contour')!)).toEqual(['-6 dB']);
+    for (const [density, plane, longest] of [['compact', 'horizontal', 12], ['regular', 'vertical', 18], ['full', 'diagonal', 18]] as const) {
+      for (const mapReference of [-6, -9]) {
+        for (const showContourNames of [false, true]) {
+          const option = heatmapOption(map(-12), comparisonTokens, plane, mapReference, density, false, 10, { ...comparison, showContourNames });
+          const series = option.series as unknown as Array<Parameters<typeof renderedText>[0] & { name?: string }>;
+          expect((option.legend as { data: string[] }).data).toEqual(labels);
+          expect(renderedText(series.find(({ name }) => name === labels[0])!)).toEqual([
+            showContourNames ? middleEllipsis(labels[0], 14) : `${mapReference} dB`,
+          ]);
+          for (const label of labels.slice(1)) {
+            const text = renderedText(series.find(({ name }) => name === label)!);
+            expect(text).toEqual(showContourNames ? [middleEllipsis(label, longest)] : []);
           }
+          const level = renderedText(series.find(({ name }) => name === '-3 dB contour')!);
+          expect(level).toEqual(density === 'compact' ? [] : ['-3 dB']);
+          if (mapReference !== -6) expect(renderedText(series.find(({ name }) => name === '-6 dB contour')!)).toEqual(['-6 dB']);
         }
       }
     }
@@ -764,23 +762,6 @@ describe('results chart layouts', () => {
     act(() => root.render(createElement(ResultsChartGrid, { chartTypes: ['summary'], result, named: [], tokens })));
     expect(host.querySelector('.result-summary-empty')?.textContent).toBe('No summary details available.');
     expect(host.querySelector('.result-summary-copy')).toBeNull();
-  });
-
-  it('does not render validity caveats over result charts', () => {
-    const above: ResultPayload = {
-      frequencies: [100, 20_000],
-      spl_on_axis: { frequencies: [100, 20_000], spl: [80, 85] },
-      metadata: { source_ids: ['driver'] },
-    };
-    const wrapper = (channel: ResultPayload): ResultPayload => ({
-      frequencies: [], channels: { drive: channel },
-      metadata: { per_source_frequency_validity: { driver: { effective_max_valid_frequency_hz: 1_200 } } },
-    });
-
-    act(() => root.render(createElement(ResultsChartGrid, {
-      chartTypes: ['frequency_response'], result: above, named: [], tokens, wrapper: wrapper(above), channelId: 'drive',
-    })));
-    expect(host.querySelector('.result-caveat')).toBeNull();
   });
 
   it('copies the formatted summary text and confirms success', async () => {

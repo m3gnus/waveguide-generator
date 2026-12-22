@@ -49,10 +49,16 @@ describe('recovery notices without the coordinator', () => {
   });
   it('keeps unresolved notices and their recoveryError until a successful retry', async () => {
     const store = createCadRecoveryNoticesStore();
+    const refuse = () => expect(store.getState().load(async () => { throw new Error('notice read failed'); })).rejects.toThrow();
+    const advice = 'WG could not check interrupted Fusion requests. Refresh CAD Link to try again.';
+    await refuse();
+    expect(store.getState().recoveryError).toBe(advice);
+    await store.getState().load(async () => json({ notices: [] }));
+    expect(store.getState().recoveryError).toBeNull();
     await store.getState().load(async () => json({ notices: [notice()] }));
-    await expect(store.getState().load(async () => { throw new Error('could not check interrupted Fusion requests'); })).rejects.toThrow();
+    await refuse();
     expect(store.getState().notices.mutation).toBeDefined();
-    expect(store.getState().recoveryError).toContain('could not check interrupted Fusion requests');
+    expect(store.getState().recoveryError).toBe(advice);
     await store.getState().load(async () => json({ notices: [notice()] }));
     expect(store.getState().recoveryError).toBeNull();
   });
@@ -175,13 +181,6 @@ describe('recovery notices without the coordinator', () => {
     handlers.addinStatusChanged?.(); connection.invalidate();
     await vi.advanceTimersByTimeAsync(0);
     expect(fetcher).toHaveBeenCalledTimes(5);
-  });
-  it('owns health recovery feedback and clears it after a successful notice read', async () => {
-    const store = createCadRecoveryNoticesStore();
-    await expect(store.getState().load(async () => { throw new Error('notice read failed'); })).rejects.toThrow();
-    expect(store.getState().recoveryError).toContain('Refresh CAD Link to try again');
-    await store.getState().load(async () => json({ notices: [] }));
-    expect(store.getState().recoveryError).toBeNull();
   });
 });
 

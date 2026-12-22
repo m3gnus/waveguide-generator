@@ -241,13 +241,6 @@ describe('results LRU', () => {
     expect(resultsCache.has('invalid-contract')).toBe(false);
   });
 
-  it('accepts parametric v1 and multi-channel v2 final envelopes', () => {
-    expect(parseFinalResultEnvelope(result()).result_kind).toBe('parametric');
-    expect(parseFinalResultEnvelope(multiChannelResult())).toMatchObject({
-      result_kind: 'multi_channel', result_contract_version: 2,
-    });
-  });
-
   it('accepts a multi_channel envelope without top-level frequencies', () => {
     // The server's multi_channel envelope keeps frequencies per channel; the
     // top level has none. That envelope must parse -- refusing it wiped the
@@ -255,6 +248,7 @@ describe('results LRU', () => {
     const envelope = multiChannelResult();
     expect('frequencies' in envelope).toBe(false);
     const parsed = parseFinalResultEnvelope(envelope);
+    expect(parsed).toMatchObject({ result_kind: 'multi_channel', result_contract_version: 2 });
     expect(parsed.channels?.hf?.frequencies).toEqual([200, 1_000]);
     // A present-but-garbage top-level frequencies field still fails.
     expect(() => parseFinalResultEnvelope({ ...multiChannelResult(), frequencies: ['garbage'] }))
@@ -929,6 +923,7 @@ describe('excursion Xmax reference line', () => {
 describe('adaptive frequency sampling', () => {
   it('validates frequency flags and preserves legacy envelopes', () => {
     const legacy = result();
+    expect(parseFinalResultEnvelope(legacy)).toMatchObject({ result_kind: 'parametric', result_contract_version: 1 });
     expect(parseFinalResultEnvelope(legacy)).toEqual(legacy);
     expect(parseFinalResultEnvelope({ ...legacy, frequency_status: null }).frequency_status).toBeNull();
     const adaptive = { ...legacy, frequency_status: ['solved', 'interpolated'] as const };

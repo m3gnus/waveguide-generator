@@ -153,26 +153,17 @@ describe('selecting a run whose results were cleaned up', () => {
     return jobs;
   }
 
-  it('follows the latest run until a run is picked', async () => {
-    await mount();
+  it('follows the latest run, then a picked one, and keeps a cleaned-up run selected without its charts or Export', async () => {
+    const jobs = await mount();
     expect(compareSelection.getSnapshot()).toMatchObject({ primary: 'run-3', following: true });
     expect(shownPrimary()).toBe('run-3');
     expect(selectedCard()).toContain('run-3');
-  });
 
-  it('still selects a run that has results', async () => {
-    await mount();
     await act(async () => { clickCard('run-2'); await flush(); });
     expect(compareSelection.getSnapshot()).toMatchObject({ primary: 'run-2', following: false });
     expect(shownPrimary()).toBe('run-2');
     expect(selectedCard()).toContain('run-2');
     expect(dockExport()?.disabled).toBe(false);
-  });
-
-  it('selects a cleaned-up run, drops the stale charts, says why, and keeps Export off', async () => {
-    const jobs = await mount();
-    await act(async () => { clickCard('run-2'); await flush(); });
-    expect(shownPrimary()).toBe('run-2');
 
     await act(async () => { clickCard('run-1'); await flush(); });
     expect(compareSelection.getSnapshot()).toMatchObject({ primary: 'run-1', following: false });

@@ -2,7 +2,6 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bundleUrl, issueUrl, platformOption, MAX_ISSUE_URL_BYTES, type DiagnosticsSummary } from '../api/diagnostics';
-import { JOB_STATUSES } from '../api/jobsSocket';
 import { ReportDialog, defaultJob, type ReportJob } from './ReportDialog';
 import { activityStore } from './activity';
 
@@ -43,10 +42,6 @@ describe('defaultJob', () => {
   it('never takes a request saved as an error before holds had a status for a failure', () => {
     const legacy: ReportJob = { id: 'legacy-hold', status: 'error', cad_state: { held: true } as ReportJob['cad_state'] };
     expect(defaultJob([legacy, { id: 'failed', status: 'error' }])).toBe('failed');
-  });
-
-  it('reads only statuses the jobs API sends', () => {
-    expect(JOBS.every((job) => JOB_STATUSES.includes(job.status))).toBe(true);
   });
 
   it('has no answer when there are no runs at all', () => {

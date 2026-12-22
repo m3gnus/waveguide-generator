@@ -198,30 +198,16 @@ describe('run archiving', () => {
     };
   }
 
-  it('archives each completed run once and records it', async () => {
+  it('archives each completed run once, with auto-export off and no format selected', async () => {
     const automation = new JobAutomation();
     const deps = dependencies();
-    const preferences = { ...preferencesStore.getSnapshot(), archiveRunsOnComplete: true };
+    const preferences = { ...preferencesStore.getSnapshot(), archiveRunsOnComplete: true, autoExportOnComplete: false, autoExportFormats: [] };
 
-    await automation.process([archivable], preferences, deps);
-    await automation.process([archivable], preferences, deps);
-
-    expect(deps.archiveCompleted).toHaveBeenCalledTimes(1);
-  });
-
-  it('archives whatever export formats are selected, and even when auto-export is off', async () => {
-    const automation = new JobAutomation();
-    const deps = dependencies();
-
-    await automation.process([archivable], {
-      ...preferencesStore.getSnapshot(),
-      archiveRunsOnComplete: true,
-      autoExportOnComplete: false,
-      autoExportFormats: [],
-    }, deps);
-
-    expect(deps.archiveCompleted).toHaveBeenCalledTimes(1);
-    expect(deps.exportCompleted).not.toHaveBeenCalled();
+    for (let pass = 0; pass < 2; pass += 1) {
+      await automation.process([archivable], preferences, deps);
+      expect(deps.archiveCompleted).toHaveBeenCalledExactlyOnceWith(archivable);
+      expect(deps.exportCompleted).not.toHaveBeenCalled();
+    }
   });
 
   it('retries a failed archive because nothing durable was written', async () => {
