@@ -382,6 +382,30 @@ def test_backfill_skips_existing_and_malformed_rows_and_discovers_later_settleme
         reopened.close()
 
 
+def test_a_manifest_nested_too_deeply_is_shown_unreadable_beside_the_other_returns(store, tmp_path):
+    import hashlib
+    body = json.dumps({"document": {"name": "Good horn"}, "sources": [], "instances": []}).encode()
+    root = tmp_path / "workspace"
+    for name, content in (("good", body), ("deep", b"[" * 100_000 + b"]" * 100_000)):
+        accept(store, name)
+        folder = root / "wgreturn" / f"{name}.wgreturn"
+        folder.mkdir(parents=True)
+        (folder / "wgreturn.json").write_bytes(content)
+    with store._lock, store._transaction() as conn:
+        for row in conn.execute("SELECT cursor, payload_json FROM cad_send_receipts").fetchall():
+            payload = json.loads(row["payload_json"])
+            payload["manifest_sha256"] = "sha256:" + hashlib.sha256(body).hexdigest()
+            conn.execute("UPDATE cad_send_receipts SET payload_json = ? WHERE cursor = ?",
+                         (json.dumps(payload), row["cursor"]))
+
+    listed = {item["name"]: item for item, _manifest, _path in returns_folder.return_inventory(root)}
+    assert listed["good.wgreturn"]["readable"] is True
+    assert listed["deep.wgreturn"]["readable"] is False
+    assert "Send it again from CAD" in listed["deep.wgreturn"]["reason"]
+    outcomes = {item["bundle_path"]: item["outcome"] for item in get(application(store, root))["receipts"]}
+    assert outcomes == {"wgreturn/good.wgreturn": "accepted", "wgreturn/deep.wgreturn": "unreadable"}
+
+
 def test_http_caches_inventory_and_hashes_across_pages_but_refreshes_changed_source(store, tmp_path, monkeypatch):
     from pathlib import Path
     import hashlib

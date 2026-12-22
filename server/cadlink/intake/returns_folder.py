@@ -266,6 +266,10 @@ def return_inventory(
             )
         except (OSError, UnicodeError, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
             item["reason"] = str(exc) or "Manifest is unreadable"
+        except RecursionError:
+            # Deep nesting fits well inside the size limit and exhausts the
+            # parser. It is this return's fault alone: the others are listed.
+            item["reason"] = "WG cannot read this model because its data is nested too deeply. Send it again from CAD."
         if cache_key is not None:
             with _RETURN_INVENTORY_CACHE_LOCK:
                 _RETURN_INVENTORY_CACHE[cache_key] = (dict(item), manifest)
