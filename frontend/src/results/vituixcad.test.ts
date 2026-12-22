@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { preferencesStore } from '../prefs/preferences';
-import { runExportBundle, runExportFormat, runWorkspaceExportBundle } from './exporters';
+import { runExportFormat, runWorkspaceExportBundle } from './exporters';
+import { exportToWorkspace } from './workspaceExport.fixtures';
 import type { ResultPayload } from './types';
 import { buildZma, hasElectricalImpedance } from './vituixcad';
 
@@ -113,22 +114,18 @@ describe('VituixCAD exports', () => {
         combined: { frequencies: [], metadata: { impedance_omitted: 'combined channel' } },
       },
     };
-    const saveText = vi.fn();
-
-    const bundle = await runExportBundle({
+    const bundle = await exportToWorkspace({
       result: wrapper,
       jobStem: 'horn_7',
       preferences: preferencesStore.getSnapshot(),
-      saveText,
     }, ['zma']);
 
-    expect(bundle).toEqual({
+    expect(bundle).toMatchObject({
       files: ['horn_7-drive-hf.zma', 'horn_7-drive-mf.zma'],
       failures: [],
     });
-    expect(saveText.mock.calls.map(([, filename]) => filename)).toEqual([
-      'horn_7-drive-hf.zma', 'horn_7-drive-mf.zma',
-    ]);
+    expect(bundle.names).toEqual(bundle.files);
+    for (const name of bundle.names) expect(await bundle.text(name)).toBe(buildZma(electricalResult()));
   });
 
   it('keeps the channel suffix when exactly one channel in a wrapper has a driver model', async () => {
@@ -140,14 +137,11 @@ describe('VituixCAD exports', () => {
         combined: { frequencies: [], metadata: { impedance_omitted: 'combined channel' } },
       },
     };
-    const saveText = vi.fn();
-
-    const bundle = await runExportBundle({
-      result: wrapper, jobStem: 'horn_7', preferences: preferencesStore.getSnapshot(), saveText,
+    const bundle = await exportToWorkspace({
+      result: wrapper, jobStem: 'horn_7', preferences: preferencesStore.getSnapshot(),
     }, ['zma']);
 
-    expect(bundle).toEqual({ files: ['horn_7-drive-hf.zma'], failures: [] });
-    expect(saveText.mock.calls[0][1]).toBe('horn_7-drive-hf.zma');
+    expect(bundle).toMatchObject({ files: ['horn_7-drive-hf.zma'], failures: [], names: ['horn_7-drive-hf.zma'] });
   });
 
   it('builds a version-2 project that references every emitted FRD and ZMA', async () => {
@@ -392,16 +386,13 @@ describe('VituixCAD exports', () => {
         'mf a': electricalResult(),
       },
     };
-    const saveText = vi.fn();
-
-    const bundle = await runExportBundle({
+    const bundle = await exportToWorkspace({
       result: wrapper,
       jobStem: 'horn_7',
       preferences: preferencesStore.getSnapshot(),
-      saveText,
     }, ['vxp', 'zma']);
 
-    expect(bundle).toEqual({
+    expect(bundle).toMatchObject({
       files: [
         'horn_7-mf-a.frd', 'horn_7-mf-a.zma',
         'horn_7-mf-a-2.frd', 'horn_7-mf-a-2.zma',
@@ -409,13 +400,14 @@ describe('VituixCAD exports', () => {
       ],
       failures: [],
     });
-    const project = String(saveText.mock.calls.find(([, filename]) => filename === 'horn_7.vxp')?.[0]);
+    const project = await bundle.text('horn_7.vxp');
     const document = new DOMParser().parseFromString(project, 'application/xml');
     expect([...document.querySelectorAll('DRIVER > RESPONSE > FileName')].map((node) => node.textContent))
       .toEqual(['horn_7-mf-a.frd', 'horn_7-mf-a-2.frd']);
     expect([...document.querySelectorAll('DRIVER > ImpedanceFile')].map((node) => node.textContent))
       .toEqual(['horn_7-mf-a.zma', 'horn_7-mf-a-2.zma']);
-    expect(new Set(saveText.mock.calls.map(([, filename]) => String(filename))).size).toBe(5);
+    // The selected ZMA is the project's own: one write, five distinct files.
+    expect(bundle.names).toEqual(bundle.files);
   });
 
   it('writes VXP dependencies through the automatic workspace flow and de-duplicates selected ZMA', async () => {
