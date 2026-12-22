@@ -387,6 +387,35 @@ def test_a_save_the_disk_refuses_is_reported_and_changes_nothing(tmp_path, monke
     assert store_for(tmp_path).get("theme") == ("light" if method == "PUT" else None)
 
 
+@pytest.mark.parametrize("method, body", [("PUT", b'"light"'), ("DELETE", b"")])
+def test_a_change_to_settings_that_cannot_be_read_is_refused_and_changes_nothing(tmp_path, monkeypatch, method, body):
+    from server.settings.api import create_settings_router
+    from server.tests.test_app_batch_e import TestClient
+
+    from fastapi import FastAPI
+
+    store_for(tmp_path).put("theme", "dark")
+    store = store_for(tmp_path)  # A new process, which has not read the file yet.
+    original = store.settings_path.read_bytes()
+    application = FastAPI()
+    application.include_router(create_settings_router(store))
+    client = TestClient(application)
+
+    def send():
+        return client.request(method, "/api/settings/theme", headers={"content-type": "application/json"}, body=body)
+
+    def unreadable(*_args, **_kwargs):
+        raise OSError("transient failure")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "read_text", unreadable)
+        refused = send()
+    assert refused.status_code == 400
+    assert "Could not read settings file" in refused.json()["detail"]
+    assert store.settings_path.read_bytes() == original
+    assert send().status_code == 200
+
+
 def draft_key(model: str) -> str:
     from server.settings.cad_drafts import draft_hash
     return f"{draft_hash(model)}_{draft_hash('inventory')}"
