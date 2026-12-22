@@ -331,12 +331,11 @@ def test_driver_sheet_air_constants_are_the_driver_solves(monkeypatch) -> None:
     """The T/S sheet's derived Cms/Qes/air mass must use the rho and c this solve runs at.
 
     `frontend/src/design/driverDerived.ts` cannot ask the server for them on every
-    keystroke, so it types them; this binds the real call to see what the
-    coupled solve resolves rho and c to, and compares the typed values.
+    keystroke, so it types them. `driverDerived.test.ts` holds what it computes to
+    rho 1.2041 and c 343; this binds the real call to hold the coupled solve to the
+    same two numbers. Change them together.
     """
     import inspect
-    import re
-    from pathlib import Path
 
     from hornlab_sim.methods import driver_coupling
 
@@ -357,8 +356,4 @@ def test_driver_sheet_air_constants_are_the_driver_solves(monkeypatch) -> None:
         drive_voltage_v=2.83, rg_ohm=0.0,
     )
 
-    source = (Path(__file__).resolve().parents[2] / "frontend/src/design/driverDerived.ts").read_text(encoding="utf-8")
-    typed_rho = float(re.search(r"^const RHO_KG_PER_M3 = ([0-9.]+);", source, flags=re.M).group(1))
-    typed_c = float(re.search(r"^const C_M_PER_S = ([0-9.]+);", source, flags=re.M).group(1))
-    assert typed_rho == pytest.approx(seen["rho"], rel=1e-12)
-    assert typed_c == pytest.approx(seen["c"], rel=1e-12)
+    assert seen == {"rho": pytest.approx(1.2041, rel=1e-12), "c": pytest.approx(343.0, rel=1e-12)}

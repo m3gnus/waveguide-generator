@@ -73,6 +73,18 @@ describe('derived Thiele-Small values', () => {
     expect(driverValuesDisagree(derived)).toBe(false);
   });
 
+  it('uses the driver solve\'s air, rho 1.2041 and c 343, on both paths', () => {
+    // The same two numbers are held against the solver's own defaults in
+    // server/tests/test_driver_lem.py. Vas path: no Fs, so no mass is involved.
+    // Cms = 0.040 / (1.2041 * 343^2 * 0.022^2) = 5.8339652e-4 m/N.
+    const fromVas = driverDerivedValues({ sd_cm2: 220, vas_l: 40 });
+    expect(fromVas.cmsMPerN! / (0.04 / (1.2041 * 343 ** 2 * 0.022 ** 2))).toBeCloseTo(1, 12);
+    // Mass path: Mmd, Sd and Fs, no Mms and no Vas.
+    const airMassKg = (16 / 3) * 1.2041 * Math.sqrt(0.022 / Math.PI) ** 3;
+    const fromMass = driverDerivedValues({ sd_cm2: 220, mmd_g: 28, fs_hz: 38 });
+    expect(fromMass.cmsMPerN! * (2 * Math.PI * 38) ** 2 * (0.028 + airMassKg)).toBeCloseTo(1, 12);
+  });
+
   it('derives nothing from Mmd without Sd, since the air mass is then unknown', () => {
     const derived = driverDerivedValues({ bl_t_m: 9.2, re_ohm: 5.6, mmd_g: 28.2, fs_hz: 38, qms: 4.2 });
     expect(derived.cmsMPerN).toBeUndefined();
