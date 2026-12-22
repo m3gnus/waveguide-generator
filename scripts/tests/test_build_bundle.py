@@ -2829,42 +2829,47 @@ def test_linux_desktop_exec_quotes_and_invokes_a_special_character_path(tmp_path
 
     bundle = _linux_payload(tmp_path)
     launch_record = tmp_path / "launched.txt"
-    launcher = bundle / LINUX_LAUNCHER_NAME
-    launcher.write_text(
-        "#!/bin/sh\nprintf '%s' \"$0\" > \"$WG_TEST_LAUNCH_RECORD\"\n",
-        encoding="utf-8",
-    )
-    launcher.chmod(0o755)
     home = tmp_path / "home"
-    prefix = tmp_path / "space & pipe| slash\\"
-
-    result = _install_linux(
-        tmp_path,
-        arguments=["--prefix", str(prefix), "--no-launch", "--skip-checks"],
-        home=home,
-    )
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    entry_path = home / ".local" / "share" / "applications" / LINUX_DESKTOP_ENTRY_NAME
-    entry = entry_path.read_text(encoding="utf-8")
+    prefix = tmp_path / 'Mes  Apps \u00e9 & pipe| "quoted" $dollar `tick` \\slash\\'
     executable = prefix / LINUX_BUNDLE_DIRECTORY / LINUX_LAUNCHER_NAME
-    argv = _desktop_exec_argv(entry)
-    assert argv == [str(executable)]
-    validation_tool = shutil.which("desktop-file-validate")
-    if validation_tool:
-        validated = subprocess.run(
-            [validation_tool, str(entry_path)], capture_output=True, text=True, check=False
+    entry_path = home / ".local" / "share" / "applications" / LINUX_DESKTOP_ENTRY_NAME
+    launcher = bundle / LINUX_LAUNCHER_NAME
+
+    # A first installation, then an update of it to another version.
+    for version, mode in (("one", "--no-launch"), ("two", "--update")):
+        launcher.write_text(
+            f"#!/bin/sh\nprintf '{version} %s' \"$0\" > \"$WG_TEST_LAUNCH_RECORD\"\n",
+            encoding="utf-8",
         )
-        assert validated.returncode == 0, validated.stdout + validated.stderr
-    invoked = subprocess.run(
-        [argv[0]],
-        capture_output=True,
-        text=True,
-        check=False,
-        env={**os.environ, "WG_TEST_LAUNCH_RECORD": str(launch_record)},
-    )
-    assert invoked.returncode == 0, invoked.stdout + invoked.stderr
-    assert launch_record.read_text(encoding="utf-8") == str(executable)
+        launcher.chmod(0o755)
+        result = _install_linux(
+            tmp_path, arguments=["--prefix", str(prefix), mode, "--skip-checks"], home=home
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert not launch_record.exists(), "the installer must not start the application here"
+
+        entry = entry_path.read_text(encoding="utf-8")
+        # Both layers as written, so a decoder that is wrong the same way shows.
+        for escaped in ("Mes  Apps \u00e9 & pipe| ", r'\\"quoted\\"', r"\\$dollar", r"\\`tick\\`", r"\\\\slash\\\\"):
+            assert escaped in entry
+        argv = _desktop_exec_argv(entry)
+        assert argv == [str(executable)]
+        validation_tool = shutil.which("desktop-file-validate")
+        if validation_tool:
+            validated = subprocess.run(
+                [validation_tool, str(entry_path)], capture_output=True, text=True, check=False
+            )
+            assert validated.returncode == 0, validated.stdout + validated.stderr
+        invoked = subprocess.run(
+            [argv[0]],
+            capture_output=True,
+            text=True,
+            check=False,
+            env={**os.environ, "WG_TEST_LAUNCH_RECORD": str(launch_record)},
+        )
+        assert invoked.returncode == 0, invoked.stdout + invoked.stderr
+        assert launch_record.read_text(encoding="utf-8") == f"{version} {executable}"
+        launch_record.unlink()
 
 
 @_NEEDS_POSIX_BASH
@@ -3059,12 +3064,26 @@ def test_the_linux_installer_refuses_root(tmp_path: Path) -> None:
     %LOCALAPPDATA% rather than Program Files.
     """
 
-    script = (
-        Path(__file__).resolve().parents[2] / LINUX_INSTALLER_SOURCE
-    ).read_text(encoding="utf-8")
+    _linux_payload(tmp_path)
+    home = tmp_path / "home"
+    prefix = tmp_path / "prefix"
+    prefix.mkdir()
+    # Only ``id`` is replaced: the installer believes it is root, and is not.
+    shims = tmp_path / "bin"
+    shims.mkdir()
+    (shims / "id").write_text("#!/bin/sh\necho 0\n", encoding="utf-8")
+    (shims / "id").chmod(0o755)
 
-    assert 'if [ "$(id -u)" = "0" ]; then' in script
-    assert "Do not install Waveguide Generator as root." in script
+    result = _install_linux(
+        tmp_path,
+        arguments=["--prefix", str(prefix), "--no-launch", "--skip-checks"],
+        home=home,
+        environment={"PATH": f"{shims}{os.pathsep}{os.environ.get('PATH', '')}"},
+    )
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Do not install Waveguide Generator as root." in result.stdout + result.stderr
+    assert not list(home.iterdir()) and not list(prefix.iterdir())
 
 
 @_NEEDS_POSIX_BASH

@@ -102,11 +102,17 @@ def test_status_three_preserves_exact_recovery_ledger(tmp_path):
     assert run(make_tarball(tmp_path / "v1", "old"), env, "--no-launch").returncode == 0
     result = run(make_tarball(tmp_path / "v2", "new"),
         late_failure_env(tmp_path, env, restore_failure="application"), "--update")
-    assert result.returncode == 3
+    assert result.returncode == 3, result.stdout + result.stderr
     root = installed_dir(env)
     journal = root.parent / ".waveguide-generator.install.lock.journal"
     rows = journal.read_text().splitlines()
-    assert (Path(rows[4]) / "version.txt").read_text() == "old"
+    prefix = "Its backup remains at: "
+    (backup,) = [Path(line.removeprefix(prefix)) for line in result.stderr.splitlines() if line.startswith(prefix)]
+    assert Path(rows[4]) == backup and backup.parent == root.parent
+    assert (backup / "version.txt").read_text() == "old"
+    assert not root.exists() and not root.is_symlink()
+    assert "rollback was incomplete" in result.stderr
+    assert "Restored the previous installation" not in result.stdout
     assert str(journal) in result.stderr
 
 

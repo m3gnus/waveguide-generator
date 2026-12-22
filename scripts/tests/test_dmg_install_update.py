@@ -243,7 +243,7 @@ def test_update_restores_the_old_app_when_the_final_rename_fails(dmg: Path, inst
         f'exec "{real_mv}" "$@"\n',
     )
     result = run(dmg, "--update", str(installed), path_prefix=bin_dir)
-    assert result.returncode != 0
+    assert result.returncode == 1, result.stdout + result.stderr
     assert "Restored the previous installation" in result.stdout
     assert version_of(installed) == "old"
     assert leftovers(installed.parent) == []
@@ -287,30 +287,24 @@ def test_update_refuses_to_run_as_root(dmg: Path, installed: Path, tmp_path: Pat
     assert version_of(installed) == "old"
 
 
-def failing_swap_shim(tmp_path: Path, *, restore_too: bool) -> Path:
+def failing_swap_and_restore_shim(tmp_path: Path) -> Path:
     real_mv = shutil.which("mv")
-    patterns = '*".new."*|*".previous."*' if restore_too else '*".new."*'
     return shim(
         tmp_path / "bin",
         "mv",
-        f'case "$*" in {patterns}) echo "injected failure" >&2; exit 1;; esac\n'
+        'case "$*" in *".new."*|*".previous."*) echo "injected failure" >&2; exit 1;; esac\n'
         f'exec "{real_mv}" "$@"\n',
     )
 
 
 def test_incomplete_rollback_has_its_own_exit_status_and_names_the_backup(dmg: Path, installed: Path, tmp_path: Path) -> None:
-    bin_dir = failing_swap_shim(tmp_path, restore_too=True)
+    bin_dir = failing_swap_and_restore_shim(tmp_path)
     result = run(dmg, "--update", str(installed), path_prefix=bin_dir)
     assert result.returncode == 3, result.stdout + result.stderr
     backups = [p for p in installed.parent.iterdir() if ".previous." in p.name]
     assert len(backups) == 1 and str(backups[0]) in result.stderr
     assert version_of(backups[0]) == "old"
     assert not installed.exists()
-
-
-def test_a_clean_rollback_is_still_exit_status_1(dmg: Path, installed: Path, tmp_path: Path) -> None:
-    result = run(dmg, "--update", str(installed), path_prefix=failing_swap_shim(tmp_path, restore_too=False))
-    assert result.returncode == 1
 
 
 def test_a_signal_between_the_two_renames_restores_the_old_app(dmg: Path, installed: Path, tmp_path: Path) -> None:
