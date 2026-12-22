@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { powerAgreementHealth, powerCheckMessage, radiatedPowerMetadata } from './radiatedPower';
 import type { ResultPayload } from './types';

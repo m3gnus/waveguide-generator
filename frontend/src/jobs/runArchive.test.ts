@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { JobItem } from '../api/jobsSocket';
 import { archiveFolderForJob, exportSubdirectoryForJob } from './exportNaming';

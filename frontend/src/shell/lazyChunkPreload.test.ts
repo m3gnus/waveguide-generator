@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { Rollup } from 'vite';
 import { preloadTagsForBundle } from '../../vite.config.plugins';

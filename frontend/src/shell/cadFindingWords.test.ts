@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { findingName, findingSentence } from './cadFindingWords';
 

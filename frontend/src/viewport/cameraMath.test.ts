@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { Box3, MathUtils, Vector3 } from 'three';
 import { calculateCameraFit, clippingRange, orthographicExtents, zoomedOrthographicValue } from './cameraMath';

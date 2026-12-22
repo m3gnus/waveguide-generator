@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { channelWeight, complexAbs, sectionResponse } from './crossoverFilters';
 import type { FilterFamily } from './crossoverSpec';

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import fixture from './solverFrame.v2.fixture.json';
 import { cadCameraAxes } from './cadCamera';

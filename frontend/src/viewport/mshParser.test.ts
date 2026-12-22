@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { createImportedMeshScene } from './importedMesh';
 import { parseMSH } from './mshParser';

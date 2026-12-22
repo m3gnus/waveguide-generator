@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { AppliedFieldPlaneMask } from './fieldPlaneMaskStore';
 import { fieldPlaneMaskedAt, sampleFieldPlaneBilinear, useFieldPlaneProbeStore } from './fieldPlaneProbe';

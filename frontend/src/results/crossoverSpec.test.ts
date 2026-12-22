@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import serverFamilies from '../../../server/tests/fixtures/crossover-families.json';
 import {

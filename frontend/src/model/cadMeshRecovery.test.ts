@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { CadReturnIngestRecord } from '../api/cadlink';
 import { cadMeshRecoveryNotice } from './cadMeshRecovery';

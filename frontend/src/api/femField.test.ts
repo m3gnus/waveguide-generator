@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fetchFemField } from './femField';
 import { femFieldFixture } from '../viewport/test-fixtures/femField';

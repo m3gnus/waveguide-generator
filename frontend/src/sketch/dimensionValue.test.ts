@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import { dimensionLabel } from './dimensionGraphics';
 import { displayValue, internalValue } from './dimensionValue';

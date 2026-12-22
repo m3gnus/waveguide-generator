@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { failureWords, formatApiDetail, httpErrorMessage, fieldSentence, keepRefusalOriginals, LOST_CONTACT, nameFieldsWith, PLAIN_REQUEST_FAILURE, PLAIN_VALIDATION_FAILURE, ProgramFault, readsPlain, refusalText, rowSentence, validationSentence } from './httpError';
 
