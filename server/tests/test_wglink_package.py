@@ -1128,6 +1128,12 @@ def test_fetch_never_renames_the_package_across_volumes(tmp_path: Path, monkeypa
         ["git", "rev-parse", "HEAD"], cwd=source,
         capture_output=True, text=True, check=True,
     ).stdout.strip()
+    # The source has moved on since the pin: the package must hold the pinned
+    # commit's files, not the latest ones.
+    (source / "fusion-addins" / "WGLink" / "WGLink.py").write_text(
+        "def run(_context): raise SystemExit\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "commit", "--quiet", "-am", "later"], cwd=source, check=True)
     root = _wg_root(tmp_path / "wg", commit)
     spec = _spec(commit)
     spec["repository"] = str(source)
@@ -1148,8 +1154,10 @@ def test_fetch_never_renames_the_package_across_volumes(tmp_path: Path, monkeypa
 
     package = installer._fetch_package(root, installer.state_root(root))
 
-    provenance, _payloads = installer.verify_package(package, root=root)
+    provenance, payloads = installer.verify_package(package, root=root)
     assert provenance["sourceCommit"] == commit
+    [packaged] = [data for name, data in payloads.items() if name.endswith("/WGLink.py")]
+    assert packaged == b"def run(_context): pass\n"
     assert list(package.parent.iterdir()) == [package]
 
 
