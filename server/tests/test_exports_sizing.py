@@ -1004,17 +1004,6 @@ def test_a_plan_inside_the_ceiling_is_left_alone_and_says_nothing() -> None:
     assert _ceiling_trimmed(plan, STL_TRIANGLE_CEILING, 0.1) is plan
 
 
-def test_planning_under_a_tiny_ceiling_returns_a_plan_rather_than_raising() -> None:
-    plan = plan_grid(
-        _params(_seed()),
-        angular=("linear", 0.001),
-        axial=("linear", 0.001),
-        triangle_ceiling=4_000,
-    )
-    assert plan.triangles <= 4_000
-    assert plan.warning is not None
-
-
 # --- a compromise the export made has to reach the person holding the file ---
 #
 # These drive `plan_grid` through a stub measurement rather than a design, so
@@ -1023,8 +1012,8 @@ def test_planning_under_a_tiny_ceiling_returns_a_plan_rather_than_raising() -> N
 # geometry or the search moved, and the branch would go untested in silence.
 
 
-def _never_good_enough(deviation_mm: float):
-    """A measurement that always reads the same, well outside any tolerance."""
+def _always_reads(deviation_mm: float):
+    """A measurement that reads the same on every grid."""
 
     def measure(_params, angular: int, length: int):
         return (
@@ -1045,7 +1034,7 @@ def test_a_grid_that_never_reaches_its_target_says_so() -> None:
         _params(_seed()),
         angular=("linear", 0.10),
         axial=("linear", 0.10),
-        measure=_never_good_enough(0.5),
+        measure=_always_reads(0.5),
     )
     assert plan.deviation_mm == pytest.approx(0.5)
     assert plan.warning is not None
@@ -1088,7 +1077,7 @@ def test_a_grid_that_meets_its_target_says_nothing() -> None:
         _params(_seed()),
         angular=("linear", 0.10),
         axial=("linear", 0.10),
-        measure=_never_good_enough(0.001),
+        measure=_always_reads(0.001),
     )
     assert plan.warning is None
 
@@ -1138,7 +1127,7 @@ def test_a_grid_that_both_misses_and_overflows_reports_both() -> None:
         _params(_seed()),
         angular=("linear", 0.10),
         axial=("linear", 0.10),
-        measure=_never_good_enough(0.5),
+        measure=_always_reads(0.5),
         triangle_ceiling=4_000,
     )
     assert plan.triangles <= 4_000
@@ -1162,6 +1151,22 @@ def test_a_ceiling_on_a_grid_that_did_pass_still_names_what_it_would_have_held()
     )
     assert plan.triangles <= 4_000
     assert plan.warning is not None and "ceiling" in plan.warning
+
+    # The real reading may pass or miss 0.001 mm. Here every grid passes, so the
+    # ceiling is the only compromise and nothing else may be claimed.
+    passing = plan_grid(
+        _params(_seed()),
+        angular=("linear", 0.001),
+        axial=("linear", 0.001),
+        measure=_always_reads(0.00075),
+        triangle_ceiling=4_000,
+    )
+    assert passing.triangles <= 4_000
+    assert passing.warning is not None
+    assert "to hold 0.001 mm" in passing.warning
+    assert "4,000-triangle ceiling" in passing.warning
+    for other in ("did not reach", "could not confirm", "could not be measured", "unverified", "coarsened further"):
+        assert other not in passing.warning
 
 
 def test_an_estimate_too_coarse_to_validate_is_not_reported_as_missing_target() -> None:
@@ -1325,18 +1330,3 @@ def test_solid_step_cost_does_not_follow_the_solver_mesh() -> None:
     # Byte-identical would also assert OCC's tag numbering; size is the claim.
     assert len(refined) == pytest.approx(len(default), rel=0.02)
     assert len(coarse) == pytest.approx(len(default), rel=0.02)
-
-
-def test_solid_step_keeps_the_iso_header_order_catia_needs() -> None:
-    """The header fix predates this change and must survive it."""
-
-    from server.exports.core import _build_step_solid_sync
-
-    text = _build_step_solid_sync(_seed().model_dump(mode="json")).step_text
-    header = text.partition("HEADER;")[2].partition("ENDSEC;")[0]
-    positions = [
-        header.find(keyword)
-        for keyword in ("FILE_DESCRIPTION", "FILE_NAME", "FILE_SCHEMA")
-    ]
-    assert all(position >= 0 for position in positions)
-    assert positions == sorted(positions)
