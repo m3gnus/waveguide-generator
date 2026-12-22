@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from fastapi import HTTPException
-from hornlab_mesher.config_builder import build_from_config, resolve_geometry
+from hornlab_mesher.config_builder import resolve_geometry
 from hornlab_mesher.errors import UserRefusal
 from hornlab_mesher.preview.api import build_preview_geometry
 import meshio
@@ -188,18 +188,6 @@ def test_native_preview_full_domain_and_solve_safety(formula: str) -> None:
 
 
 @pytest.mark.parametrize("formula", FAMILIES)
-def test_pinned_mesher_builds_native_mesh(formula: str, tmp_path: Path) -> None:
-    config = _solver_mesher_config(small_design(formula))
-    path = tmp_path / "native.msh"
-    build_from_config(config, path)
-    mesh = meshio.read(path)
-    triangles = mesh.cells_dict["triangle"]
-    assert 0 < len(triangles) < MAX_SOLVER_MESH_ARTIFACT_TRIANGLES
-    assert np.isfinite(mesh.points).all()
-    assert set(mesh.cell_data_dict["gmsh:physical"]["triangle"]) == {1, 2}
-
-
-@pytest.mark.parametrize("formula", FAMILIES)
 def test_native_cad_link_and_profiles_refuse_complete_recipe_loss(
     formula: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -253,7 +241,7 @@ def test_native_uses_real_solver_mesh_pipeline(formula: str, tmp_path: Path) -> 
     design = small_design(formula)
     result = _build_sync(design.model_dump(mode="json"))
     stats = result["stats"]
-    assert stats["triangle_count"] > 0
+    assert 0 < stats["triangle_count"] < MAX_SOLVER_MESH_ARTIFACT_TRIANGLES
     assert stats["domain_multiplier"] == 1
     assert stats["dense_solver_domain_multiplier"] == 1
     assert {tag for tag, n in stats["tag_counts"].items() if n} == {"1", "2"}
@@ -262,6 +250,9 @@ def test_native_uses_real_solver_mesh_pipeline(formula: str, tmp_path: Path) -> 
     path.write_text(result["msh_text"], encoding="utf-8")
     mesh = meshio.read(path)
     assert {cells.type for cells in mesh.cells} == {"triangle"}
+    assert sum(len(cells.data) for cells in mesh.cells) == stats["triangle_count"]
+    assert np.isfinite(mesh.points).all()
+    assert set(mesh.cell_data_dict["gmsh:physical"]["triangle"]) == {1, 2}
     assert {name: value.tolist() for name, value in mesh.field_data.items()} == {
         "SD1G0": [1, 2], "SD1D1001": [2, 2],
     }
