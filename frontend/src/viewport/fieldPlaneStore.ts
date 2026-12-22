@@ -1002,11 +1002,14 @@ export function createFieldPlaneStore(
       applyRenderingPreferences: (preferences) => {
         const current = get();
         const unlocked = current.rangeLocked && !preferences.fieldPlaneRangeLocked;
+        // The saved mode is the exterior plane's. An interior field keeps its own
+        // mode and animation, and takes the saved one up when it closes.
+        const displayMode = current.source === 'fem' ? current.displayMode : preferences.fieldPlaneDisplayMode;
         set({
-          displayMode: preferences.fieldPlaneDisplayMode,
+          displayMode,
           rangeLocked: preferences.fieldPlaneRangeLocked,
           animationSpeed: preferences.fieldPlaneAnimationSpeed,
-          animating: preferences.fieldPlaneDisplayMode === 'instantaneous' ? current.animating : false,
+          animating: displayMode === 'instantaneous' ? current.animating : false,
           windows: unlocked && current.field
             ? updateFieldPlaneWindows(current.windows, current.field, false)
             : current.windows,
