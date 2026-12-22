@@ -15,12 +15,16 @@ against the pinned mesher before this module existed:
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+import functools
+import hashlib
 import json
 
 import numpy as np
 import pytest
 
 from server.design.schema import DesignConfig
+from server.exports import core, sizing
 from server.exports.core import (
     _LOFT_SAMPLES_PER_SEGMENT,
     _WRITTEN_CORNER_ARC_SUBDIVISION,
@@ -105,14 +109,52 @@ def _params(design: DesignConfig) -> dict:
 #: made once there, so no test pays two of them against the 300 s faulthandler
 #: limit: the independence test did, took 205-210 s on CI, and was killed on a
 #: loaded Windows runner on 2026-10-25.
+#:
+#: The independence tests plan a second design that must sample to exactly the
+#: same points. The distance searches are pure functions of those points and are
+#: most of a plan's cost, so a search is not repeated on identical arrays. Any
+#: solver setting that reached the geometry changes the arrays and is measured.
 CORNER_SURFACE_PLAN = pytest.mark.xdist_group("corner-surface-plan")
 _SURFACE_PLANS: dict[str, GridPlan] = {}
+_DISTANCES: dict[bytes, np.ndarray] = {}
+
+
+def _once_per_input(function):
+    @functools.wraps(function)
+    def remembered(*args, **kwargs):
+        digest = hashlib.blake2b(repr((function.__name__, sorted(kwargs.items()))).encode())
+        for arg in args:
+            array = np.ascontiguousarray(arg)
+            digest.update(repr((array.dtype.str, array.shape)).encode())
+            digest.update(array)
+        key = digest.digest()
+        if key not in _DISTANCES:
+            _DISTANCES[key] = function(*args, **kwargs)
+            _DISTANCES[key].setflags(write=False)
+        return _DISTANCES[key]
+
+    return remembered
+
+
+@contextmanager
+def _distances_measured_once():
+    with pytest.MonkeyPatch.context() as patcher:
+        patcher.setattr(core, "_distance_to_loft", _once_per_input(core._distance_to_loft))
+        patcher.setattr(sizing, "distance_to_facets", _once_per_input(sizing.distance_to_facets))
+        yield
+
+
+def _replanned_surface(design: DesignConfig) -> GridPlan:
+    """The whole search again, repeating no distance already measured."""
+
+    with _distances_measured_once():
+        return _surface_grid_plan(design)
 
 
 def _planned_surface(design: DesignConfig) -> GridPlan:
     key = json.dumps(design.model_dump(mode="json"), sort_keys=True)
     if key not in _SURFACE_PLANS:
-        _SURFACE_PLANS[key] = _surface_grid_plan(design)
+        _SURFACE_PLANS[key] = _replanned_surface(design)
     return _SURFACE_PLANS[key]
 
 
@@ -421,14 +463,15 @@ def test_corner_design_exports_ignore_the_solver_mesh_too() -> None:
 
     default_surface = _planned_surface(_rounded())
     assert (
-        _surface_grid_plan(_rounded(mouth_resolution=3, throat_resolution=1.5))
+        _replanned_surface(_rounded(mouth_resolution=3, throat_resolution=1.5))
         == default_surface
     )
-    default_stl = _stl_grid_plan(_rounded())[0]
-    assert (
-        _stl_grid_plan(_rounded(angular_segments=200, length_segments=100))[0]
-        == default_stl
-    )
+    with _distances_measured_once():
+        default_stl = _stl_grid_plan(_rounded())[0]
+        assert (
+            _stl_grid_plan(_rounded(angular_segments=200, length_segments=100))[0]
+            == default_stl
+        )
 
 
 def test_for_fit_rejects_a_pairing_no_export_writes() -> None:
@@ -492,8 +535,8 @@ def test_stl_sizing_ignores_the_designs_own_segment_controls() -> None:
 
 
 def test_surface_step_sizing_ignores_the_solver_mesh_too() -> None:
-    default = _surface_grid_plan(_seed())
-    assert _surface_grid_plan(_seed(mouth_resolution=3, throat_resolution=1.5)) == default
+    default = _planned_surface(_seed())
+    assert _replanned_surface(_seed(mouth_resolution=3, throat_resolution=1.5)) == default
 
 
 def _mouth_azimuths(grid) -> np.ndarray:
@@ -1143,17 +1186,19 @@ def test_a_grid_that_both_misses_and_overflows_reports_both() -> None:
 def test_a_ceiling_on_a_grid_that_did_pass_still_names_what_it_would_have_held() -> None:
     """The conditional wording must not flatten the case that was always right."""
 
+    # Measured for real, at a target this geometry reaches above the ceiling.
     plan = plan_grid(
         _params(_seed()),
-        angular=("linear", 0.001),
-        axial=("linear", 0.001),
+        angular=("linear", 0.03),
+        axial=("linear", 0.03),
         triangle_ceiling=4_000,
     )
     assert plan.triangles <= 4_000
     assert plan.warning is not None and "ceiling" in plan.warning
+    assert "to hold 0.03 mm" in plan.warning
 
-    # The real reading may pass or miss 0.001 mm. Here every grid passes, so the
-    # ceiling is the only compromise and nothing else may be claimed.
+    # A target no grid here reaches, with a reading that says every grid passes:
+    # the ceiling is the only compromise and nothing else may be claimed.
     passing = plan_grid(
         _params(_seed()),
         angular=("linear", 0.001),
