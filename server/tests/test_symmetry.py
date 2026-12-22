@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from server.app import create_app
-from server.design.schema import DesignConfig
+from server.design.schema import DesignConfig, Expr
 from server.engines.dryrun import DryRunEngine
 from server.engines.registry import EngineInfo, EngineRegistry
 from server.jobs.models import SolveRequest
@@ -94,15 +94,23 @@ def test_vertical_offset_keeps_both_planes() -> None:
     assert resolution.reasons == {"xz": [], "yz": []}
 
 
-def test_symmetry_contract_documents_vertical_offset_as_rigid_placement() -> None:
-    contract = (
-        Path(__file__).parents[2] / "docs" / "reference" / "SYMMETRY-CONTRACT.md"
-    ).read_text()
+@pytest.mark.parametrize("offset", [12.5, -12.5])
+def test_either_sign_of_vertical_offset_is_dropped_from_the_quarter_solve_and_cad(offset: float) -> None:
+    from server.exports.cad_geometry import cad_mesher_config
+    from server.mesh.builder import _solver_mesher_config
 
-    assert "any non-zero or non-scalar value rejects xz" not in contract
-    assert "Only a non-finite or non-scalar value rejects xz" in contract
-    assert "drops that placement in every domain" in contract
-    assert "follows the same finite-scalar rule" in contract
+    design = _rosse(scale=2, mesh={"vertical_offset": offset})
+    resolution = resolve_symmetry(design)
+    assert resolution.quadrants == 1
+    assert resolution.reasons == {"xz": [], "yz": []}
+    # The job runtime writes the resolved domain into the design it builds.
+    solved = design.model_copy(deep=True)
+    solved.root.mesh.quadrants = Expr(value=float(resolution.quadrants))
+    solve = _solver_mesher_config(solved)["mesh"]
+    assert (int(solve["quadrants"]), solve["verticalOffset"]) == (1, 0.0)
+    assert cad_mesher_config(design)["mesh"]["verticalOffset"] == 0.0
+    # The placement stays with the design itself.
+    assert design.root.mesh.vertical_offset.value == offset
 
 
 def test_asymmetric_enclosure_spacing_kills_matching_plane() -> None:

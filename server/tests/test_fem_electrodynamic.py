@@ -286,6 +286,7 @@ def test_managed_voltage_bridge_with_fake_worker(runtime):
 def test_mixed_job_contract_and_exterior_only_revert_guard():
     from server.jobs.models import SolveRequest
     from server.jobs.runtime.imported_refusals import _imported_request_refusal
+    from server.tests.test_axial_source_axes import _msh
     from server.tests.test_imported_jobs import _request
     payload = _request('wgi_' + '0' * 26).model_dump(mode='json')
     payload['options']['engine'] = 'beat-cpu'
@@ -294,10 +295,21 @@ def test_mixed_job_contract_and_exterior_only_revert_guard():
     assert request.geometry.drive_channels[0].exterior_transducer is None
     assert request.geometry.drive_channels[1].exterior_transducer is not None
     # Mixed prescribed and transducer channels solve together on coupling engines.
-    refusal = _imported_request_refusal(request, {})
-    assert refusal is None or refusal[0] != 'exterior_transducer_mixed_channels'
+    # A closed tetrahedron, one source per painted face.
+    corners = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)]
+    mesh = _msh(corners, [(101, (1, 3, 2)), (102, (1, 2, 4)), (103, (1, 4, 3)), (1, (2, 3, 4))])
+    record = {'source_tags': {'source-a': 101, 'source-b': 102, 'source-c': 103},
+              'symmetry': {'cut_planes': []}}
+    assert _imported_request_refusal(request, record, mesh) is None
     payload['geometry']['exterior_only'] = True
-    assert SolveRequest.model_validate(payload).geometry.exterior_only
+    alone = SolveRequest.model_validate(payload)
+    assert alone.geometry.exterior_only
+    assert _imported_request_refusal(alone, record, mesh) is None
+    # The same return refuses the driver once it has no painted face of its own.
+    payload['geometry']['drive_channels'][1]['source_ids'] = []
+    del payload['geometry']['mesh']['source_size_mm']['source-c']
+    unpainted = SolveRequest.model_validate(payload)
+    assert _imported_request_refusal(unpainted, record, mesh)[0] == 'exterior_transducer_missing_source'
 
 
 def test_fem_only_job_contract_and_non_fem_revert_guard():

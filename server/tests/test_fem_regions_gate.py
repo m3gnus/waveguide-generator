@@ -162,14 +162,13 @@ assert not any(module in sys.modules for module in blocked)
     assert completed.returncode == 0, completed.stderr
 
 
-@pytest.mark.parametrize("value", ["0", "false", "off", "no"])
-def test_kill_switch_refuses_job_admission_before_engine_probe(monkeypatch, value):
+def test_kill_switch_refuses_job_admission_before_engine_probe(monkeypatch):
     import asyncio
     from server.jobs.runtime import ImportedSolveRefusal
     from server.jobs.runtime.core import resolve_imported_submission
     from server.tests.test_imported_jobs import _request
 
-    monkeypatch.setenv(FEM_REGIONS_ENV, value)
+    monkeypatch.setenv(FEM_REGIONS_ENV, "0")  # every spelling is parsed in one place, tested above
     class Registry:
         async def capabilities(self):
             pytest.fail("disabled FEM must refuse before engine probing")
