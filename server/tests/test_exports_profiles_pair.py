@@ -6,14 +6,12 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 from fastapi import FastAPI
-from hornlab_mesher.errors import UserRefusal
 import pytest
 
 from server.design.schema import DesignConfig
 from server.exports import api, core
 from server.jobs.operation_progress import mount_operation_progress
 from test_operation_stages import _http
-from test_native_formulas import small_design
 
 
 @pytest.mark.parametrize("formula", ["OSSE", "R-OSSE"])
@@ -68,13 +66,3 @@ def test_pair_cannot_return_one_file_if_second_formatter_fails(monkeypatch):
         assert "files" not in json.loads(payload)
 
     asyncio.run(scenario())
-
-
-@pytest.mark.parametrize("formula", sorted(core.NATIVE_FORMULAS))
-def test_pair_keeps_native_family_refusal(monkeypatch, formula):
-    grid = Mock(side_effect=AssertionError("native refusal must precede sampling"))
-    monkeypatch.setattr(core, "_inner_grid", grid)
-    design = small_design(formula)
-    with pytest.raises(UserRefusal, match="cannot export profile CSVs"):
-        core.build_profiles(design, "pair")
-    grid.assert_not_called()

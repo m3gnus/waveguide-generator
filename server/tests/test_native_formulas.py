@@ -5,9 +5,11 @@ import asyncio
 import json
 from copy import deepcopy
 from pathlib import Path
+from unittest.mock import Mock
 
 from fastapi import HTTPException
 from hornlab_mesher.config_builder import build_from_config, resolve_geometry
+from hornlab_mesher.errors import UserRefusal
 from hornlab_mesher.preview.api import build_preview_geometry
 import meshio
 import numpy as np
@@ -19,6 +21,7 @@ from server.design.native import NATIVE_FORMULAS
 from server.design.schema import DesignConfig, Expr
 from server.design.textcfg import TextConfigError, parse, serialize
 from server.design_io.api import open_design, serialize_design
+from server.exports import core as exports_core
 from server.exports.wglink_service import WgLinkExportRequest, export_wglink_sync
 from server.cadlink.store import CadLinkStore
 from server.exports.core import _build_step_solid_sync, _build_stl_mesh_sync, build_profiles
@@ -197,10 +200,17 @@ def test_pinned_mesher_builds_native_mesh(formula: str, tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("formula", FAMILIES)
-def test_native_cad_link_and_profiles_refuse_complete_recipe_loss(formula: str, tmp_path: Path) -> None:
+def test_native_cad_link_and_profiles_refuse_complete_recipe_loss(
+    formula: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     design = small_design(formula)
-    with pytest.raises(ValueError, match="cannot export profile CSVs"):
-        build_profiles(design, "profiles")
+    grid = Mock(side_effect=AssertionError("native refusal must precede sampling"))
+    with monkeypatch.context() as patched:
+        patched.setattr(exports_core, "_inner_grid", grid)
+        for kind in ("profiles", "pair"):
+            with pytest.raises(UserRefusal, match="cannot export profile CSVs"):
+                build_profiles(design, kind)
+    grid.assert_not_called()
     with pytest.raises(HTTPException, match="cannot be sent to CAD Link") as caught:
         export_wglink_sync(WgLinkExportRequest(design=design, designRevision=1), CadLinkStore(":memory:"), tmp_path, "native")
     assert caught.value.status_code == 422
@@ -218,9 +228,30 @@ def test_native_step_and_stl_export_complete_geometry(formula: str) -> None:
     assert set(mesh["surfaceTags"]) == {1, 2}
 
 
+def _assert_fits_the_smallest_hosted_runner(formula: str, design: DesignConfig, mesh: meshio.Mesh) -> None:
+    """Catch the macos-latest RC failure everywhere; the pipeline fails only on low-RAM hosts."""
+    limit = resolve_dense_solver_memory_limit(physical=SMALLEST_HOSTED_RUNNER, environ={})
+    assert limit.bytes == 7 * 1024**3 // 2
+    config, _, _ = _mesh_policy(design, _solver_mesher_config(design))
+    triangles, tags = _triangles_and_tags(mesh)
+    quadrants = normalise_quadrants(config["mesh"]["quadrants"])
+    mode = str(config.get("mode", "")).strip().lower()
+    requirements = _dense_solver_memory_requirements(triangles, quadrants, mode=mode, tags=tags)
+    dofs = requirements["used_vertex_count"]
+    metal_dofs = requirements["metal_dof_count"]
+    metal_detail = f" ({metal_dofs:,} Metal DOFs)" if metal_dofs != dofs else ""
+    est = requirements["estimated_bytes"]
+    assert est <= limit.bytes, (
+        f"{formula}: {dofs:,} P1 DOFs{metal_detail}, an estimated {est/1024**3:.2f} GiB of dense-solver memory, "
+        f"above the {limit.bytes/1024**3:.2f} GiB ceiling of a 7 GiB hosted runner; make this fixture more compact"
+    )
+    _enforce_dense_solver_memory_ceiling(triangles, quadrants, mode=mode, tags=tags, limit=limit)
+
+
 @pytest.mark.parametrize("formula", FAMILIES)
 def test_native_uses_real_solver_mesh_pipeline(formula: str, tmp_path: Path) -> None:
-    result = _build_sync(small_design(formula).model_dump(mode="json"))
+    design = small_design(formula)
+    result = _build_sync(design.model_dump(mode="json"))
     stats = result["stats"]
     assert stats["triangle_count"] > 0
     assert stats["domain_multiplier"] == 1
@@ -242,30 +273,7 @@ def test_native_uses_real_solver_mesh_pipeline(formula: str, tmp_path: Path) -> 
         assert result["metadata"]["terminatingArc"]["arc"]["endTangentDeg"] == 100
         mouth_rim = mesh.points[np.hypot(mesh.points[:, 0], mesh.points[:, 1]).argmax()]
         assert mesh.points[:, 2].max() > mouth_rim[2]
-
-
-@pytest.mark.parametrize("formula", FAMILIES)
-def test_native_fixture_fits_a_7_gib_runner_dense_solver_ceiling(formula: str, tmp_path: Path) -> None:
-    """Catch the macos-latest RC failure everywhere; the pipeline fails only on low-RAM hosts."""
-    limit = resolve_dense_solver_memory_limit(physical=SMALLEST_HOSTED_RUNNER, environ={})
-    assert limit.bytes == 7 * 1024**3 // 2
-    design = small_design(formula)
-    config, _, _ = _mesh_policy(design, _solver_mesher_config(design))
-    path = tmp_path / "native.msh"
-    build_from_config(config, path, allow_large_mesh=False)
-    triangles, tags = _triangles_and_tags(meshio.read(path))
-    quadrants = normalise_quadrants(config["mesh"]["quadrants"])
-    mode = str(config.get("mode", "")).strip().lower()
-    requirements = _dense_solver_memory_requirements(triangles, quadrants, mode=mode, tags=tags)
-    dofs = requirements["used_vertex_count"]
-    metal_dofs = requirements["metal_dof_count"]
-    metal_detail = f" ({metal_dofs:,} Metal DOFs)" if metal_dofs != dofs else ""
-    est = requirements["estimated_bytes"]
-    assert est <= limit.bytes, (
-        f"{formula}: {dofs:,} P1 DOFs{metal_detail}, an estimated {est/1024**3:.2f} GiB of dense-solver memory, "
-        f"above the {limit.bytes/1024**3:.2f} GiB ceiling of a 7 GiB hosted runner; make this fixture more compact"
-    )
-    _enforce_dense_solver_memory_ceiling(triangles, quadrants, mode=mode, tags=tags, limit=limit)
+    _assert_fits_the_smallest_hosted_runner(formula, design, mesh)
 
 
 @pytest.mark.parametrize("formula, updates, message", [
