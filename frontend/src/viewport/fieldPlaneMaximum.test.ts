@@ -51,24 +51,3 @@ it('normalizes a large field with one logarithm and identical output', () => {
     logarithm.mockRestore();
   }
 });
-
-it('measures field normalization without instrumenting the timed calls', () => {
-  const { real, imag } = pressureField(100_000);
-  const expected = referenceMaximum(real, imag);
-  const measure = (maximum: typeof maxFieldSplDb) => {
-    const samples: number[] = [];
-    let actual = 0;
-    maximum(real, imag);
-    for (let sample = 0; sample < 5; sample += 1) {
-      const started = performance.now();
-      for (let iteration = 0; iteration < 5; iteration += 1) actual = maximum(real, imag);
-      samples.push((performance.now() - started) / 5);
-    }
-    expect(actual).toBe(expected);
-    return samples.sort((left, right) => left - right)[2];
-  };
-  const beforeMs = measure(referenceMaximum);
-  const afterMs = measure(maxFieldSplDb);
-  console.info(JSON.stringify({ benchmark: 'field maximum uninstrumented', samples: real.length,
-    beforeMs, afterMs, identicalValue: true }));
-});

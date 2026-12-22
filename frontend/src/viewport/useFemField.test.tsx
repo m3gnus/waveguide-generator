@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { decodeFemFieldPayload } from './femField';
 import { femFieldFixture } from './test-fixtures/femField';
+import { femPlaneReply } from './femPlane.fixtures';
 import { useFemField, useFemPlane } from './useFemField';
 
 let current: ReturnType<typeof useFemField>;
@@ -130,24 +131,23 @@ it('coupled plane requests debounce, abort and discard obsolete results', async 
   const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((_url, options) => new Promise((resolve) => {
     pending.push({ resolve, signal: options!.signal as AbortSignal });
   }));
-  const reply = () => new Response(JSON.stringify({ nx: 2, ny: 2,
-    points_mm: btoa(String.fromCharCode(...new Uint8Array(new Float32Array(12).buffer))),
-    pressure_real: btoa(String.fromCharCode(...new Uint8Array(new Float32Array([1, 1, 1, 1]).buffer))),
-    pressure_imag: btoa(String.fromCharCode(...new Uint8Array(new Float32Array(4).buffer))),
-    region_class: btoa(String.fromCharCode(2, 2, 2, 2)), crosses_body: btoa(String.fromCharCode(0)),
-    valid_mask: btoa(String.fromCharCode(1, 1, 1, 1)), frequency_hz: 100, channel_id: 'front',
-    scope: 'combined', quantity: 'pressure', phasor_convention: 'exp(-i omega t)', unit: 'Pa' }));
+  const reply = (pressure: number) => new Response(JSON.stringify(femPlaneReply(pressure)));
+  const shown = () => [...new Set(currentPlane.field?.real)];
   try {
     act(() => root.render(<PlaneReader jobId="one" scope="combined" quantity="pressure"/>));
-    await act(async () => vi.advanceTimersByTimeAsync(250));
+    await act(async () => vi.advanceTimersByTimeAsync(249));
+    expect(fetchSpy).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(1));
     expect(JSON.parse(fetchSpy.mock.calls[0][1]!.body as string).scope).toBe('combined');
     act(() => root.render(<PlaneReader jobId="one" scope="combined" quantity="pressure" x={1}/>));
     expect(pending[0].signal.aborted).toBe(true); expect(currentPlane.field).toBeNull();
     await act(async () => vi.advanceTimersByTimeAsync(250));
-    await act(async () => pending[1].resolve(reply()));
+    await act(async () => pending[1].resolve(reply(2)));
     expect(currentPlane.field?.real.length).toBe(6);
-    await act(async () => pending[0].resolve(reply()));
-    expect(currentPlane.field?.real.length).toBe(6);
+    expect(shown()).toEqual([2]);
+    await act(async () => pending[0].resolve(reply(1)));
+    expect(shown()).toEqual([2]);
+    expect(currentPlane).toMatchObject({ error: null, loading: false });
     act(() => root.render(<PlaneReader jobId="one" scope="interior" quantity="velocity_normal"/>));
     await act(async () => vi.advanceTimersByTimeAsync(250));
     expect(fetchSpy).toHaveBeenCalledTimes(2); expect(currentPlane.field).toBeNull();

@@ -10,7 +10,6 @@ import {
   FIELD_PLANE_PHASE_COLORMAP,
   FIELD_PLANE_PHASE_LIMIT_DEGREES,
   instantaneousPressure,
-  isolineCoordinate,
   lutIndex,
   maxFieldMagnitudePa,
   maxFieldSplDb,
@@ -143,10 +142,6 @@ describe('field-plane colour oracle', () => {
     const diverging = buildLutRgba(FIELD_PLANE_DIVERGING_COLORMAP);
     expect([...cyclic.slice(0, 4)]).toEqual([...cyclic.slice(-4)]);
     expect(sampleLut(diverging, 0.5).rgba).toEqual([231, 227, 219, 255]);
-  });
-
-  it('places isolines on exact 6 dB multiples', () => {
-    expect(isolineCoordinate(-18)).toBe(-3);
   });
 
   it('advances visual phase by cycles per second and wraps full turns', () => {

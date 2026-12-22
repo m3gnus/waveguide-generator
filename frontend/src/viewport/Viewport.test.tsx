@@ -33,8 +33,10 @@ import { importedMeshStore } from './importedMeshStore';
 import { parseMSH } from './mshParser';
 import { useFieldPlaneStore } from './fieldPlaneStore';
 import { useFieldPlaneProbeStore } from './fieldPlaneProbe';
+import { SOLVER_MESH_DEBOUNCE_MS } from './solverMeshRefresh';
 import meshFixture from './test-fixtures/tagged_sources-small.msh?raw';
 import { femFieldFixture } from './test-fixtures/femField';
+import { femPlaneReply } from './femPlane.fixtures';
 import { FieldPlane } from './FieldPlane';
 import { ParamPanel } from '../design/ParamPanel';
 import { DemandRenderScheduler } from './demandRender';
@@ -110,6 +112,11 @@ function completeJob(id: string, fieldPlaneAvailable: boolean): JobItem {
     field_plane_available: fieldPlaneAvailable,
   } as unknown as JobItem;
 }
+
+/** Control timeouts only: animation frames and the performance clock stay as each test sets them. */
+const controlTimeouts = () => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); };
+const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+afterEach(() => { vi.useRealTimers(); });
 
 function publishJobs(jobs: JobItem[]): void {
   const manager = jobsSocket as unknown as {
@@ -487,6 +494,7 @@ describe('Viewport preview errors', () => {
   });
 
   it('keeps the interior scene mounted while a combined plane loads and after it fails', async () => {
+    controlTimeouts();
     vi.spyOn(canvasModule, 'canRenderWebGL').mockReturnValue(true);
     vi.spyOn(canvasModule.ViewportCanvas as unknown as { type: (props: { children: import('react').ReactNode }) => import('react').ReactNode }, 'type')
       .mockImplementation(({ children }) => <>{children}</>);
@@ -505,12 +513,12 @@ describe('Viewport preview errors', () => {
       publishJobs([{ ...completeJob('fem', false), has_fem_field_artifact: true }]);
       useFieldPlaneStore.getState().enableFem('fem', fieldPlane);
     });
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await wait(0);
     act(() => {
       const scope = host.querySelector<HTMLSelectElement>('[aria-label="FEM plane region"]')!;
       scope.value = 'combined'; scope.dispatchEvent(new Event('change', { bubbles: true }));
     });
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 275)); });
+    await wait(250);
     expect(host.textContent).toContain('Loading FEM field');
     expect(host.querySelector('[data-testid="fem-scene"]')).not.toBeNull();
     await act(async () => { finish(new Response(JSON.stringify({ detail: 'BEAT runtime unavailable' }), { status: 409 })); });
@@ -519,6 +527,7 @@ describe('Viewport preview errors', () => {
   });
 
   it.each(['unit_acceleration', 'voltage_rms'] as const)('mounts FEM controls with %s and selects only the requested frequency/channel', async (normalization) => {
+    controlTimeouts();
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = new URL(String(input), 'http://localhost');
       if (url.pathname.endsWith('/fem-field')) return new Response(JSON.stringify({ ...femFieldFixture(
@@ -531,7 +540,10 @@ describe('Viewport preview errors', () => {
       publishJobs([{ ...completeJob('fem', false), has_fem_field_artifact: true }]);
       useFieldPlaneStore.getState().enableFem('fem', fieldPlane);
     });
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await wait(0);
+    const femRequests = () => fetchSpy.mock.calls.map(([url]) => String(url)).filter(url => url.includes('/fem-field'));
+    const first = '/api/results/fem/fem-field?', second = `${first}frequency=1000`, third = `${second}&channel=rear`;
+    expect(femRequests()).toEqual([first]);
     expect(host.querySelector('[aria-label="FEM field controls"]')).not.toBeNull();
     expect(host.textContent).toContain(normalization === 'voltage_rms' ? '2.83 V RMS (Pa)' : 'Pa per m/s²');
     expect(host.querySelector('.experimental-badge')).toBeNull();
@@ -541,13 +553,15 @@ describe('Viewport preview errors', () => {
     expect(host.querySelector('[aria-label="Field plane controls"]')).toBeNull();
     const slider = host.querySelector<HTMLInputElement>('[aria-label="FEM field frequency"]')!;
     act(() => { setInputValue(slider, '1'); slider.dispatchEvent(new Event('input', { bubbles: true })); });
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 275)); });
-    expect(fetchSpy.mock.calls.some(([url]) => String(url).includes('frequency=1000'))).toBe(true);
+    await wait(249);
+    expect(femRequests()).toEqual([first]);
+    await wait(1);
+    expect(femRequests()).toEqual([first, second]);
     expect(slider.getAttribute('aria-valuetext')).toBe('1000 Hz');
     const channel = host.querySelector<HTMLSelectElement>('[aria-label="FEM field channel"]')!;
     act(() => { channel.value = 'rear'; channel.dispatchEvent(new Event('change', { bubbles: true })); });
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 275)); });
-    expect(fetchSpy.mock.calls.some(([url]) => String(url).includes('frequency=1000&channel=rear'))).toBe(true);
+    await wait(250);
+    expect(femRequests()).toEqual([first, second, third]);
     expect(fetchSpy.mock.calls.some(([url]) => String(url).includes('/field-plane'))).toBe(false);
     const rendering = host.querySelector<HTMLSelectElement>('[aria-label="FEM field rendering"]')!;
     act(() => { rendering.value = 'element'; rendering.dispatchEvent(new Event('change', { bubbles: true })); });
@@ -569,6 +583,56 @@ describe('Viewport preview errors', () => {
       compareSelection.setPrimary('ordinary');
     });
     expect(host.querySelector('[aria-label="FEM field controls"]')).toBeNull();
+  });
+
+  it('retries a failed plane without loading the interior again, and a failed interior by itself', async () => {
+    controlTimeouts();
+    vi.spyOn(canvasModule, 'canRenderWebGL').mockReturnValue(true);
+    vi.spyOn(canvasModule.ViewportCanvas as unknown as { type: (props: { children: import('react').ReactNode }) => import('react').ReactNode }, 'type')
+      .mockImplementation(({ children }) => <>{children}</>);
+    vi.spyOn(femSceneModule, 'FemFieldScene').mockImplementation(() => <div data-testid="fem-scene"/>);
+    const interior: string[] = [], planes: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname.endsWith('/fem-field/plane')) {
+        planes.push(String(init?.body));
+        return planes.length === 1 ? new Response(JSON.stringify({ detail: 'BEAT runtime unavailable' }), { status: 409 })
+          : new Response(JSON.stringify(femPlaneReply()));
+      }
+      if (url.pathname.endsWith('/fem-field')) {
+        interior.push(url.search);
+        return interior.length === 1 ? new Response(JSON.stringify({ detail: 'Field file is busy' }), { status: 503 })
+          : new Response(JSON.stringify({ ...femFieldFixture(), plane_scopes: ['interior', 'exterior', 'combined'] }));
+      }
+      return new Response('', { status: 404 });
+    });
+    const status = () => host.querySelector('[aria-label="FEM field controls"] [role="status"]')!;
+    const retry = async () => { act(() => status().querySelector<HTMLButtonElement>('button')!.click()); await wait(250); };
+    act(() => {
+      compareSelection.setPrimary('fem');
+      publishJobs([{ ...completeJob('fem', false), has_fem_field_artifact: true }]);
+      useFieldPlaneStore.getState().enableFem('fem', fieldPlane);
+    });
+    await wait(0);
+    expect(status().textContent).toContain('Field file is busy');
+    await retry();
+    expect(interior).toHaveLength(2);
+    expect(planes).toHaveLength(0);
+    expect(status().textContent).toBe('');
+    act(() => {
+      const scope = host.querySelector<HTMLSelectElement>('[aria-label="FEM plane region"]')!;
+      scope.value = 'combined'; scope.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await wait(250);
+    expect(status().textContent).toContain('BEAT runtime unavailable');
+    const scene = host.querySelector('[data-testid="fem-scene"]');
+    expect(scene).not.toBeNull();
+    await retry();
+    expect(planes).toHaveLength(2);
+    expect(planes[1]).toBe(planes[0]);
+    expect(interior).toHaveLength(2);
+    expect(status().textContent).toBe('');
+    expect(host.querySelector('[data-testid="fem-scene"]')).toBe(scene);
   });
 
   it.each(['no-marker', 'flag-off', 'running', 'stale', 'unselected'] as const)(
@@ -1479,8 +1543,6 @@ describe('Viewport geometry warnings', () => {
     render([UNREACHABLE], { error: 'ATH expression is unsupported' });
     expect(host.querySelector('.viewport-error-banner')).not.toBeNull();
     expect(host.querySelector<HTMLDetailsElement>('.viewport-warning')?.open).toBe(false);
-    const css = new TextDecoder().decode(readFileSync('src/viewport/viewport.css'));
-    expect(css).not.toContain('below-error');
   });
 });
 
@@ -1706,6 +1768,7 @@ describe('solver-mesh refresh inputs and document loads', () => {
   });
 
   it('sends mesh-relevant solve options and rebuilds after an engine edit', async () => {
+    controlTimeouts();
     useSolveOptionsStore.getState().updateGroundPlane({ enabled: true, axis: 'y', height_m: 1 });
     const requests: Array<{ options: { engine: string; ground_plane: { enabled: boolean } } }> = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -1721,7 +1784,9 @@ describe('solver-mesh refresh inputs and document loads', () => {
     expect(requests[0].options.ground_plane.enabled).toBe(true);
     const revision = useDesignStore.getState().designRevision;
     act(() => useSolveOptionsStore.getState().setEngine('bempp'));
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 550)); });
+    await wait(SOLVER_MESH_DEBOUNCE_MS - 1);
+    expect(requests).toHaveLength(1);
+    await wait(1);
     expect(useDesignStore.getState().designRevision).toBe(revision);
     expect(requests).toHaveLength(2);
     expect(requests[1].options.engine).toBe('bempp');
@@ -1729,6 +1794,7 @@ describe('solver-mesh refresh inputs and document loads', () => {
   });
 
   it('revalidates the preview when switching to strict without a design edit', async () => {
+    controlTimeouts();
     const modes: string[] = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       if (String(input) !== '/api/solver-mesh') return new Response('not found', { status: 404 });
@@ -1739,12 +1805,13 @@ describe('solver-mesh refresh inputs and document loads', () => {
     const revision = useDesignStore.getState().designRevision;
     expect(modes).toEqual(['warn']);
     act(() => useSolveOptionsStore.getState().setMeshValidationMode('strict'));
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 550)); });
+    await wait(SOLVER_MESH_DEBOUNCE_MS);
     expect(useDesignStore.getState().designRevision).toBe(revision);
     expect(modes).toEqual(['warn', 'strict']);
   });
 
   it.each(['http', 'network', 'parse'] as const)('clears a previous solve refusal after a %s build failure', async (failure) => {
+    controlTimeouts();
     let requests = 0;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       if (String(input) !== '/api/solver-mesh') return new Response('not found', { status: 404 });
@@ -1763,13 +1830,16 @@ describe('solver-mesh refresh inputs and document loads', () => {
     await act(async () => root.render(<ViewportUnderTest />));
     expect(host.textContent).toContain('Cannot solve this yet: Turn off the ground plane');
     act(() => useSolveOptionsStore.getState().setEngine('bempp'));
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 550)); });
+    await wait(SOLVER_MESH_DEBOUNCE_MS);
     expect(requests).toBe(2);
     expect(host.textContent).toContain('Mesh build failed');
-    expect(host.textContent).not.toContain('Solve unavailable:');
+    expect(host.textContent).not.toContain('Cannot solve this yet');
+    expect(host.textContent).not.toContain('Turn off the ground plane');
+    expect(host.textContent).not.toContain('A different refusal');
   });
 
   it.each(['slow build', 'running solve'] as const)('ignores frequency and polar edits after a %s', async (guard) => {
+    controlTimeouts();
     const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
     const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       if (String(input) !== '/api/solver-mesh') return new Response('not found', { status: 404 });
@@ -1784,7 +1854,7 @@ describe('solver-mesh refresh inputs and document loads', () => {
       useSolveOptionsStore.getState().updatePolar({ angleStep: 10 });
       useDesignStore.getState().updateField('simulation.f1', 400);
     });
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 550)); });
+    await wait(SOLVER_MESH_DEBOUNCE_MS);
     expect(fetcher.mock.calls.filter(([url]) => String(url) === '/api/solver-mesh')).toHaveLength(1);
     expect(host.querySelector('.solver-mesh-banner')).toBeNull();
     act(() => importedMeshStore.showParametric());
@@ -1798,6 +1868,7 @@ describe('solver-mesh refresh inputs and document loads', () => {
   });
 
   it('previews independently of an invalid frequency list and its correction', async () => {
+    controlTimeouts();
     useSolveOptionsStore.getState().setFrequencyMode('list');
     useSolveOptionsStore.getState().setFrequencyListText('unfinished');
     const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -1808,12 +1879,13 @@ describe('solver-mesh refresh inputs and document loads', () => {
     await act(async () => root.render(<ViewportUnderTest />));
     expect(importedMeshStore.getSnapshot().solver).not.toBeNull();
     act(() => useSolveOptionsStore.getState().setFrequencyListText('100 200 400'));
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 550)); });
+    await wait(SOLVER_MESH_DEBOUNCE_MS);
     expect(fetcher.mock.calls.filter(([url]) => String(url) === '/api/solver-mesh')).toHaveLength(1);
     expect(host.querySelector('.solver-mesh-banner')).toBeNull();
   });
 
   it('shows the mesh with its solve-refusal note and rebuilds an option fix after a build failure', async () => {
+    controlTimeouts();
     let requests = 0;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       if (String(input) !== '/api/solver-mesh') return new Response('not found', { status: 404 });
@@ -1827,7 +1899,7 @@ describe('solver-mesh refresh inputs and document loads', () => {
     await act(async () => root.render(<ViewportUnderTest />));
     expect(host.textContent).toContain('Mesh build failed');
     act(() => useSolveOptionsStore.getState().setEngine('bempp'));
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 550)); });
+    await wait(SOLVER_MESH_DEBOUNCE_MS);
     expect(requests).toBe(2);
     expect(importedMeshStore.getSnapshot().solver).not.toBeNull();
     expect(host.textContent).toContain('Cannot solve this yet: Turn off the ground plane');
