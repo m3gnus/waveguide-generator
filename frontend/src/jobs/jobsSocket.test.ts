@@ -69,24 +69,37 @@ describe('jobs websocket state machine', () => {
     const manager = new JobsSocketManager(() => socket, vi.fn(), 'ws://test/ws/jobs');
     manager.start();
     socket.message({ v: 1, kind: 'hello', epoch: 4, heartbeatSec: 15 });
+    let cursor = 0;
+    // An event at a cursor already passed is ignored unread, so each one is new.
     const message = (value: unknown) => kind === 'snapshot'
       ? { v: 1, kind, epoch: 4, cursor: 1, jobs: [job({ script_snapshot: { value } })] }
       : kind === 'event'
-        ? { v: 1, kind, epoch: 4, cursor: 1, jobId: 'job-1', type: 'metadata', payload: { changed: { script_snapshot: { value } } } }
+        ? { v: 1, kind, epoch: 4, cursor: ++cursor, jobId: 'job-1', type: 'metadata', payload: { changed: { script_snapshot: { value } } } }
         : { v: 1, kind, epoch: 4, jobId: 'job-1', revision: 1, result: { frequencies: [100], metadata: { value } } };
     try {
       if (kind === 'event') socket.message({ v: 1, kind: 'snapshot', epoch: 4, cursor: 0, jobs: [job()] });
+      const before = manager.getSnapshot().jobs;
+      const untouched = () => {
+        expect(manager.getSnapshot().jobs).toBe(before);
+        if (kind === 'event') expect(manager.getSnapshot().cursor).toBe(cursor);
+      };
       const unsafe = ['__proto__', 'constructor', 'prototype'].map((key) => Object.fromEntries([[key, 1]]));
       for (const value of unsafe) {
         socket.message(message([value]));
         expect(manager.getSnapshot().error).toBe(kind === 'event'
           ? 'Invalid jobs event message; resyncing' : `Invalid jobs ${kind} message`);
+        untouched();
       }
       // JSON.parse accepts an overflowing exponent as Infinity; JSON.stringify would turn Infinity into null.
       socket.raw(JSON.stringify(message('overflow')).replace('"overflow"', '1e999'));
       expect(manager.getSnapshot().error).toBe(kind === 'event'
         ? 'Invalid jobs event message; resyncing' : `Invalid jobs ${kind} message`);
+      untouched();
       expect(provisionalResults.get('job-1')).toBeUndefined();
+      if (kind === 'event') {
+        socket.message(message('safe'));
+        expect(manager.getSnapshot().jobs[0].script_snapshot).toEqual({ value: 'safe' });
+      }
     } finally { manager.stop(); }
   });
 
@@ -1394,6 +1407,22 @@ it('keeps a pending pointer when the first display listener unmounts before repl
   stop(); manager.stop();
 });
 
+
+it('drops a queued pointer when a newer one arrives before its replay runs', async () => {
+  const socket = new MockSocket(); const manager = new JobsSocketManager(() => socket);
+  manager.start(); socket.message({ v: 1, kind: 'hello', epoch: 1, heartbeatSec: 15 });
+  const at = new Date().toISOString();
+  socket.message({ v: 1, kind: 'cadShowRequest', epoch: 1, operationId: 'older', at });
+  const first = vi.fn(); const stopFirst = manager.subscribeCadShowRequest(first);
+  socket.message({ v: 1, kind: 'cadShowRequest', epoch: 1, operationId: 'newer', at });
+  await Promise.resolve();
+  expect(first).toHaveBeenCalledExactlyOnceWith({ operationId: 'newer', at });
+  stopFirst();
+  const next = vi.fn(); const stopNext = manager.subscribeCadShowRequest(next);
+  await Promise.resolve();
+  expect(next).not.toHaveBeenCalled();
+  stopNext(); manager.stop();
+});
 
 it('deduplicates a show pointer across reconnect while a second window can show it', () => {
   const sockets: MockSocket[] = [];
