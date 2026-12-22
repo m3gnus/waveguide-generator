@@ -17,11 +17,16 @@ import { Script } from 'node:vm';
 const root = import.meta.dirname;
 const require = createRequire(resolve(root, 'package.json'));
 const entry = require.resolve('jsdom');
+/** npm's record of what is installed; package-lock.json is ahead of it until the next install. */
+const installed = resolve(root, 'node_modules/.package-lock.json');
 // Another installed package, another Node or a change here makes a new bundle.
-const key = [process.version, process.arch, entry, readFileSync(resolve(root, 'package-lock.json')), readFileSync(resolve(root, 'vitest.jsdom.ts'))]
+const key = [process.version, process.arch, entry, ...[installed, resolve(dirname(entry), '../package.json'), resolve(root, 'vitest.jsdom.ts')]
+  .map(path => existsSync(path) ? readFileSync(path) : '')]
   .reduce((hash, part) => hash.update(part), createHash('sha256')).digest('hex').slice(0, 16);
 const bundled = resolve(root, `node_modules/.cache/wg-jsdom/${key}.cjs`);
 const compiled = `${bundled}.v8`;
+/** Without npm's record a bundle could be out of date, so then none is used. */
+const ready = () => existsSync(installed) && existsSync(bundled) && existsSync(compiled);
 
 /** Written beside its place and moved there whole: test runs may overlap. */
 function save(path: string, data: string | Buffer): void {
@@ -40,8 +45,9 @@ function run(cachedData?: Buffer) {
 
 /** Make the bundle when there is none. Vitest calls this once, before any test. */
 export default async function setup(): Promise<void> {
-  if (existsSync(compiled)) return;
+  if (ready()) return;
   try {
+    if (!existsSync(installed)) throw new Error('node_modules/.package-lock.json is missing. Run npm install.');
     const { build } = await import('vite');
     const result = await build({
       root, configFile: false, envDir: false, publicDir: false, logLevel: 'silent',
@@ -67,5 +73,5 @@ export default async function setup(): Promise<void> {
 
 /** Have the next `import('jsdom')` of this process find the bundled package. */
 export function preloadJsdom(): void {
-  if (existsSync(compiled)) require.cache[entry] = run(readFileSync(compiled)).loaded;
+  if (ready()) require.cache[entry] = run(readFileSync(compiled)).loaded;
 }
