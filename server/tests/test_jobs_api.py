@@ -786,6 +786,36 @@ def test_discarded_mesh_without_stored_design_remains_gone(
     asyncio.run(scenario())
 
 
+def test_a_discarded_imported_mesh_is_never_rebuilt_from_its_stored_design(tmp_path: Path, monkeypatch) -> None:
+    """An imported run can keep a design that reopens; it is not what was solved."""
+
+    from server.jobs.design_availability import resolve_job_design
+    from server.mesh import builder
+
+    async def build(*_args, **_kwargs):
+        pytest.fail("a design is not the mesh of an imported run")
+
+    monkeypatch.setattr(builder, "build_solver_mesh", build)
+
+    async def scenario() -> None:
+        app = create_app(data_dir=tmp_path)
+        store = app.state.jobs_runtime.store
+        store.initialize()
+        job = _complete_job("imported-run")
+        assert resolve_job_design(job["script_snapshot"]).reopenable
+        job["config_json"] = {"geometry": {"type": "imported", "ingest_id": "wgi_gone"}}
+        store.create_job(job)
+
+        status, raw, headers = await _request_with_headers(app, "GET", "/api/mesh-artifact/imported-run")
+        assert status == 410
+        assert "solved from imported geometry" in json.loads(raw)["detail"]
+        assert "x-wg2-mesh-regenerated" not in headers
+        assert store.get_mesh_artifact("imported-run") is None
+        await app.state.jobs_runtime.shutdown()
+
+    asyncio.run(scenario())
+
+
 def test_dryrun_submit_is_rejected_when_guard_is_off(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.delenv("WG2_ENABLE_DRYRUN", raising=False)
 
