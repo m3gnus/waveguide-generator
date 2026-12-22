@@ -60,6 +60,16 @@ def _make_operations_db(data_dir: Path, rows: list[tuple[str, str, str, str]]) -
     return db_path
 
 
+def _assert_absent_from_every_member(destination: Path, *sentinels: str) -> None:
+    """The archive is compressed, so its raw bytes prove nothing about its contents."""
+    with zipfile.ZipFile(destination) as archive:
+        members = {name: archive.read(name) for name in archive.namelist()}
+    assert "manifest.json" in members
+    for name, payload in members.items():
+        for sentinel in sentinels:
+            assert sentinel.encode("utf-8") not in payload, f"{sentinel!r} leaked into {name}"
+
+
 # --- redaction ---------------------------------------------------------
 
 
@@ -115,11 +125,11 @@ def test_collect_evidence_redacts_ipc_file_contents(tmp_path: Path) -> None:
     ipc = _ipc_folder(data_dir)
     _write_json(
         ipc / FUSION_STATUS_FILENAME,
-        {"documentName": "Tritonia", "link": {"refreshToken": "should-not-leak"}},
+        {"documentName": "Tritonia", "link": {"refreshToken": "refresh-token-value"}},
     )
     _write_json(
         ipc / CAPABILITIES_FILENAME,
-        {"producer": "waveguide-generator", "authSecret": "should-not-leak"},
+        {"producer": "waveguide-generator", "authSecret": "auth-secret-value"},
     )
 
     evidence = cadlink_evidence.collect_evidence(data_dir)
@@ -138,8 +148,10 @@ def test_collect_evidence_redacts_ipc_file_contents(tmp_path: Path) -> None:
     cadlink_evidence.write_zip(evidence, destination)
     with zipfile.ZipFile(destination) as archive:
         written = json.loads(archive.read("fusion-status.json"))
+        capabilities = json.loads(archive.read("wg-capabilities.json"))
     assert written["content"]["link"]["refreshToken"] == cadlink_evidence._REDACTED_PLACEHOLDER
-    assert b"should-not-leak" not in destination.read_bytes()
+    assert capabilities["content"]["authSecret"] == cadlink_evidence._REDACTED_PLACEHOLDER
+    _assert_absent_from_every_member(destination, "refresh-token-value", "auth-secret-value")
 
 
 def test_the_endpoint_file_is_collected_with_its_secret_redacted(tmp_path: Path) -> None:
@@ -171,9 +183,7 @@ def test_the_endpoint_file_is_collected_with_its_secret_redacted(tmp_path: Path)
         manifest = json.loads(archive.read("manifest.json"))
     assert written["content"]["baseUrl"] == "http://127.0.0.1:3100"
     assert {"name": "wg-endpoint.json", "present": True} in manifest["members"]
-    with zipfile.ZipFile(destination) as archive:
-        for name in archive.namelist():
-            assert b"endpoint-secret-should-not-leak" not in archive.read(name)
+    _assert_absent_from_every_member(destination, "endpoint-secret-should-not-leak")
 
 
 def test_session_token_and_registration_secret_keys_are_redacted() -> None:
@@ -227,21 +237,8 @@ def test_the_database_is_opened_read_only(tmp_path: Path) -> None:
         assert result["present"] is True
         assert [row["operation_id"] for row in result["rows"]] == ["op-1"]
 
-        # The collector's own connection mode refuses a write outright, not
-        # merely happens not to attempt one: prove the mechanism, not just
-        # the outcome, by trying the identical mode=ro connection directly.
-        readonly = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
-        try:
-            with pytest.raises(sqlite3.OperationalError):
-                readonly.execute(
-                    "INSERT INTO cad_operations (operation_id, kind, state, updated_at) "
-                    "VALUES ('op-2', 'update_link', 'accepted', '2026-09-15T09:00:01Z')"
-                )
-        finally:
-            readonly.close()
-
-        # And the file on disk is byte-for-byte unchanged: no journal, no
-        # WAL, no row written.
+        # The file on disk is byte-for-byte unchanged: no journal, no WAL, no
+        # row written. The next test pins the connection mode itself.
         assert db_path.read_bytes() == before
         assert not db_path.with_name("cadlink.db-journal").exists()
         assert not db_path.with_name("cadlink.db-wal").exists()
@@ -353,7 +350,7 @@ def test_request_directory_listing_is_metadata_only(tmp_path: Path) -> None:
 
     destination = tmp_path / "evidence.zip"
     cadlink_evidence.write_zip(evidence, destination)
-    assert secret_body.encode("utf-8") not in destination.read_bytes()
+    _assert_absent_from_every_member(destination, secret_body)
 
 
 # --- server.log filtering ------------------------------------------------
