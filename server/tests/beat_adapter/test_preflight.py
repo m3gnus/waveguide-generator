@@ -164,4 +164,6 @@ def test_capability_report_checks_actual_wire_policy():
 @pytest.mark.parametrize("regular", [1, 2, 4])
 def test_existing_builder_quadrature_choices_remain_accepted(precision, singular, regular):
     request = probe_request(precision=precision, singular_order=singular, quadrature_order=regular)
+    options = request.wire["solver_options"]
+    assert (options["precision"], options["singular_order"], options["quadrature_order"]) == (precision, singular, regular)
     validate_exterior_physics(request.wire)

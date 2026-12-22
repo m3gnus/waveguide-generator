@@ -44,15 +44,20 @@ def test_stdout_burst_coalesces_notifications_and_readiness_computations(selecte
         monkeypatch.setattr(facade, "_preparation_in_flight", True)
         monkeypatch.setattr(facade, "_official_cpu_stage_pending", True)
         facade._record_step("instantiate")
+        assert len(notices) == 1
         for line in range(1000):
             facade._provision_status(f"Pkg stdout {line}")
-            assert _official_runtime_statuses()["cpu"]["state"] == "provisioning"
+            if line in {0, 500, 999}:  # each check takes a GPU inventory
+                assert _official_runtime_statuses()["cpu"]["state"] == "provisioning"
+        assert len(notices) == 1  # Output lines notify nobody.
         facade._record_step("precompile")
         facade._record_step("precompile")
+        assert len(notices) == 2
+        assert calls == []
         monkeypatch.setattr(facade, "_preparation_in_flight", False)
         monkeypatch.setattr(facade, "_official_cpu_stage_pending", False)
         facade._notify_readiness_listeners()
-        assert len(notices) <= 3
+        assert len(notices) == 3
         assert calls == list(readiness.BACKENDS)  # Exactly one CPU identity computation.
     finally:
         facade.remove_readiness_listener(listener)
