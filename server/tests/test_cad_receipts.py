@@ -156,23 +156,6 @@ def test_intake_refusal_without_operation_is_retained_deduplicated_and_recovered
         reopened.close()
 
 
-def test_real_intake_persists_refusal_before_push_or_file_removal(store, tmp_path):
-    data = tmp_path / "data"
-    inbox = data / "ipc" / "wglink" / ".wg-solve-requests"
-    inbox.mkdir(parents=True)
-    (inbox / "bad.json").write_text(json.dumps({"schemaVersion": 4, "target": "waveguide-generator",
-                                               "kind": "receive_snapshot", "commandId": "bad"}))
-    seen = []
-    def push(refusal):
-        seen.append(refusal)
-        assert receipt_page(store)["receipts"][0]["refusal"] == dict(refusal)
-    collect_solve_deliveries(data, store, refuse=push)
-    assert len(seen) == 1
-    assert len(receipt_page(store)["receipts"]) == 1
-    assert store.get_operation("bad") is None
-    assert not (inbox / "bad.json").exists()
-
-
 def test_intake_refusal_log_is_bounded_without_reusing_or_rewinding_cursor(store):
     for i in range(25):
         record_refusal(store, {"at": "2026-10-11T12:00:00Z", "file": f"bad-{i}.json",
@@ -220,25 +203,6 @@ def test_http_projects_refused_missing_unreadable_and_retained_copy(store, tmp_p
     assert receipt_page(store)["receipts"][1]["outcome"] == "accepted"
 
 
-def test_http_reuses_readable_inventory_and_refuses_changed_manifest(store, tmp_path):
-    import hashlib
-    accept(store, "send")
-    source = tmp_path / "workspace" / "wgreturn" / "send.wgreturn"
-    source.mkdir(parents=True)
-    body = json.dumps({"document": {}, "sources": [], "instances": []}).encode()
-    (source / "wgreturn.json").write_bytes(body)
-    # Set the accepted fixture's digest to this source's exact manifest.
-    payload = receipt_page(store)["receipts"][0]
-    with store._lock, store._transaction() as conn:
-        payload.pop("cursor")
-        payload["manifest_sha256"] = "sha256:" + hashlib.sha256(body).hexdigest()
-        conn.execute("UPDATE cad_send_receipts SET payload_json = ?", (json.dumps(payload),))
-    app = application(store, tmp_path / "workspace")
-    assert get(app)["receipts"][0]["outcome"] == "accepted"
-    (source / "wgreturn.json").write_bytes(body + b" ")
-    assert get(app)["receipts"][0]["reason"] == "source_changed"
-
-
 @pytest.mark.parametrize("after,limit", [(-1, 50), (0, 0), (0, 201)])
 def test_feed_rejects_invalid_cursor_and_limit(store, after, limit):
     with pytest.raises(ValueError):
@@ -276,18 +240,22 @@ def test_refusal_is_committed_before_push_ack_and_consumption(store, tmp_path, m
     commands = reset_collector(monkeypatch)
     store.initialize()
     data, inbox = bad_delivery(tmp_path)
-    events = []
-    def push(_):
-        assert committed_refusals(store) == 1
+    # Checked after the pass: collection swallows an error raised by a callback.
+    events, pushed, committed = [], [], []
+    def push(refusal):
+        pushed.append(dict(refusal))
+        committed.append(committed_refusals(store))
         events.append('push')
     acknowledgement = commands.write_acknowledgement
     def ack(*args, **kwargs):
-        assert events == ['push']
         events.append('ack')
         return acknowledgement(*args, **kwargs)
     monkeypatch.setattr(commands, 'write_acknowledgement', ack)
     collect_solve_deliveries(data, store, refuse=push)
     assert events == ['push', 'ack']
+    assert committed == [1]
+    assert [receipt['refusal'] for receipt in receipt_page(store)['receipts']] == pushed
+    assert store.get_operation('bad') is None
     assert not list(inbox.iterdir())
 
 

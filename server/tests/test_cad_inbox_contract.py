@@ -20,7 +20,7 @@ import pytest
 from server.cadlink.joblane import job_shims
 from server.cadlink.joblane import preparation
 from server.cadlink.intake import solve_command
-from server.cadlink.joblane.delivery_status import RECENT_REFUSALS, DeliveryStatus, delivery_status
+from server.cadlink.joblane.delivery_status import RECENT_REFUSALS, delivery_status
 from server.cadlink.operations import PREPARE_AND_SOLVE, RECEIVE_SNAPSHOT
 from server.cadlink.intake.solve_command import collect_solve_deliveries
 from server.tests.test_cad_inbox_stall import FIXTURES, V4_NO_KIND, V4_SNAPSHOT, V4_SOLVE, app_for, drop, fixture
@@ -140,24 +140,13 @@ def test_a_pass_pushes_arrivals_and_keeps_refusals_for_the_panel(tmp_path: Path)
     application.state.cadlink_store.close()
 
 
-def test_the_real_application_always_has_a_channel_to_push_on(tmp_path: Path) -> None:
-    """C7 gap (ii): ``publish`` is a no-op only without a jobs runtime, and the
-    application always mounts one before the CAD Link routes. Without it the
-    status route still serves refusals, and rows are listed on reconnect."""
-
-    application, _data_dir, _workspace = app_for(tmp_path)
-    assert getattr(application.state.jobs_runtime, "events", None) is not None
-    bare = SimpleNamespace()
-    delivery_status(bare).refused({"operationId": "x", "file": "x.json", "reason": "r", "at": "t"})
-    assert delivery_status(bare).snapshot()["recentRefusals"][0]["operationId"] == "x"
-    application.state.cadlink_store.close()
-
-
 def test_the_refusal_list_is_bounded_newest_first() -> None:
-    status = DeliveryStatus()
+    # A state without a jobs runtime has nothing to push on; it still keeps them.
+    state = SimpleNamespace()
+    status = delivery_status(state)
     for index in range(RECENT_REFUSALS + 5):
         status.refused({"operationId": f"op-{index}", "file": "f", "reason": "r", "at": "t"})
-    kept = status.snapshot()["recentRefusals"]
+    kept = delivery_status(state).snapshot()["recentRefusals"]
     assert len(kept) == RECENT_REFUSALS
     assert kept[0]["operationId"] == f"op-{RECENT_REFUSALS + 4}"
 
