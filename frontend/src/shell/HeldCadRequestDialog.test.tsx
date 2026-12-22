@@ -12,6 +12,8 @@ import { workspaceNavigation } from './workspaceNavigation';
 import { useCadReturnStore } from '../stores/cadReturn';
 import { workspaceModeStore } from '../stores/workspaceMode';
 
+/** A count as the reader's locale groups it. */
+const count = (value: number) => new Intl.NumberFormat().format(value);
 const actions = vi.hoisted(() => ({ continueRun: vi.fn(), dismiss: vi.fn() }));
 const coordinator = vi.hoisted(() => ({ continueRun: (...args: unknown[]) => actions.continueRun(...args) }));
 type SolveControl = NonNullable<ReturnType<typeof import('./JobsCoordinator').useOptionalSolveControl>>;
@@ -86,7 +88,7 @@ describe('held CAD request dialog owner', () => {
     await act(async () => root.render(<HeldCadRequestDialog/>));
     act(() => meshCeilingChoice.ask({ name: 'Horn', nextStep: 'Use a coarser mesh.', bundlePath: null,
       meshLimit: { triangles: 22_001, limit: 22_000 }, continueSolve: resume, stillCurrent: () => true }));
-    expect(host.textContent).toContain('22,001 triangles');
+    expect(host.textContent).toContain(`${count(22_001)} triangles`);
     expect(host.textContent).not.toContain('Change in Fusion');
     await act(async () => button('Solve anyway').click());
     expect(resume).toHaveBeenCalledOnce();
@@ -125,7 +127,7 @@ describe('held CAD request dialog owner', () => {
     const dialog = host.querySelector('[role="dialog"]')!;
     const name = job.cad_state!.snapshot!.document_name!;
     expect(dialog.querySelector('h2')?.textContent).toBe(`${name} is larger than Waveguide Generator's limit`);
-    expect(dialog.textContent).toContain('It meshes to 54,739 triangles; Waveguide Generator\'s limit is 22,000. Solving it anyway is slower and needs more memory.');
+    expect(dialog.textContent).toContain(`It meshes to ${count(54_739)} triangles; Waveguide Generator's limit is ${count(22_000)}. Solving it anyway is slower and needs more memory.`);
     expect([...dialog.querySelectorAll('button')].map(node => node.textContent)).toEqual(['Later', 'Change in Fusion', 'Solve anyway']);
     // Later releases the modal while keeping the request available.
     await act(async () => button('Later').click());
@@ -465,8 +467,8 @@ describe('held CAD request dialog owner', () => {
     workspaceModeStore.setMode('cad');
     await act(async () => root.render(<><HeldCadRequestDialog/><CadModelStatusLine/></>));
     act(() => meshCeilingChoice.ask({ name: 'NoWaistbanding', nextStep: NEXT, bundlePath: 'b', meshLimit: { triangles: 54_739, limit: 22_000 } }));
-    expect(host.querySelector('[role="dialog"]')?.textContent).toContain('It meshes to 54,739 triangles; Waveguide Generator\'s limit is 22,000.');
-    expect(host.querySelector('[role="status"]')?.textContent).toContain('NoWaistbanding needs your choice: it meshes to 54,739 triangles (limit 22,000).');
+    expect(host.querySelector('[role="dialog"]')?.textContent).toContain(`It meshes to ${count(54_739)} triangles; Waveguide Generator's limit is ${count(22_000)}.`);
+    expect(host.querySelector('[role="status"]')?.textContent).toContain(`NoWaistbanding needs your choice: it meshes to ${count(54_739)} triangles (limit ${count(22_000)}).`);
     act(() => button('Change in Fusion').click());
     expect(host.querySelector('[role="dialog"]')?.textContent).toContain('In Fusion, open Waveguide Generator ▸ Sources & Mesh…');
     act(() => button('Back').click());
@@ -506,7 +508,7 @@ describe('held CAD request dialog owner', () => {
     useCadReturnStore.setState({ selectedBundle: { ...ceilingBundle('wgreturn/b.wgreturn'), returnId: 'wgr_b', requestId: null }, ingestRecord: null });
     workspaceModeStore.setMode('cad');
     await act(async () => root.render(<CadModelStatusLine/>));
-    expect(host.querySelector('[role="status"]')?.textContent).toContain('NoWaistbanding needs your choice: it meshes to 54,739 triangles (limit 22,000).');
+    expect(host.querySelector('[role="status"]')?.textContent).toContain(`NoWaistbanding needs your choice: it meshes to ${count(54_739)} triangles (limit ${count(22_000)}).`);
     expect(button('Choose…')).toBeDefined();
     useCadReturnStore.setState({ selectedBundle: null });
   });
