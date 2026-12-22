@@ -10,6 +10,7 @@ from server.updates.installer_checker import (
     eligible_release,
     version_precedence as _version,
 )
+from server.tests import test_installer_client as releases
 
 
 @pytest.mark.parametrize(
@@ -111,3 +112,18 @@ def test_the_stable_channel_refuses_every_prerelease_tag(tag: str):
         raise AssertionError("a refused tag must not fetch its manifest")
 
     assert eligible_release(payload, channel="stable", platform_name=None, opener=opener) is None
+
+
+def test_the_stable_channel_refuses_a_complete_signed_prerelease(monkeypatch):
+    """Nothing but the channel stands between a sound beta and a stable user."""
+
+    monkeypatch.setattr(releases.manifest, "UPDATE_SIGNING_PUBLIC_KEYS_HEX", (releases.PUBLIC_HEX,))
+    payload, _files, opener = releases.make_release("0.4.0-beta.1")
+    assert payload["prerelease"] is True
+    offered = eligible_release(payload, channel="beta", platform_name=None, opener=opener)
+    assert offered is not None and offered[0]["tag"] == "v0.4.0-beta.1"
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("stable must refuse a pre-release before fetching its manifest")
+
+    assert eligible_release(payload, channel="stable", platform_name=None, opener=forbidden) is None

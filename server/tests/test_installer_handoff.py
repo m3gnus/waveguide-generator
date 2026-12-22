@@ -16,9 +16,9 @@ import pytest
 from launchers.full_installer import (
     UpdateHandoffError, _extract_linux, consume_full_installer_request, launch_full_installer,
 )
-from server.updates.installer_client import VerifiedInstaller
+from server.updates.installer_client import InstallerClientError, VerifiedInstaller
 from server.updates.installer_service import InstallerUpdateService
-from server.platform.restart import RestartApproval
+from server.platform.restart import RESTART_APPROVAL_TTL, RestartApproval
 from server.tests._symlinks import requires_symlinks
 
 
@@ -542,6 +542,24 @@ def test_release_and_atomic_link_are_serialized(tmp_path, monkeypatch):
     assert not worker.is_alive() and not releaser.is_alive()
     assert released.is_set() and service.restart_approval.pending is None
     assert not path.exists()
+
+
+def test_an_approval_that_expires_while_the_request_is_synced_is_never_published(tmp_path, monkeypatch):
+    service, client, path, ready, _, _ = facade(tmp_path)
+    clock = [1000.0]
+    monkeypatch.setattr(service.restart_approval, "_clock", lambda: clock[0])
+    real_sync, synced, linked = os.fsync, [], []
+    def slow_sync(descriptor):
+        real_sync(descriptor)
+        synced.append(descriptor)
+        clock[0] += RESTART_APPROVAL_TTL
+    monkeypatch.setattr(os, "fsync", slow_sync)
+    monkeypatch.setattr(os, "link", lambda *args, **kwargs: linked.append(args))
+    with pytest.raises(InstallerClientError):
+        service._publish(ready)
+    assert synced and not linked and not path.exists()
+    assert not list(path.parent.glob(".installer-request-*"))
+    assert service.restart_approval.pending is None and len(client.cancelled) == 1
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="POSIX FIFO race")

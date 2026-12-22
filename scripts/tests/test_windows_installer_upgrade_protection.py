@@ -429,20 +429,25 @@ begin
 end;"""
 
 
-def test_measured_silent_dialog_comment_is_preserved_verbatim(script: str) -> None:
-    measured = """{ /DIR= skips the wizard's directory page, so a silent install would otherwise
-  reach extraction with an unchecked root. This runs before the wizard exists
-  and before any file is written.
+def test_an_overlong_dir_fails_a_silent_install_without_a_dialog(code: str) -> None:
+    """/SUPPRESSMSGBOXES does not cover a box shown here: a silent install with
+    an over-long /DIR then waits for ever (measured 2026-08-27). Gates 3 and 4
+    in ``gates.ps1`` run the real installer; this pins the branch they rely on.
+    """
 
-  The WizardSilent split is not cosmetic. Returning a message from
-  PrepareToInstall, or showing a MsgBox here, puts up a modal dialog that
-  /SUPPRESSMSGBOXES does NOT cover -- measured 2026-08-27: a silent install with
-  an over-long /DIR sat on a "Setup - Waveguide Generator" window indefinitely
-  rather than failing. A silent run has nobody to answer a dialog, so it has to
-  fail with an exit code instead. Setup that hangs is worse than setup that
-  refuses: it takes a CI job's whole timeout with it and reports nothing. }
-function InitializeSetup(): Boolean;"""
-    assert measured in script
+    body = re.sub(r"\{[^{}]*\}|//[^\n]*", "", _body(code, "function InitializeSetup(): Boolean;"))
+    refusal = re.search(
+        r"if \(Dir <> ''\) and \(Length\(Dir\) > MaxRootLength\(\)\) then\s+begin\s+(.*?)\s+end;(.*)\Z", body, re.DOTALL)
+    assert refusal, "InitializeSetup no longer refuses an over-long /DIR"
+    branch = re.fullmatch(
+        r"if WizardSilent\(\) then\s+(?P<silent>[^;]*?)\s+else\s+(?P<interactive>[^;]*);\s+Result := False;",
+        refusal[1], re.DOTALL)
+    assert branch, refusal[1]
+    assert branch["silent"].startswith("WgLog(") and "MsgBox" not in branch["silent"]
+    assert re.fullmatch(r"MsgBox\(TooLongMessage\(Dir\), mbError, MB_OK\)", branch["interactive"])
+    assert body.count("MsgBox") == 1
+    # The refusal is recorded, and nothing after it turns the result back on.
+    assert re.fullmatch(r"\s*if not Result then\s+WriteOutcome\('failed'\);\s*end;\s*", refusal[2])
 
 
 def test_outcome_record_has_the_agreed_fields_and_is_atomic(code: str) -> None:
