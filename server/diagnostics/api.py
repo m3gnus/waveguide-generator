@@ -41,7 +41,7 @@ from .incidents import (
     incident_versions,
     recent_incidents,
 )
-from .scrub import scrub_rules
+from .scrub import scrub_rules, scrub_text, scrub_value
 
 
 log = logging.getLogger("wg.diagnostics")
@@ -295,9 +295,11 @@ def create_diagnostics_router(
         message = str(entry.get("message") or "").strip()
         if not message:
             raise HTTPException(status_code=400, detail="Describe the problem, then send the report.")
+        # Scrubbed before any cut: no rule recognises a home path cut short.
+        rules = scrub_rules()
         record = {
-            "message": message[:MAX_CLIENT_ERROR_BYTES],
-            "stack": str(entry.get("stack") or "")[:MAX_CLIENT_ERROR_BYTES] or None,
+            "message": scrub_text(message, rules)[:MAX_CLIENT_ERROR_BYTES],
+            "stack": scrub_text(str(entry.get("stack") or ""), rules)[:MAX_CLIENT_ERROR_BYTES] or None,
             "source": str(entry.get("source") or "unknown")[:64],
             "at": str(entry.get("at") or "")[:64] or None,
         }
@@ -308,7 +310,7 @@ def create_diagnostics_router(
         if operation:
             record["operation"] = operation
         if context:
-            record["context"] = bounded(context, limit=512)
+            record["context"] = bounded(scrub_value(context, rules), limit=512)
         if not errors.record(record):
             # 202, not 429: the interface is already failing, and a rejected
             # error report is not a second failure it should try to handle.

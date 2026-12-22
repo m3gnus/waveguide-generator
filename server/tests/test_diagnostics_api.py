@@ -358,6 +358,24 @@ def test_a_run_id_cannot_name_a_file_outside_the_report(tmp_path):
     assert "logs/job-..-..-evil.log" in names and "design/job-..-..-evil.request.json" in names
 
 
+@pytest.mark.parametrize("field", ["message", "stack"])
+def test_an_interface_error_cut_inside_a_home_path_does_not_name_the_account(tmp_path, monkeypatch, caplog, field):
+    from server.diagnostics.api import MAX_CLIENT_ERROR_BYTES
+
+    rules = scrub_rules(home="/home/kestrel", environ={}, system="Linux")
+    monkeypatch.setattr("server.diagnostics.api.scrub_rules", lambda: rules)
+    client = client_for(tmp_path)
+    for limit in (MAX_CLIENT_ERROR_BYTES, 400):  # The record's cut, and the log line's.
+        text = "x" * (limit - len(" /home/kest")) + " /home/kestrel/horn.wg"
+        status, _headers, _payload = client.request("POST", "/api/diagnostics/client-log",
+            body=json.dumps({"message": "failed", field: text}).encode())
+        assert status == 200
+    _status, _headers, payload = client.request("GET", "/api/diagnostics/bundle")
+    errors = zipfile.ZipFile(io.BytesIO(payload)).read("frontend-errors.json")
+    assert b"xxx" in errors and b"kest" not in errors
+    assert "kest" not in caplog.text
+
+
 def test_unreadable_settings_still_produce_a_report(tmp_path: Path) -> None:
     client = client_for(tmp_path, settings=FakeSettings(broken=True))
     status, _headers, payload = client.request("GET", "/api/diagnostics/bundle")
