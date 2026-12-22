@@ -2316,7 +2316,8 @@ class JobStore:
     def get_job_log(self, job_id: str) -> str:
         with self._lock:
             try:
-                return self._job_log_path(job_id).read_text(encoding="utf-8")
+                # A crashed native solver can leave a partial character behind.
+                return self._job_log_path(job_id).read_text(encoding="utf-8", errors="replace")
             except FileNotFoundError:
                 return ""
 

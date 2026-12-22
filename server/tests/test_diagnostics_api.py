@@ -282,6 +282,8 @@ def test_a_log_cut_inside_a_home_path_does_not_name_the_account(tmp_path, monkey
     kept = zipfile.ZipFile(io.BytesIO(payload)).read("logs/job-run-1.log")
     assert b"kestrel" not in kept
     assert len(kept) <= MAX_JOB_LOG_BYTES
+    if rest == " noise":  # Nothing whole was left to keep, which is not an empty log.
+        assert b"longer than this report can hold" in kept and kept.count(b"\n") == 1
 
 
 def test_a_selected_run_ships_its_request_only_with_the_design_box(tmp_path: Path) -> None:
@@ -310,26 +312,50 @@ def test_a_broken_job_database_still_produces_a_report(tmp_path: Path) -> None:
     assert summary["recentJobs"] == []
 
 
-@pytest.mark.parametrize("design", ["false", "true"])
+@pytest.mark.parametrize("design", [False, True])
 @pytest.mark.parametrize("unreadable", ["get_job_row", "get_job_log"])
-def test_a_selected_run_that_cannot_be_read_still_produces_a_report(tmp_path, unreadable, design):
+def test_a_report_says_what_could_not_be_read_and_keeps_the_rest(tmp_path, unreadable, design):
     """Choosing the run that failed must not cost the report of a locked database."""
 
-    store = FakeStore([{"id": "run-1", "status": "error", "config_json": {"throat": 25.4}}], broken=True)
+    store = FakeStore([{"id": "run-1", "status": "error", "config_json": {"throat": 25.4}}],
+                      broken=unreadable == "get_job_row")
 
     def locked(_job_id):
         raise RuntimeError("database is locked")
 
     setattr(store, unreadable, locked)
     status, _headers, payload = client_for(tmp_path, jobs=FakeRuntime(store)).request(
-        "GET", "/api/diagnostics/bundle", query=f"job=run-1&design={design}")
+        "GET", "/api/diagnostics/bundle", query=f"job=run-1&design={str(design).lower()}")
     assert status == 200
     with zipfile.ZipFile(io.BytesIO(payload)) as archive:
-        assert "manifest.json" in archive.namelist()
-        assert "WG could not read this run" in archive.read("logs/job-run-1.log").decode()
-        # What could be read of it is still there.
-        assert ("design/job-run-1.request.json" in archive.namelist()) == (
-            design == "true" and unreadable == "get_job_log")
+        names = archive.namelist()
+        manifest = json.loads(archive.read("manifest.json"))
+        note = archive.read("missing.txt").decode()
+    row_lost = unreadable == "get_job_row"
+    assert ("The list of recent runs" in note) == row_lost
+    assert ("The design of the selected run" in note) == (row_lost and design)
+    assert ("The log of the selected run" in note) == (not row_lost)
+    # The log is a file of its own: a locked database does not take it away.
+    assert ("logs/job-run-1.log" in names) == row_lost
+    assert ("design/job-run-1.request.json" in names) == (design and not row_lost)
+    assert manifest["includesDesign"] is (design and not row_lost)
+    assert next(member for member in manifest["members"] if member["name"] == "missing.txt")["note"]
+
+
+def test_a_complete_report_names_nothing_missing(tmp_path):
+    rows = [{"id": "run-1", "status": "error", "config_json": {}}]
+    _status, _headers, payload = client_for(tmp_path, jobs=FakeRuntime(FakeStore(rows))).request(
+        "GET", "/api/diagnostics/bundle", query="job=run-1&design=true")
+    assert "missing.txt" not in zipfile.ZipFile(io.BytesIO(payload)).namelist()
+
+
+def test_a_run_id_cannot_name_a_file_outside_the_report(tmp_path):
+    rows = [{"id": "../../evil", "status": "error", "config_json": {}}]
+    status, _headers, payload = client_for(tmp_path, jobs=FakeRuntime(FakeStore(rows))).request(
+        "GET", "/api/diagnostics/bundle", query="job=..%2F..%2Fevil&design=true")
+    assert status == 200
+    names = zipfile.ZipFile(io.BytesIO(payload)).namelist()
+    assert "logs/job-..-..-evil.log" in names and "design/job-..-..-evil.request.json" in names
 
 
 def test_unreadable_settings_still_produce_a_report(tmp_path: Path) -> None:
