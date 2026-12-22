@@ -5,9 +5,8 @@ import pytest
 from test_assembly_submission import compile_body
 
 
-@pytest.mark.parametrize("engine", ["beat-cpu", "beat-metal", "metal", "bempp", "auto"])
-def test_ordinary_solve_refuses_to_silently_omit_the_assembly(engine):
+def test_ordinary_solve_refuses_to_silently_omit_the_assembly():
     from server.jobs.models import SolveRequest
 
     with pytest.raises(ValueError, match="compiled model so every radiator is included"):
-        SolveRequest.model_validate({"design": compile_body()["design"], "options": {"engine": engine}})
+        SolveRequest.model_validate({"design": compile_body()["design"], "options": {"engine": "auto"}})

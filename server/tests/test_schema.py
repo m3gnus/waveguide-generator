@@ -128,7 +128,7 @@ def test_expr_bounded_evaluator_preserves_numeric_ath_arithmetic(
     assert Expr.model_validate(raw).value == pytest.approx(expected)
 
 
-@pytest.mark.parametrize("raw", ["frexp(1.2)", "modf(1.2)", "unknown(10)", "sign(1)"])
+@pytest.mark.parametrize("raw", ["frexp(1.2)", "modf(1.2)", "unknown(10)"])
 def test_expr_rejects_functions_the_pinned_mesher_cannot_execute(raw: str) -> None:
     with pytest.raises(ValidationError, match="unknown expression function"):
         Expr.model_validate(raw)

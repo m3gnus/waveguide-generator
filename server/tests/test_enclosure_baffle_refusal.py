@@ -76,8 +76,15 @@ def test_viewport_shares_flush_admission(enclosure_design, lod, margin, refused)
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("symmetry", ["auto", "full", "half_xz", "half_yz", "quarter"])
-@pytest.mark.parametrize(("margin", "refused"), [(0, False), (0.05, False), (0.1, False), (0, True)])
+# Below 0.1 mm the baffle is flush, whatever the exact margin; from 0.1 mm it is
+# an ordinary one. Symmetry decides which sides are real, so both kinds are built
+# for every symmetry, and a margin between them once.
+@pytest.mark.parametrize(("symmetry", "margin", "refused"), [
+    *[(symmetry, margin, refused)
+      for symmetry in ("auto", "full", "half_xz", "half_yz", "quarter")
+      for margin, refused in ((0, False), (0.1, False), (0, True))],
+    ("full", 0.05, False),
+])
 def test_plan_submit_and_solver_mesh_share_enclosure_admission(
     tmp_path, monkeypatch, enclosure_design, symmetry, margin, refused,
 ):

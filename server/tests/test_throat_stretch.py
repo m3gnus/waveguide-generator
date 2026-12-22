@@ -58,8 +58,7 @@ def test_other_family_refuses_nonzero_stretch():
 
 
 @pytest.mark.parametrize("coefficients", [{"s1": .5}, {"s2": .2}, {"s1": .5, "s2": .2}])
-def test_pinned_translation_does_not_probe_old_capabilities(monkeypatch, coefficients):
-    monkeypatch.setattr("server.design.throat_stretch.mesher_supports_stretch", lambda: False)
+def test_only_a_complete_coefficient_pair_reaches_the_translated_profile(coefficients):
     design = DesignConfig.model_validate({"formula": "OSSE", **coefficients})
     config = design_to_mesher_config(design)
     if coefficients.get("s1", 0) and coefficients.get("s2", 0):
@@ -73,8 +72,7 @@ def test_pinned_translation_does_not_probe_old_capabilities(monkeypatch, coeffic
 
 
 @pytest.mark.parametrize("formula", ["OSSE", "R-OSSE"])
-def test_translation_preserves_coefficients_and_scales_after_profile(monkeypatch, formula):
-    monkeypatch.setattr("server.design.throat_stretch.mesher_supports_stretch", lambda: True)
+def test_translation_preserves_coefficients_and_scales_after_profile(formula):
     design = DesignConfig.model_validate({"formula": formula, "s1": 10, "s2": 10, "scale": .1,
                                          "L" if formula == "OSSE" else "R": 130})
     config = design_to_mesher_config(design)
@@ -181,8 +179,7 @@ def test_native_composition_expressions_refuse_before_translation(path):
         DesignConfig.model_validate({"formula": "OSSE", "s1": .5, "s2": .2, path: "0*p"})
 
 
-def test_numeric_ath_composition_spelling_reaches_mesher_as_numbers(monkeypatch):
-    monkeypatch.setattr("server.design.throat_stretch.mesher_supports_stretch", lambda: True)
+def test_numeric_ath_composition_spelling_reaches_mesher_as_numbers():
     design = parse("OSSE = {\nL = 160\ns1 = .5\ns2 = .2\n}\nRot = 0\nSlot.Length = 0\nGCurve.Type = 1\nGCurve.Width = 250").design
     config = design_to_mesher_config(design)
     assert config["profile"]["rot"] == config["profile"]["slotLength"] == 0
@@ -313,12 +310,11 @@ def test_active_ath_alias_precedence_is_independent_of_source_order(reverse, fam
             assert profile["L"] == root.L.constant_value()
 
 
-def test_pinned_consumers_do_not_probe_old_capabilities(monkeypatch):
+def test_preview_solve_and_export_configs_carry_both_coefficients():
     from server.exports.core import _bare_grid_config
     from server.mesh.builder import _solver_mesher_config
     from server.preview.core import _recentred_preview_config
 
-    monkeypatch.setattr("server.design.throat_stretch.mesher_supports_stretch", lambda: False)
     design = DesignConfig.model_validate({"formula": "OSSE", "L": 160, "s1": .5, "s2": .2})
     for consumer in (_recentred_preview_config, _solver_mesher_config, _bare_grid_config):
         config = consumer(design)
