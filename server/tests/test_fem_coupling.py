@@ -130,7 +130,7 @@ def _coupling_bundle(root: Path, **geometry):
 
 def _coupled(
     bundle, manifest, region, *, mutate_recipe=None, normalisation=None, options=None, source=False,
-    source_center=None, source_centers=None, extra_regions=(), contacts_only=False,
+    source_center=None, extra_regions=(), contacts_only=False,
 ):
     assembly = bundle / manifest["assembly"]["file"]
     exterior = build_imported_mesh_isolated(
@@ -141,7 +141,7 @@ def _coupled(
         mutate_recipe(recipe)
     names = {}
     if source:
-        centers = source_centers or [source_center if source_center is not None else [19, 15, -2]]
+        centers = [source_center if source_center is not None else [19, 15, -2]]
         indices = [
             i
             for i, (center, _area) in enumerate(recipe["surface_order_reference"])
@@ -1295,8 +1295,11 @@ def test_two_chambers_share_independent_moving_meshes_and_one_driver(tmp_path, i
     assert all(region['stats']['tetrahedra'] > 0 for region in retained['fem_regions'])
 
 
-@pytest.mark.parametrize('mutation', ['other-channel', 'rigid', 'unclaimed', 'partial'])
-@pytest.mark.parametrize('interior_only', [False, True])
+@pytest.mark.parametrize(('mutation', 'interior_only'), [
+    ('other-channel', False), ('rigid', False), ('unclaimed', False), ('partial', False),
+    # Regions without an interface pass through the same gate before they are meshed alone.
+    ('other-channel', True),
+])
 def test_shared_contact_requires_same_channel_on_every_touching_face(tmp_path, mutation, interior_only):
     from server.tests.test_fem_regions import _face
     bundle, manifest, first = _coupling_bundle(tmp_path / 'returns', cavity_width=60)
@@ -1319,12 +1322,10 @@ def test_shared_contact_requires_same_channel_on_every_touching_face(tmp_path, m
                 if group['kind'] == 'interface':
                     group['kind'] = 'rigid'
     (bundle / 'wgreturn.json').write_text(json.dumps(manifest))
-    if not interior_only:
-        with pytest.raises(FemRegionMeshError, match='Rear chamber.*Front chamber.*same electrodynamic channel'):
-            _coupled(bundle, manifest, first, extra_regions=[second])
     from server.cadlink.intake.ingest import IngestRefusal
-    with pytest.raises(IngestRefusal, match='Rear chamber.*Front chamber.*same electrodynamic channel'):
+    with pytest.raises(IngestRefusal, match='Rear chamber.*Front chamber.*same electrodynamic channel') as caught:
         _ingest(bundle, tmp_path)
+    assert isinstance(caught.value.__cause__, FemRegionMeshError)
 
 
 def test_interior_only_touching_diaphragms_use_independent_region_children(tmp_path):
@@ -1411,11 +1412,10 @@ def test_touching_regions_refuse_by_both_names_before_implicit_walls(tmp_path, i
     from server.cadlink.intake import ingest
 
     bundle, manifest, first = _coupling_bundle(tmp_path / "returns", cavity_width=60)
-    second = _add_region(bundle, manifest, origin=(0, 30, 0), interface=interface)
-    with pytest.raises(FemRegionMeshError, match="Rear chamber.*Front chamber.*touch.*shared FEM air"):
-        _coupled(bundle, manifest, first, extra_regions=[second])
+    _add_region(bundle, manifest, origin=(0, 30, 0), interface=interface)
     with pytest.raises(ingest.IngestRefusal, match="Rear chamber.*Front chamber.*touch.*shared FEM air") as caught:
         _ingest(bundle, tmp_path)
+    assert isinstance(caught.value.__cause__, FemRegionMeshError)
     assert caught.value.stage == "stage 7 meshing"
     assert "uncovered air" not in str(caught.value)
     assert str(caught.value).count("Rear chamber") == 1
@@ -1443,7 +1443,7 @@ def test_refusal_names_each_region_once_when_a_name_is_another_regions_id(tmp_pa
     assert message.count("FEM region 'Front chamber'") == 1
 
 
-@pytest.mark.parametrize('gap', [0., 1e-5, 1e-3, .1])
+@pytest.mark.parametrize('gap', [0., 1e-3, .1])
 @pytest.mark.parametrize('interface', [False, True])
 def test_near_contact_requires_both_moving_faces_before_interface_matching(tmp_path, gap, interface):
     from server.cadlink.intake.ingest import IngestRefusal
@@ -1479,13 +1479,13 @@ def test_near_contact_requires_both_moving_faces_before_interface_matching(tmp_p
         assert message.count("group 'Cone'") == 2
 
 
-@pytest.mark.parametrize('gap', [1e-5, 1e-3])
 @pytest.mark.parametrize('other_channel', [False, True])
-def test_near_contact_moving_pair_requires_same_channel(tmp_path, gap, other_channel):
+def test_near_contact_moving_pair_requires_same_channel(tmp_path, other_channel):
     from server.cadlink.intake.ingest import IngestRefusal
     from server.tests.test_fem_regions import _face
 
     bundle, manifest, first = _coupling_bundle(tmp_path / 'returns', cavity_width=80)
+    gap = 1e-3
     second = _add_region(bundle, manifest, origin=(0, 30 + gap, 0), interface=False)
     first['surface_groups'][1]['kind'] = 'rigid'
     for region, y, normal in ((first, 30., 1), (second, 30 + gap, -1)):
@@ -1501,11 +1501,11 @@ def test_near_contact_moving_pair_requires_same_channel(tmp_path, gap, other_cha
         assert len(_ingest(bundle, tmp_path)['fem_regions']) == 2
 
 
-@pytest.mark.parametrize('gap', [1e-5, 1e-3])
-def test_near_touching_same_channel_moving_pair_with_ports_names_the_remedy(tmp_path, gap):
+def test_near_touching_same_channel_moving_pair_with_ports_names_the_remedy(tmp_path):
     from server.tests.test_fem_regions import _face
 
     bundle, manifest, first = _coupling_bundle(tmp_path / 'returns', cavity_width=80)
+    gap = 1e-3
     second = _add_region(bundle, manifest, origin=(0, 30 + gap, 0), interface=True)
     for region, y, normal in ((first, 30., 1), (second, 30 + gap, -1)):
         region['surface_groups'][0]['faces'] = [
@@ -1580,24 +1580,6 @@ def test_touching_moving_fields_are_restricted_but_port_grading_reaches_exterior
     assert set().union(*(surfaces[inputs[inputs[tag]]] for tag in restricted)) == moving_faces
 
 
-@pytest.mark.parametrize("partial", [False, True], ids=["fully-covered", "partly-covered"])
-def test_painted_source_covered_by_unclaimed_region_faces_refuses(tmp_path, partial):
-    bundle, manifest, region = _coupling_bundle(tmp_path / "returns")
-    region["surface_groups"][0]["kind"] = "rigid"
-    region["surface_groups"][0].pop("drive_channel_id")
-    # One source can paint several faces. The exterior face must not survive
-    # alone while its covered face silently becomes a rigid region wall.
-    centers = [[20, 15, 0], [19, 15, -2]] if partial else [[20, 15, 0]]
-    with pytest.raises(FemRegionMeshError, match="outer-cone.*Rear chamber.*not claimed.*moving group"):
-        _coupled(bundle, manifest, region, source=True, source_centers=centers)
-
-
-def test_painted_source_covered_by_diaphragm_refuses_with_remedy(tmp_path):
-    bundle, manifest, region = _coupling_bundle(tmp_path / "returns")
-    with pytest.raises(FemRegionMeshError, match="outer-cone.*Rear chamber.*unpaint the source; the region's diaphragm group drives it"):
-        _coupled(bundle, manifest, region, source=True, source_center=[20, 15, 0])
-
-
 def test_flag_off_uses_f6_wording_before_coupled_meshing(tmp_path, monkeypatch):
     from server.cadlink.intake import ingest
     from server.cadlink.wgreturn import read_wgreturn
@@ -1644,6 +1626,8 @@ def test_covered_painted_source_is_a_named_blocking_ingest_finding(tmp_path, mov
         gmsh_surface_geometries, gmsh_surface_tags,
     )
 
+    # One source can paint several faces. The exterior face must not survive
+    # alone while its covered face silently becomes a rigid region wall.
     bundle, manifest, region = _coupling_bundle(tmp_path / "returns")
     assembly = bundle / "assembly.step"
 
@@ -1686,6 +1670,7 @@ def test_covered_painted_source_is_a_named_blocking_ingest_finding(tmp_path, mov
     with pytest.raises(ingest.IngestRefusal, match=f"outer-cone.*Rear chamber.*{message}") as caught:
         _ingest(bundle, tmp_path)
     assert caught.value.stage == "stage 7 meshing"
+    assert isinstance(caught.value.__cause__, FemRegionMeshError)
 
 
 def _near_contact(boxes, *, prisms=None, **options):

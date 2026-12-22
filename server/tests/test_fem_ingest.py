@@ -190,11 +190,13 @@ def test_real_ingest_meshes_every_region_and_retains_verified_artifacts(tmp_path
     def region_call(path, region, **kwargs):
         calls.append(region["region_id"])
         member = json.loads((bundle / "wgreturn.json").read_text())["files"][region["file"]]
-        assert kwargs.pop("deadline") > ingest.time.monotonic()
-        assert kwargs.pop("domain_planes") == ()
-        assert kwargs.pop("cut_planes") == ()
-        assert kwargs.pop("placement")["normalisation_matrix"] == kwargs.pop("normalisation_matrix")
-        assert kwargs == {"expected_sha256": member["sha256"], "expected_size_bytes": member["size_bytes"]}
+        # Look at a copy: the child must get exactly what intake passed.
+        seen = dict(kwargs)
+        assert seen.pop("deadline") > ingest.time.monotonic()
+        assert seen.pop("domain_planes") == ()
+        assert seen.pop("cut_planes") == ()
+        assert seen.pop("placement")["normalisation_matrix"] == seen.pop("normalisation_matrix")
+        assert seen == {"expected_sha256": member["sha256"], "expected_size_bytes": member["size_bytes"]}
         return region_mesh(path, region, **kwargs)
 
     monkeypatch.setattr(ingest, "build_imported_mesh_isolated", exterior_call)
@@ -203,6 +205,7 @@ def test_real_ingest_meshes_every_region_and_retains_verified_artifacts(tmp_path
     assert calls == ["exterior", "rear-chamber", "front-chamber"]
     assert len(record["fem_regions"]) == 2
     for region in record["fem_regions"]:
+        assert region["normalisation_matrix"] == record["normalisation"]["matrix"]
         text = read_verified_fem_region_mesh(record, region["region_id"])
         domain = read_fem_region_domain(text, region["region_id"])
         assert region["stats"]["tetrahedra"] == len(domain.tetrahedra) > 0
@@ -459,9 +462,35 @@ def test_a_region_mesh_already_built_from_the_same_inputs_is_not_built_again(tmp
     assert third["fem_regions"] == first["fem_regions"]
 
 
-@pytest.mark.parametrize("change", ["gmsh", "mesher", "fem-code", "no-source"])
+def test_the_region_index_names_every_version_a_region_mesh_depends_on(tmp_path, monkeypatch):
+    """Each ingredient alone moves the index; the record's own key names no package version."""
+
+    versions = {"gmsh": "4.1", "hornlab-waveguide-mesher": "1.0"}
+    fingerprint = ["sha256:" + "0" * 64]
+    monkeypatch.setattr(ingest, "_package_version", lambda name: versions[name])
+    monkeypatch.setattr(ingest, "_fem_meshing_fingerprint", lambda: fingerprint[0])
+    region, member = _interior_region(), {"sha256": "sha256:" + "1" * 64, "size_bytes": 1}
+    key = ingest._fem_region_lookup_key(region, member, None)
+    paths = [ingest._fem_region_index_path(tmp_path, key), ingest._fem_region_index_path(tmp_path, "f" * 64)]
+    for name in versions:
+        with monkeypatch.context() as changed:
+            changed.setitem(versions, name, "9.9-other")
+            assert ingest._fem_region_lookup_key(region, member, None) == key
+            paths.append(ingest._fem_region_index_path(tmp_path, key))
+    fingerprint[0] = "sha256:" + "2" * 64
+    paths.append(ingest._fem_region_index_path(tmp_path, key))
+    assert None not in paths and len(set(paths)) == 5
+    # Code that cannot be named is never served from the index.
+    fingerprint[0] = None
+    assert ingest._fem_region_index_path(tmp_path, key) is None
+
+
+@pytest.mark.parametrize("change", ["fem-code", "no-source"])
 def test_a_region_mesh_made_by_other_meshing_code_is_not_served(tmp_path, monkeypatch, change):
-    """The index names everything a region mesh depends on, not only the record's key."""
+    """The index names everything a region mesh depends on, not only the record's key.
+
+    The package versions are checked on the index path itself, above.
+    """
 
     bundle = _bundle(tmp_path / "returns")
     first = _ingest(bundle, tmp_path)
@@ -473,19 +502,38 @@ def test_a_region_mesh_made_by_other_meshing_code_is_not_served(tmp_path, monkey
         return region_mesh(*args, **kwargs)
 
     monkeypatch.setattr(ingest, "build_fem_region_mesh_isolated", region_call)
-    if change in {"gmsh", "mesher"}:
-        package = {"gmsh": "gmsh", "mesher": "hornlab-waveguide-mesher"}[change]
-        real_version = ingest._package_version
-        monkeypatch.setattr(
-            ingest, "_package_version",
-            lambda name: "0.0.0-other" if name == package else real_version(name),
-        )
-    else:
-        monkeypatch.setattr(
-            ingest, "_fem_meshing_fingerprint",
-            lambda: None if change == "no-source" else "sha256:" + "0" * 64,
-        )
+    monkeypatch.setattr(
+        ingest, "_fem_meshing_fingerprint",
+        lambda: None if change == "no-source" else "sha256:" + "0" * 64,
+    )
     second = _ingest(bundle, tmp_path)
     assert calls == ["rear-chamber"]
     # The record names the artifact exactly as before: same lookup key, same bytes.
     assert second["fem_regions"] == first["fem_regions"]
+
+
+def test_an_index_that_names_another_regions_mesh_is_a_miss(tmp_path, monkeypatch):
+    """An intact mesh reached through the wrong index must not stand in for this one."""
+
+    coarse = _bundle(tmp_path / "coarse")
+    fine = _bundle(tmp_path / "fine", regions=[_interior_region(mesh_size_mm=6)])
+    a, b = (_ingest(bundle, tmp_path)["fem_regions"][0] for bundle in (coarse, fine))
+    assert a["region_id"] == b["region_id"] and a["mesh_cache_key"] != b["mesh_cache_key"]
+    imports = Path(b["mesh_store_path"]).parents[3]
+    index_a, index_b = (ingest._fem_region_index_path(imports, region["mesh_lookup_key"]) for region in (a, b))
+    assert index_a.is_file() and index_b.is_file()
+    index_a.write_bytes(index_b.read_bytes())
+    calls = []
+    region_mesh = ingest.build_fem_region_mesh_isolated
+
+    def region_call(*args, **kwargs):
+        calls.append(args[1]["mesh_size_mm"])
+        return region_mesh(*args, **kwargs)
+
+    monkeypatch.setattr(ingest, "build_fem_region_mesh_isolated", region_call)
+    assert _ingest(coarse, tmp_path)["fem_regions"] == [a]
+    assert calls == [a["mesh_size_mm"]]
+    # The rebuild repaired the index, and the other mesh is still served.
+    assert _ingest(coarse, tmp_path)["fem_regions"] == [a]
+    assert _ingest(fine, tmp_path)["fem_regions"] == [b]
+    assert calls == [a["mesh_size_mm"]]
