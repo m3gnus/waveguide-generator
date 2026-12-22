@@ -19,7 +19,7 @@ import threading
 from typing import Any, Callable, Iterator
 import uuid
 
-from server.platform.acl_repair import path_has_reparse_point
+from server.platform.acl_repair import is_reparse_metadata
 from server.platform.json_file import json_bytes, write_json_atomic
 from server.platform.rename import rename_absent
 from server.workspace import archive_identity as identity
@@ -59,14 +59,27 @@ def archive_write(path: Path) -> Iterator[None]:
 def _safe(path: Path) -> None:
     # Check before reading; resolve() would erase the link evidence. A not-yet
     # created destination still needs every existing ancestor checked.
-    existing = path
-    while not existing.exists() and not existing.is_symlink():
-        existing = existing.parent
-    if path_has_reparse_point(existing):
-        raise MoveRefused("Symbolic links and junctions cannot be moved.")
-    for part in [existing, *existing.parents]:
-        if (getattr(part.lstat(), "st_flags", 0) or 0) & 0x40000000:
-            raise MoveRefused("Some files are not downloaded. Download them in Finder first.")
+    # This runs for every member at every step, so each component is read once.
+    current = os.path.abspath(path)
+    found = None
+    while found is None:
+        try:
+            found = Path(current).lstat()
+        except (OSError, ValueError):
+            if os.path.dirname(current) == current:
+                raise
+            current = os.path.dirname(current)
+    not_downloaded = False
+    while True:
+        if is_reparse_metadata(found):
+            raise MoveRefused("Symbolic links and junctions cannot be moved.")
+        not_downloaded |= bool((getattr(found, "st_flags", 0) or 0) & 0x40000000)
+        parent = os.path.dirname(current)
+        if parent == current:
+            break
+        current, found = parent, Path(parent).lstat()
+    if not_downloaded:
+        raise MoveRefused("Some files are not downloaded. Download them in Finder first.")
 
 
 def _hash(path: Path) -> str:
