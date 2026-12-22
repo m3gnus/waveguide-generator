@@ -140,8 +140,14 @@ def _write_addin_bundle(addin, root, assembly, air, bounds, *, coupled, option, 
     return bundle, manifest, members
 
 
-@pytest.mark.parametrize("coupled", [False, True], ids=["interior", "coupled"])
-@pytest.mark.parametrize("level", [None, 0, -6., -120., "lining"])
+# An explicit zero and the very quiet weight take one path each: both share
+# every step with the levels that run through both modes.
+@pytest.mark.parametrize(("level", "coupled"), [
+    pytest.param(level, coupled, id=f"{level}-{'coupled' if coupled else 'interior'}")
+    for level, modes in [
+        (None, (False, True)), (-6., (False, True)), ("lining", (False, True)),
+        (0, (True,)), (-120., (False,))]
+    for coupled in modes])
 def test_pinned_fem_writer_reader_mesh_and_fake_job(packaged, runtime, tmp_path, monkeypatch, coupled, level):
     monkeypatch.delenv("WG2_FEM_REGIONS", raising=False)
     bundle, manifest, members = _addin_bundle(packaged, tmp_path / "returns", coupled=coupled, option=level)

@@ -134,6 +134,12 @@ def test_box_horn_like_is_found_in_every_orientation(axis: str) -> None:
     assert set(result.supporting_evidence) == {"normals", "visibility", "aperture", "mouth"}
 
 
+#: Turned through both poses, on the same mesh, by a stricter test of their own:
+#: the folded horn by ``test_a_folded_horn_faces_its_mouth_not_its_driver``, the
+#: opposed midrange by ``test_a_reduced_record_is_mirrored_back_and_judged_as_the_full_model``.
+TURNED_ELSEWHERE = {"folded horn", "opposed MEH midrange"}
+
+
 @pytest.mark.parametrize("axis", ["-x", "+y"])
 def test_every_fixture_turns_with_its_model(axis: str) -> None:
     """The answer follows a rotated model, and an abstention stays one."""
@@ -141,6 +147,8 @@ def test_every_fixture_turns_with_its_model(axis: str) -> None:
     from server.cadlink.interpretation.frame_infer import choose_axis
 
     for name, (builder, size, expected, code) in sorted(FIXTURES.items()):
+        if name in TURNED_ELSEWHERE:
+            continue
         rotated = infer_frame(_mesh(builder, size).survey(fx.POSES[axis]))
         if expected is ASK:
             assert rotated.status == STATUS_ASK, name
