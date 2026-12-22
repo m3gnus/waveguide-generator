@@ -1,0 +1,757 @@
+[
+ {
+  "name": "osse-section-default",
+  "origin": "server/tests/fixtures/section-default-translation.json",
+  "interpretation": null,
+  "design": {
+   "formula": "OSSE",
+   "L": 60,
+   "r0": 12.7,
+   "a": 30,
+   "s": 0,
+   "mesh": {
+    "angular_segments": 16,
+    "length_segments": 8,
+    "throat_resolution": 12,
+    "mouth_resolution": 20,
+    "rear_resolution": 20
+   },
+   "enclosure": {
+    "depth": 90,
+    "edge_radius": 0,
+    "front_resolution": 20,
+    "back_resolution": 24
+   }
+  }
+ },
+ {
+  "name": "osse-cad-lineage",
+  "origin": "server/tests/fixtures/fs-1-legacy-identity.json",
+  "interpretation": null,
+  "design": {
+   "L": {
+    "raw": null,
+    "value": 120.0
+   },
+   "a": {
+    "raw": null,
+    "value": 45.0
+   },
+   "a0": null,
+   "circ_arc_radius": null,
+   "circ_arc_term_angle": null,
+   "coverage_mode": null,
+   "enclosure": null,
+   "extra_blocks": {},
+   "extra_keys": {},
+   "formula": "OSSE",
+   "guiding_curve": {
+    "aspect_ratio": null,
+    "curve_type": null,
+    "distance": null,
+    "rotation": null,
+    "sf_a": null,
+    "sf_b": null,
+    "sf_m1": null,
+    "sf_m2": null,
+    "sf_n1": null,
+    "sf_n2": null,
+    "sf_n3": null,
+    "superellipse_n": null,
+    "superformula": null,
+    "width": null
+   },
+   "h": null,
+   "k": null,
+   "length_mode": null,
+   "mesh": {
+    "allow_large_mesh": null,
+    "angular_segments": null,
+    "aperture_resolution_scale": null,
+    "corner_segments": null,
+    "length_segments": null,
+    "max_edge": null,
+    "max_triangles": null,
+    "mouth_resolution": null,
+    "quadrants": null,
+    "rear_resolution": null,
+    "sampling_mode": null,
+    "throat_resolution": null,
+    "throat_segments": null,
+    "throat_slice_density": null,
+    "vertical_offset": null,
+    "wall_thickness": null,
+    "z_map_points": null
+   },
+   "morph": {
+    "allow_shrinkage": null,
+    "corner_radius": null,
+    "fixed_part": null,
+    "rate": null,
+    "target_exponent": null,
+    "target_height": null,
+    "target_shape": null,
+    "target_width": null
+   },
+   "n": null,
+   "output": {
+    "msh": null,
+    "stl": null
+   },
+   "q": null,
+   "r0": null,
+   "rotation": null,
+   "s": null,
+   "scale": null,
+   "simulation": {
+    "f1": {
+     "raw": null,
+     "value": 500.0
+    },
+    "f2": {
+     "raw": null,
+     "value": 8000.0
+    },
+    "num_frequencies": {
+     "raw": null,
+     "value": 3.0
+    },
+    "sim_type": "freestanding",
+    "solver_mode": null
+   },
+   "slot_length": null,
+   "source": {
+    "contours": null,
+    "curvature": null,
+    "radius": null,
+    "shape": null,
+    "velocity": null,
+    "velocity_convention": null
+   },
+   "throat_ext_angle": null,
+   "throat_ext_length": null,
+   "throat_profile": null
+  }
+ },
+ {
+  "name": "rosse-run-98",
+  "origin": "docs/validation/2026-08/evidence/wall-clearance-run-98-design-snapshot.json",
+  "interpretation": null,
+  "design": {
+   "formula": "R-OSSE",
+   "scale": {
+    "value": 1.0,
+    "raw": "1"
+   },
+   "throat_ext_angle": {
+    "value": 5.25,
+    "raw": "5.25"
+   },
+   "throat_ext_length": {
+    "value": 12.0,
+    "raw": "12"
+   },
+   "slot_length": {
+    "value": 0.0,
+    "raw": "0"
+   },
+   "length_mode": "profile",
+   "coverage_mode": "auto",
+   "morph": {
+    "target_shape": {
+     "value": 0.0,
+     "raw": "0"
+    },
+    "target_exponent": null,
+    "target_width": {
+     "value": 0.0,
+     "raw": "0"
+    },
+    "target_height": {
+     "value": 0.0,
+     "raw": "0"
+    },
+    "corner_radius": {
+     "value": 0.0,
+     "raw": "0"
+    },
+    "rate": {
+     "value": 3.0,
+     "raw": "3"
+    },
+    "fixed_part": {
+     "value": 0.0,
+     "raw": "0"
+    },
+    "allow_shrinkage": {
+     "value": 0.0,
+     "raw": "0"
+    }
+   },
+   "mesh": {
+    "angular_segments": {
+     "value": 40.0,
+     "raw": "40"
+    },
+    "corner_segments": {
+     "value": 4.0,
+     "raw": "4"
+    },
+    "throat_segments": {
+     "value": 0.0,
+     "raw": "0"
+    },
+    "length_segments": {
+     "value": 20.0,
+     "raw": "20"
+    },
+    "throat_resolution": {
+     "value": 7.0,
+     "raw": "7"
+    },
+    "mouth_resolution": {
+     "value": 15.0,
+     "raw": "15"
+    },
+    "throat_slice_density": {
+     "value": 0.5,
+     "raw": "0.5"
+    },
+    "sampling_mode": "uniform",
+    "z_map_points": "",
+    "vertical_offset": {
+     "value": 0.0,
+     "raw": "0"
+    },
+    "quadrants": {
+     "value": 1234.0,
+     "raw": "1234"
+    },
+    "wall_thickness": {
+     "value": 5.0,
+     "raw": "5"
+    },
+    "rear_resolution": {
+     "value": 40.0,
+     "raw": "40"
+    },
+    "aperture_resolution_scale": {
+     "value": 1.5,
+     "raw": "1.5"
+    },
+    "max_triangles": {
+     "value": 50000.0,
+     "raw": "50000"
+    },
+    "allow_large_mesh": {
+     "value": 0.0,
+     "raw": "0"
+    },
+    "max_edge": null
+   },
+   "enclosure": {
+    "depth": {
+     "value": 0.0,
+     "raw": "0"
+    },
+    "edge_radius": {
+     "value": 18.0,
+     "raw": "18"
+    },
+    "edge_type": {
+     "value": 1.0,
+     "raw": "1"
+    },
+    "space_l": {
+     "value": 25.0,
+     "raw": "25"
+    },
+    "space_t": {
+     "value": 25.0,
+     "raw": "25"
+    },
+    "space_r": {
+     "value": 25.0,
+     "raw": "25"
+    },
+    "space_b": {
+     "value": 25.0,
+     "raw": "25"
+    },
+    "front_resolution": {
+     "value": 25.0,
+     "raw": "25"
+    },
+    "back_resolution": {
+     "value": 40.0,
+     "raw": "40"
+    }
+   },
+   "source": {
+    "shape": {
+     "value": 2.0,
+     "raw": "2"
+    },
+    "radius": {
+     "value": -1.0,
+     "raw": "-1"
+    },
+    "curvature": {
+     "value": 0.0,
+     "raw": "0"
+    },
+    "velocity": {
+     "value": 1.0,
+     "raw": "1"
+    },
+    "contours": "",
+    "velocity_convention": "normal"
+   },
+   "simulation": {
+    "f1": {
+     "value": 80.0,
+     "raw": "80"
+    },
+    "f2": {
+     "value": 16000.0,
+     "raw": "16000"
+    },
+    "num_frequencies": {
+     "value": 60.0,
+     "raw": "60"
+    },
+    "sim_type": "freestanding",
+    "solver_mode": null
+   },
+   "output": {
+    "stl": {
+     "value": 0.0,
+     "raw": "0"
+    },
+    "msh": {
+     "value": 0.0,
+     "raw": "0"
+    }
+   },
+   "extra_keys": {},
+   "extra_blocks": {
+    "Report": {
+     "items": {
+      "Title": "\"Untitled4\""
+     },
+     "lines": [],
+     "comments": [],
+     "entries": [
+      "Title = \"Untitled4\""
+     ]
+    },
+    "ABEC.Polars:SPL_H": {
+     "items": {
+      "MapAngleRange": "0,90,19",
+      "NormAngle": "0",
+      "Distance": "5"
+     },
+     "lines": [],
+     "comments": [],
+     "entries": [
+      "MapAngleRange = 0,90,19",
+      "NormAngle = 0",
+      "Distance = 5"
+     ]
+    },
+    "WG.Solve": {
+     "items": {
+      "Engine": "bempp",
+      "Symmetry": "auto",
+      "MeshValidation": "warn",
+      "Verbose": "0",
+      "SweepPoints": "range",
+      "SweepSpacing": "log",
+      "ObservationOrigin": "mouth",
+      "SphericalSampling": "0",
+      "FieldPlane": "0"
+     },
+     "lines": [],
+     "comments": [],
+     "entries": [
+      "Engine = bempp",
+      "Symmetry = auto",
+      "MeshValidation = warn",
+      "Verbose = 0",
+      "SweepPoints = range",
+      "SweepSpacing = log",
+      "ObservationOrigin = mouth",
+      "SphericalSampling = 0",
+      "FieldPlane = 0"
+     ]
+    }
+   },
+   "R": {
+    "value": 600.0,
+    "raw": "600"
+   },
+   "a": {
+    "value": 37.0,
+    "raw": "37"
+   },
+   "a0": {
+    "value": 5.25,
+    "raw": "5.25"
+   },
+   "b": {
+    "value": 0.3,
+    "raw": "0.3"
+   },
+   "k": {
+    "value": 0.65,
+    "raw": "0.65"
+   },
+   "m": {
+    "value": 0.8,
+    "raw": "0.8"
+   },
+   "q": {
+    "value": 4.0,
+    "raw": "4"
+   },
+   "r": {
+    "value": 0.3,
+    "raw": "0.3"
+   },
+   "r0": {
+    "value": 19.5,
+    "raw": "19.5"
+   },
+   "tmax": {
+    "value": 1.0,
+    "raw": "1"
+   }
+  }
+ },
+ {
+  "name": "rosse-assembly-front",
+  "origin": "server/tests/fixtures/assembly_front_context_resolved.json",
+  "interpretation": null,
+  "design": {
+   "formula": "R-OSSE",
+   "R": 100,
+   "r0": 12.7,
+   "a0": 15.5,
+   "a": 25,
+   "k": 2,
+   "m": 0.85,
+   "b": 0.2,
+   "r": 0.4,
+   "q": 3.4,
+   "tmax": 1,
+   "mesh": {
+    "quadrants": 1234,
+    "throat_resolution": 8,
+    "mouth_resolution": 20,
+    "rear_resolution": 40,
+    "angular_segments": 32,
+    "length_segments": 12
+   },
+   "enclosure": {
+    "depth": 200,
+    "space_l": 200,
+    "space_t": 250,
+    "space_r": 200,
+    "space_b": 450,
+    "front_resolution": 30,
+    "back_resolution": 50,
+    "edge_radius": 10
+   },
+   "assembly": {
+    "woofers": [
+     {
+      "id": "00000000-0000-4000-8000-0000000000a1",
+      "label": "Woofer 1",
+      "radius_mm": 80,
+      "shape": {
+       "kind": "piston"
+      },
+      "placement": {
+       "anchor": "below",
+       "gap_mm": 10
+      }
+     },
+     {
+      "id": "00000000-0000-4000-8000-0000000000a2",
+      "label": "Woofer 2",
+      "radius_mm": 60,
+      "shape": {
+       "kind": "piston"
+      },
+      "placement": {
+       "anchor": "above",
+       "gap_mm": 10
+      }
+     },
+     {
+      "id": "00000000-0000-4000-8000-0000000000a3",
+      "label": "Woofer 3",
+      "radius_mm": 50,
+      "shape": {
+       "kind": "piston"
+      },
+      "placement": {
+       "anchor": "free",
+       "x_mm": 120,
+       "y_mm": -320,
+       "spacing_to": {
+        "radiator_id": "00000000-0000-4000-8000-0000000000a1",
+        "distance_mm": 190
+       }
+      }
+     },
+     {
+      "id": "00000000-0000-4000-8000-0000000000a4",
+      "label": "Woofer 4",
+      "radius_mm": 40,
+      "shape": {
+       "kind": "piston"
+      },
+      "placement": {
+       "anchor": "free",
+       "x_mm": -220,
+       "y_mm": 260
+      }
+     }
+    ],
+    "signal_groups": [
+     {
+      "id": "00000000-0000-4000-8000-0000000000b1",
+      "label": "All",
+      "members": [
+       {
+        "radiator_id": "horn-throat"
+       },
+       {
+        "radiator_id": "00000000-0000-4000-8000-0000000000a1"
+       },
+       {
+        "radiator_id": "00000000-0000-4000-8000-0000000000a2"
+       },
+       {
+        "radiator_id": "00000000-0000-4000-8000-0000000000a3"
+       },
+       {
+        "radiator_id": "00000000-0000-4000-8000-0000000000a4"
+       }
+      ]
+     }
+    ]
+   }
+  }
+ },
+ {
+  "name": "icw-default",
+  "origin": "server/tests/data/icw-default.json",
+  "interpretation": null,
+  "design": {
+   "formula": "ICW",
+   "scale": null,
+   "throat_ext_angle": null,
+   "throat_ext_length": null,
+   "slot_length": null,
+   "length_mode": null,
+   "coverage_mode": null,
+   "morph": {
+    "target_shape": null,
+    "target_exponent": null,
+    "target_width": null,
+    "target_height": null,
+    "corner_radius": null,
+    "rate": null,
+    "fixed_part": null,
+    "allow_shrinkage": null
+   },
+   "mesh": {
+    "angular_segments": null,
+    "corner_segments": null,
+    "throat_segments": null,
+    "length_segments": null,
+    "throat_resolution": null,
+    "mouth_resolution": null,
+    "throat_slice_density": null,
+    "sampling_mode": null,
+    "z_map_points": null,
+    "vertical_offset": null,
+    "quadrants": null,
+    "wall_thickness": null,
+    "rear_resolution": null,
+    "aperture_resolution_scale": null,
+    "max_triangles": null,
+    "allow_large_mesh": null,
+    "max_edge": null
+   },
+   "enclosure": null,
+   "source": {
+    "shape": null,
+    "radius": null,
+    "curvature": null,
+    "velocity": null,
+    "contours": null,
+    "velocity_convention": null
+   },
+   "simulation": {
+    "f1": null,
+    "f2": null,
+    "num_frequencies": null,
+    "sim_type": null,
+    "solver_mode": null
+   },
+   "output": {
+    "stl": null,
+    "msh": null
+   },
+   "extra_keys": {},
+   "extra_blocks": {},
+   "r0": null,
+   "a": null,
+   "a0": null,
+   "k": null,
+   "q": null,
+   "L": null,
+   "R": null,
+   "coverage_angle": null,
+   "hold_start": null,
+   "hold_end": null,
+   "n_coeff": null,
+   "termination": null,
+   "theta1_deg": null,
+   "depth": null,
+   "curl": null
+  }
+ },
+ {
+  "name": "icw-enclosure-baffle",
+  "origin": "server/tests/fixtures/enclosure-baffle-design.json",
+  "interpretation": null,
+  "design": {
+   "L": 120.0,
+   "R": 100.0,
+   "a": 0.0,
+   "a0": "15.5",
+   "coverage_angle": 0.0,
+   "curl": 0.0,
+   "depth": 109.0,
+   "enclosure": {
+    "back_resolution": 40.0,
+    "depth": 280.0,
+    "edge_radius": 0.0,
+    "edge_type": 1.0,
+    "front_resolution": 25.0,
+    "space_b": 0.0,
+    "space_l": 0.0,
+    "space_r": 0.0,
+    "space_t": 0.0
+   },
+   "formula": "ICW",
+   "hold_end": 0.7,
+   "hold_start": 0.3,
+   "k": 0.0,
+   "length_mode": "total",
+   "mesh": {
+    "angular_segments": "50",
+    "length_segments": "20",
+    "mouth_resolution": "8",
+    "quadrants": "1",
+    "rear_resolution": "25",
+    "throat_resolution": "5",
+    "wall_thickness": 0.0
+   },
+   "morph": {
+    "allow_shrinkage": 1.0,
+    "fixed_part": 0.0,
+    "target_height": 400.0,
+    "target_shape": 1.0,
+    "target_width": 300.0
+   },
+   "n_coeff": 6.0,
+   "output": {
+    "stl": "0"
+   },
+   "q": 0.0,
+   "r0": "12.7",
+   "simulation": {
+    "f1": "100",
+    "f2": "20000",
+    "num_frequencies": "40",
+    "sim_type": "freestanding"
+   },
+   "source": {},
+   "termination": "rollback",
+   "theta1_deg": 160.0
+  }
+ },
+ {
+  "name": "icw-advanced",
+  "origin": "server/tests/test_icw_advanced_circle.py",
+  "interpretation": null,
+  "design": {
+   "formula": "ICW",
+   "r_aperture": 110,
+   "x_aperture": 120,
+   "x_setback": 10,
+   "kappa0": -0.001,
+   "kappa_abs_max": 0.05,
+   "dkappa_ds_abs_max": 0.1,
+   "theta_max_deg": 170,
+   "pin_mouth_radius": false,
+   "icw_seed": {
+    "type": "OSSE",
+    "L": 120,
+    "r0": 12.7,
+    "a": 45,
+    "metadata": {
+     "label": "seed; preserved"
+    }
+   },
+   "icw_coeffs": [
+    0,
+    "0.001",
+    0.002,
+    0
+   ],
+   "icw_S": 180
+  }
+ },
+ {
+  "name": "ath-v3-osse-core",
+  "origin": "server/tests/fixtures/ath_core/core.cfg",
+  "interpretation": "ath-2026-09a-v3",
+  "text": "; Waveguide Generator geometry-interpretation: ath-2026-09a-v3\n; Derived from ATH CORE (C) 2026 Marcel Bat\u00edk, CC-BY-4.0, at-horns.eu/core.html\n; ATH CORE Waveguide\nOSSE = {\nL = 260\nr0 = 25.0\na0 = 1.2\na = 5 + 35*sf(4,12,15,16,1,0.618,p) - 15*cos(p)^10\nn = 6.0 + 1.5*cos(p)^2\nq = 0.996\ns = 0.6 + 0.23*cos(p)^2\ns1 = 1.14\ns2 = 0.025\n}\nMorph.TargetShape = 1\nMorph.FixedPart = 0.0\nMorph.Rate = 3.0\nMorph.CornerRadius = 16.5\nMesh.Roundover = {\nRadius = 42\nSegments = 6\n}\nMesh.RearShape = 3\nMesh.RearShape.FrontOffset = 40\nMesh.RearShape.Step = 50\nMesh.Quadrants = 1\nMesh.AngularSegments = 100\nMesh.LengthSegments = 20\nMesh.CornerSegments = 4\nNAC = 10\nMesh.ThroatResolution = 6\nMesh.MouthResolution = 11\nMesh.RearResolution = 25\nMesh.InterfaceResolution = 8\nMesh.WallThickness = 15\nMesh.SubdomainSlices =\nABEC.SimType = 2\nOutput.STL = 1\nOutput.MSH = 1\nOutput.ABECProject = 1\nGridExport:g = {\n ExportProfiles = 1\n ExportSlices = 1\n Scale = 1\n Delimiter = \";\"\n FileExtension = \"csv\"\n SeparateFiles = 0\n}\n"
+ },
+ {
+  "name": "ath-v3-osse-scale",
+  "origin": "server/tests/fixtures/ath_import_defaults/osse_scale.cfg",
+  "interpretation": "ath-2026-09a-v3",
+  "text": "; Waveguide Generator geometry-interpretation: ath-2026-09a-v3\nOSSE = {\n L = 120\n r0 = 12.7\n a0 = 10\n a = 45\n s = 0.7\n k = 1\n n = 4\n q = 0.995\n}\nScale = 1.5\nABEC.SimType = 2\nMesh.Quadrants = 1234\nMesh.AngularSegments = 16\nMesh.LengthSegments = 20\nMesh.WallThickness = 5\n"
+ },
+ {
+  "name": "ath-v3-osse-tritonia",
+  "origin": "server/tests/data/260308tritonia-q.txt",
+  "interpretation": "ath-2026-09a-v3",
+  "text": "; Waveguide Generator geometry-interpretation: ath-2026-09a-v3\n; -------------------------------------------------------------------------\n;   ATH Tritonia-M Waveguide\n;   Marcel Batik, 02/2025\n;\n;   This Ath script is provided under the CC BY-NC-SA 4.0 licence.\n; -------------------------------------------------------------------------\n\nScale = 0.702\n\nThroat.Profile = 1 ; OS-SE\nThroat.Diameter = 36.182 ; = 25.4/Scale [mm]\nThroat.Angle = 10 ; [deg]\nLength = 135 ; [mm]\n\nCoverage.Angle = 48.5 - 7*cos(2*p)^5 - 16*sin(p)^12 ; [deg]\nTerm.s = 0.7 + 0.2*cos(p)^2\nTerm.n = 3.7\nTerm.q = 0.992\n\nMorph.TargetShape = 1\nMorph.FixedPart = 0.0\nMorph.Rate = 3\nMorph.CornerRadius = 18 ; [mm]\n\nMesh.Quadrants = 1\nMesh.VerticalOffset = 80\n\nMesh.AngularSegments = 80\nMesh.LengthSegments = 20\nMesh.CornerSegments = 4\n\nMesh.ThroatResolution = 5 ; [mm]\nMesh.MouthResolution = 10 ; [mm]\nMesh.InterfaceResolution = 8 ; [mm]\n\n; Disable subdomain interface, i.e. set this to empty value\nMesh.SubdomainSlices =\n\nABEC.SimType = 2 ; free space\nABEC.f1 = 400 ; [Hz]\nABEC.f2 = 16000 ; [Hz]\nABEC.NumFrequencies = 40\nABEC.MeshFrequency = 1000 ; [Hz]\n\nABEC.Polars:SPL_H = {\n  MapAngleRange = 0,180,37  ; [deg]\n  Distance = 2 ; [m]\n  NormAngle = 10 ; [deg]\n}\n\nABEC.Polars:SPL_V = {\n  MapAngleRange = 0,180,37  ; [deg]\n  Distance = 2 ; [m]\n  Inclination = 270 ; [deg]\n  NormAngle = 10 ; [deg]\n}\n\nOutput.ABECProject = 1\nOutput.STL = 0\n\nReport = {\n  Title = \"ATH Tritonia-M\"\n  PolarData = SPL_H\n  PolarDataV = SPL_V\n  NormAngle = 10\n}\n\n"
+ },
+ {
+  "name": "ath-v3-rosse",
+  "origin": "server/tests/fixtures/ath_integrity/r_base.cfg",
+  "interpretation": "ath-2026-09a-v3",
+  "text": "; Waveguide Generator geometry-interpretation: ath-2026-09a-v3\nR-OSSE = {\n R = 140\n r0 = 12.7\n a = 45\n a0 = 10\n k = 2\n r = 0.4\n m = 0.85\n b = 0.3\n q = 3.4\n tmax = 1\n s1 = 0.5\n s2 = 0.05\n}\nMesh.Quadrants = 1234\nMesh.AngularSegments = 8\nMesh.LengthSegments = 20\nMesh.WallThickness = 0\nMesh.ZMapPoints = 0,0,1,1\nOutput.STL = 0\nOutput.MSH = 0\nOutput.ABECProject = 0\nGridExport:s1 = {\n ExportProfiles = 1\n ExportSlices = 0\n Scale = 1\n Delimiter = \";\"\n FileExtension = \"csv\"\n SeparateFiles = 0\n}\n"
+ },
+ {
+  "name": "ath-v3-rosse-rotated",
+  "origin": "server/tests/fixtures/ath_v3_controls/r-rot10.cfg",
+  "interpretation": "ath-2026-09a-v3",
+  "text": "; Waveguide Generator geometry-interpretation: ath-2026-09a-v3\nR-OSSE = {\n R = 150\n r0 = 12.7\n a0 = 10\n a = 50\n k = 1\n r = 0.4\n b = 0.2\n m = 0.85\n q = 3.4\n}\nRot = 10\nMesh.AngularSegments = 32\nMesh.LengthSegments = 20\nMesh.Quadrants = 1234\nOutput.STL = 0\nOutput.MSH = 0\nOutput.ABECProject = 0\nGridExport:p = {\n ExportProfiles = 1\n ExportSlices = 0\n Scale = 1\n Delimiter = \";\"\n FileExtension = \"csv\"\n SeparateFiles = 0\n}\n"
+ },
+ {
+  "name": "ath-v3-rosse-extension",
+  "origin": "server/tests/fixtures/ath_v3_controls/r-ext-seg4.cfg",
+  "interpretation": "ath-2026-09a-v3",
+  "text": "; Waveguide Generator geometry-interpretation: ath-2026-09a-v3\nR-OSSE = {\n R = 150\n r0 = 12.7\n a0 = 10\n a = 50\n k = 1\n r = 0.4\n b = 0.2\n m = 0.85\n q = 3.4\n}\nThroat.Ext.Length = 10\nThroat.Ext.Angle = 5\nMesh.ThroatExtSegments = 4\nMesh.AngularSegments = 32\nMesh.LengthSegments = 20\nMesh.Quadrants = 1234\nOutput.STL = 0\nOutput.MSH = 0\nOutput.ABECProject = 0\nGridExport:p = {\n ExportProfiles = 1\n ExportSlices = 0\n Scale = 1\n Delimiter = \";\"\n FileExtension = \"csv\"\n SeparateFiles = 0\n}\n"
+ }
+]
