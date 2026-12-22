@@ -31,8 +31,18 @@ from server.design.schema import DesignConfig
 
 
 @pytest.fixture(scope="module")
-def report(tmp_path_factory):
-    return qual.geometry_phase(tmp_path_factory.mktemp("qualify-assembly"))
+def extended(tmp_path_factory):
+    return qual.geometry_phase(tmp_path_factory.mktemp("qualify-assembly-extended"), extended=True)
+
+
+@pytest.fixture(scope="module")
+def report(extended):
+    """The default phase's answer. ``--extended`` appends designs to the same
+    ordered list and compiles each on its own, so the default designs' entries
+    are the ones a default run makes; compiling them twice proved nothing."""
+    default = qual.cases()
+    return {section: {name: entry for name, entry in extended[section].items() if name in default}
+            for section in ("cases", "refused")}
 
 
 def test_every_case_is_a_valid_design_with_the_cases_it_names():
@@ -47,6 +57,7 @@ def test_every_case_is_a_valid_design_with_the_cases_it_names():
 
 
 def test_the_geometry_phase_passes_on_the_real_design_mesher(report):
+    assert list(report["cases"]) == list(qual.cases()) and report["refused"] == {}
     assert qual.geometry_verdicts(report) == []
     assert report["cases"]["horn-only"]["horn_only_identity"] == {"points": True, "connectivity": True, "source_mask": True}
     assert report["cases"]["horn-only"]["inventory"]["excitations"] == [HF_RADIATOR_ID]
@@ -337,11 +348,6 @@ def test_live_requests_are_comparable_only_with_the_same_drive_and_observations(
 #: A sketched diaphragm needs a mesher with the design diaphragm builder.
 needs_diaphragm_mesher = pytest.mark.skipif(importlib.util.find_spec("hornlab_mesher.design_diaphragm") is None,
                                             reason="installed mesher predates sketched diaphragms")
-
-
-@pytest.fixture(scope="module")
-def extended(tmp_path_factory):
-    return qual.geometry_phase(tmp_path_factory.mktemp("qualify-assembly-extended"), extended=True)
 
 
 def test_extended_cases_append_a_sketch_and_wired_drivers_and_keep_the_default_cases():

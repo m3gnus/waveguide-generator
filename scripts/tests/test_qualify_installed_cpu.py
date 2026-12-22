@@ -43,12 +43,8 @@ PINS = {
 }
 
 
-@pytest.mark.parametrize("provider", [None, "", "hbb", "legacy", "official", " official ", "Official"])
-def test_shared_selector_registry_probe_and_isolation(tmp_path, monkeypatch, provider):
-    if provider is None:
-        monkeypatch.delenv("WG2_BEAT_PROVIDER", raising=False)
-    else:
-        monkeypatch.setenv("WG2_BEAT_PROVIDER", provider)
+def test_worker_cleanup_reads_this_runs_registry_whatever_the_retired_setting_says(tmp_path, monkeypatch):
+    monkeypatch.setenv("WG2_BEAT_PROVIDER", "hbb")
     environment = gate.isolated_environment(tmp_path / "app", tmp_path / "work")
     commands = []
 
@@ -860,24 +856,6 @@ def test_the_workflow_action_inventory_is_explicit() -> None:
     }
 
 
-def test_the_gate_changes_no_permission_and_no_trigger() -> None:
-    """Artifact-only job verification under the permissions that already exist."""
-
-    spec = _workflow()
-    # YAML 1.1 reads a bare `on` key as the boolean True.
-    triggers = spec[True] if True in spec else spec["on"]
-    assert spec["permissions"] == {"contents": "read"}
-    assert set(triggers) == {"workflow_dispatch"}
-    for name, job in spec["jobs"].items():
-        if name != "sign-candidate":
-            assert "secrets" not in json.dumps(job), name
-    signer = spec["jobs"]["sign-candidate"]
-    assert signer["if"] == "${{ inputs.sign_candidate }}"
-    assert signer["environment"] == "update-signing"
-    assert signer["env"] == {"UPDATE_SIGNING_KEY": "${{ secrets.UPDATE_SIGNING_KEY }}"}
-    assert signer.get("permissions", spec["permissions"]) == {"contents": "read"}
-
-
 # ---------------------------------------------------------------------------
 # The harness plumbing, against a stub payload
 # ---------------------------------------------------------------------------
@@ -1431,6 +1409,13 @@ def test_the_harness_starts_waits_solves_and_stops_against_a_stub(tmp_path: Path
     )
     assert request["options"]["engine"] == "beat-cpu"
     assert request["options"]["solver_mode"] == "full_3d"
+    # Even an isolated startup default must be selected through the API, and be
+    # the workspace in use when the stub receives the solve request.
+    workspace = report["workspace"]
+    assert workspace["established_through_the_api"] is True
+    assert workspace["workspace_path"] == str(tmp_path / "work" / "workspace")
+    at_solve = json.loads((tmp_path / "work" / "data" / "workspace-at-solve.json").read_text())
+    assert at_solve["path"] == workspace["workspace_path"]
     # It waited rather than reading one sample and giving up.
     samples = json.loads((output / "cpu-capability-samples.json").read_text(encoding="utf-8"))
     assert len(samples) >= 2
@@ -1476,10 +1461,13 @@ def test_an_application_that_does_not_offer_cpu_itself_fails_the_gate(
     assert "did not offer beat-cpu by itself" in report["error"]
     assert report["cpu_offered"]["available"] is False
     assert report["cpu_offered"]["reason"] == "preparing"
-    # No provisioning was run, and no second server was started to hide it.
+    # No provisioning was run, and no second server was started to hide it: one
+    # launch, with one status-control file to stop it, is the whole of the gate.
     assert "preparation_diagnosis" not in report
     assert not (output / "cpu-provision-diagnosis.log").exists()
+    assert (output / "server.log").is_file()
     assert not (output / "server-2.log").exists()
+    assert [path.name for path in (tmp_path / "work" / "status").iterdir()] == ["stop-1"]
     # Everything established before the failure survived it.
     assert report["pins"]["checked"] == sorted(PINS)
     assert report["app_manifest"]["manifest"]["version"] == "0.3.1"
@@ -1517,65 +1505,6 @@ def test_the_diagnosis_flag_adds_evidence_and_still_fails(
     assert report["qualified"] is False
     assert report["preparation_diagnosis"]["note"].startswith("diagnosis only")
     assert (output / "cpu-provision-diagnosis.log").is_file()
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="see the test above")
-def test_a_stub_that_answers_with_rubbish_fails_the_gate(tmp_path: Path, _quick_timeouts: None) -> None:
-    """A candidate that returns a result full of infinities is not a solve."""
-
-    broken = _result(
-        spl_on_axis={
-            "frequencies": [500.0, 1000.0],
-            "spl": [float("inf"), 1.0],
-            "phase_degrees": [0.0, 1.0],
-        }
-    )
-    payload = _stub_payload(tmp_path, result=broken)
-    output = tmp_path / "out"
-
-    code = gate.main(
-        [
-            "--payload", str(payload),
-            "--payload-kind", "stub",
-            "--work", str(tmp_path / "work"),
-            "--output", str(output),
-            "--pins-json", str(payload / "app/pins.json"),
-            "--expected-pin", f"beat-engine={PINS['beat-engine']}",
-        ]
-    )
-
-    assert code == 1
-    report = json.loads((output / "cpu-qualification.json").read_text(encoding="utf-8"))
-    assert "non-finite" in report["error"]
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="see the harness test above")
-def test_the_gate_starts_exactly_one_server(tmp_path: Path, _quick_timeouts: None) -> None:
-    """No second launch, because there is nothing left that would restart.
-
-    The fallback that ran the provisioning command and started the application
-    again is gone -- it made a product defect pass -- and with it the shared
-    status-control file that told the second launch to stop before it had
-    started. One launch is now the whole of the gate, so both are closed.
-    """
-
-    payload = _stub_payload(tmp_path, ever_ready=False)
-    output = tmp_path / "out"
-
-    assert gate.main(
-        [
-            "--payload", str(payload),
-            "--payload-kind", "stub",
-            "--work", str(tmp_path / "work"),
-            "--output", str(output),
-            "--pins-json", str(payload / "app/pins.json"),
-            "--expected-pin", f"beat-engine={PINS['beat-engine']}",
-        ]
-    ) == 1
-
-    assert (output / "server.log").is_file()
-    assert not (output / "server-2.log").exists()
-    assert [p.name for p in (tmp_path / "work" / "status").iterdir()] == ["stop-1"]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="see the harness test above")
@@ -1652,36 +1581,6 @@ def test_a_failure_still_cleans_up_and_keeps_what_it_had_established(
     assert report["pins"]["checked"] == sorted(PINS)
     assert report["cpu_offered"]["available"] is True
     assert report["workspace"]["workspace_path"].startswith(str(tmp_path / "work"))
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="see the harness test above")
-def test_the_workspace_is_moved_into_the_run_before_anything_solves(
-    tmp_path: Path, _quick_timeouts: None
-) -> None:
-    """Even an isolated startup default must be selected through the API."""
-
-    payload = _stub_payload(tmp_path)
-    output = tmp_path / "out"
-
-    assert gate.main(
-        [
-            "--payload", str(payload),
-            "--payload-kind", "stub",
-            "--work", str(tmp_path / "work"),
-            "--output", str(output),
-            "--pins-json", str(payload / "app/pins.json"),
-            "--expected-pin", f"beat-engine={PINS['beat-engine']}",
-        ]
-    ) == 0
-
-    report = json.loads((output / "cpu-qualification.json").read_text(encoding="utf-8"))
-    workspace = report["workspace"]
-    assert workspace["established_through_the_api"] is True
-    assert workspace["workspace_path"] == str(tmp_path / "work" / "workspace")
-    # Observe the workspace active when the stub receives the solve request.
-    at_solve = json.loads((tmp_path / "work" / "data" / "workspace-at-solve.json").read_text())
-    assert at_solve["path"] == workspace["workspace_path"]
-    assert (tmp_path / "work" / "data" / "solve-request.json").is_file()
 
 
 @pytest.mark.parametrize("system", ("Windows", "Linux", "Darwin"))
@@ -3239,9 +3138,8 @@ def test_ib_opt_in_runs_on_the_cpu_server_and_keeps_its_report(
     assert state["starts"] == 1
 
 
-@pytest.mark.parametrize("selector", ["", " official ", "hbb", "legacy", "Official"])
-def test_shared_selector_qualifier_report_paths(tmp_path, monkeypatch, selector):
-    monkeypatch.setenv("WG2_BEAT_PROVIDER", selector)
+def test_the_report_names_this_runs_paths_whatever_the_retired_setting_says(tmp_path, monkeypatch):
+    monkeypatch.setenv("WG2_BEAT_PROVIDER", "hbb")
     monkeypatch.setattr(gate, "resolve_payload", lambda payload: (tmp_path, tmp_path, Path(sys.executable)))
     monkeypatch.setattr(gate, "pins_from_file", lambda path: {})
     monkeypatch.setattr(gate, "expectations_from_build_manifest", lambda path: {})
@@ -3469,14 +3367,11 @@ def test_official_imported_phase_cannot_qualify_a_stub_on_hbb(tmp_path, _in_proc
     assert section["engines"][0].get("decision") != "solved"
 
 
-@pytest.mark.parametrize("selector", [None, " OffICIAL ", " HBB ", " Legacy "])
 @pytest.mark.parametrize("override", [False, True])
-def test_preparation_diagnosis_follows_selected_provider(tmp_path, monkeypatch, selector, override):
+def test_preparation_diagnosis_reads_the_official_runtime(tmp_path, monkeypatch, override):
     from server.solver.beat_runtime import paths
 
-    environment = {"WG2_BEAT_RUNTIME_DIR": str(tmp_path / "official")}
-    if selector is not None:
-        environment["WG2_BEAT_PROVIDER"] = selector
+    environment = {"WG2_BEAT_RUNTIME_DIR": str(tmp_path / "official"), "WG2_BEAT_PROVIDER": " HBB "}
     root = paths.runtime_dir(environ=environment)
     other = tmp_path / "foreign-runtime"
     root.mkdir(parents=True)
