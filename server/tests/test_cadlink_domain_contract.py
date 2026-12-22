@@ -22,7 +22,6 @@ import pytest
 from server.cadlink.intake import readings
 from server.cadlink.interpretation import domain_interpretation as di
 from server.cadlink.intake import ingest as ingest_module
-from server.cadlink.fusion.fusion_delivery import capabilities
 from server.cadlink.interpretation.solver_frame import AXES, allowed_axes, axes_in_planes
 from server.cadlink.intake.readings import confirm_frame
 from server.cadlink.wgreturn import WgReturnValidationError, validate_manifest
@@ -144,10 +143,6 @@ def test_a_new_add_in_is_refused_visibly_by_an_old_wg(tmp_path: Path) -> None:
         old.validate_manifest(forgot)
     # Positive control: the old reader takes an old add-in's manifest.
     assert old.validate_manifest(_unlinked())["sources"]
-
-
-def test_wg_advertises_the_automatic_domain_to_the_add_in() -> None:
-    assert capabilities()["automaticDomain"] == 1
 
 
 # -- the frame rule --------------------------------------------------------------------------

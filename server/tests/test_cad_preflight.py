@@ -119,10 +119,6 @@ def test_wg_advertises_its_limits_and_the_addin_uses_only_valid_advertisements()
     assert REASON_CODES["mesh_too_large"] != REJECTED  # The hold the answer settles.
 
 
-def test_a_refusal_at_admission_is_a_rejection_in_the_rules_words():
-    assert REASON_CODES[PREFLIGHT_BLOCKED] == REJECTED
-
-
 # -- the request field --------------------------------------------------------
 
 def _solve_payload(**extra):

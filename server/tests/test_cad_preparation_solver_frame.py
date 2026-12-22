@@ -508,13 +508,18 @@ def test_an_unsaved_document_is_confirmed_for_that_export_only(real) -> None:
     assert (other["state"], other["frameAxisAutomatic"]) == ("accepted", "+z"), other
 
 
-def test_a_linked_return_is_never_asked_and_its_options_are_unchanged(real) -> None:
+def test_a_linked_return_stops_for_review_without_an_axis_decision(real) -> None:
+    """Its link places it. This one names a design WG does not know, so it is held
+    for review, and no axis is asked for, inferred or passed to the mesher."""
+
     harness, mesher = real
     step = b"STEP linked"
     manifest = _manifest(step)
     _received(harness, "linked", manifest, step)
     summary = _prepare(harness)
-    assert summary["reason"] != "frame_confirmation_required", summary
+    assert (summary["state"], summary["reason"]) == ("needs_user_input", "findings_need_review"), summary
+    assert summary["frameAxisAutomatic"] is None
+    assert harness.store.get_frame_decision(summary["preparationId"]) is None
     assert "solver_frame" not in mesher.calls[-1]["options"]
 
 

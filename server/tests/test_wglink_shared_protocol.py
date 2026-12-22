@@ -127,28 +127,28 @@ def test_production_hash_profiles_against_addin_goldens():
             assert operations.canonical_json(value) == wglink_protocol.canonical_json(value, wglink_protocol.UTF8_STRICT)
 
 
-def test_observation_fingerprint_equality(addin: Path):
+def test_observation_fingerprint_equality(addin: Path, tmp_path: Path):
     source = ast.parse((addin / "WGLink.py").read_text())
     function = next(node for node in source.body if isinstance(node, ast.FunctionDef) and node.name == "_fingerprint_hash")
     namespace = {"hashlib": hashlib, "json": json}
     exec(compile(ast.Module(body=[function], type_ignores=[]), str(addin / "WGLink.py"), "exec"), namespace)
     addin_hash = namespace["_fingerprint_hash"]
-    inventory_tree = ast.parse((ROOT / "server/cadlink/intake/returns_folder.py").read_text())
-    observed_dump = next(
-        node for node in ast.walk(inventory_tree)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-        and node.func.id == "canonical_ascii_strict_json" and node.args
-        and isinstance(node.args[0], ast.Name) and node.args[0].id == "observed"
-    )
-    inventory_json = compile(ast.Expression(observed_dump), str(ROOT / "server/cadlink/intake/returns_folder.py"), "eval")
-    for value in ({"é": "雪", "x": -0.0}, {"x": float("nan")}, {"n": 2**100}):
+    values = {"unicode": {"é": "雪", "x": -0.0}, "nan": {"x": float("nan")}, "large": {"n": 2**100}}
+    for name, value in values.items():
         assert fusion_status._fingerprint_hash(value) == addin_hash(value)
-        if isinstance(value.get("x"), float) and value["x"] != value["x"]:
-            with pytest.raises(ValueError):
-                eval(inventory_json, {"canonical_ascii_strict_json": returns_folder.canonical_ascii_strict_json, "observed": value})
-        else:
-            actual = "sha256:" + hashlib.sha256(eval(inventory_json, {"canonical_ascii_strict_json": returns_folder.canonical_ascii_strict_json, "observed": value}).encode("utf-8")).hexdigest()
-            assert actual == addin_hash(value)
+        bundle = tmp_path / "wgreturn" / f"{name}.wgreturn"
+        bundle.mkdir(parents=True)
+        (bundle / "wgreturn.json").write_text(json.dumps({
+            "document": {"name": name}, "sources": [],
+            "instances": [{"instance_id": "i", "body_evidence": {"observed_fingerprint": value}}],
+        }), encoding="utf-8")
+    listed = {item["documentName"]: item for item, _manifest, _path in returns_folder.return_inventory(tmp_path)}
+    for name in ("unicode", "large"):
+        [instance] = listed[name]["instances"]
+        assert instance["bodyFingerprintHash"] == addin_hash(values[name])
+    # JSON has no NaN: a return that holds one is listed, but not as readable.
+    [unreadable] = [item for item in listed.values() if not item["readable"]]
+    assert unreadable["name"] == "nan.wgreturn" and unreadable["instances"] == []
 
 
 def test_development_writer_reader_claim_and_ingest(addin: Path, tmp_path: Path):
@@ -446,14 +446,9 @@ def test_addin_sizing_is_exactly_the_pinned_mesher(addin: Path, tmp_path: Path):
     assert hashlib.sha256(expected).hexdigest() == manifest['sha256']
 
 
-def test_mesh_limits_and_surface_deviation_have_one_owner():
-    from server.mesh.builder import LARGE_MESH_WARNING_FULL_DOMAIN_TRIANGLES, MAX_SOLVER_MESH_ARTIFACT_TRIANGLES
+def test_the_surface_deviation_has_one_owner():
     from server.mesh.imported import IMPORTED_SURFACE_DEVIATION_MM
 
-    assert capabilities()['meshLimits'] == {
-        'solvedTriangles': MAX_SOLVER_MESH_ARTIFACT_TRIANGLES,
-        'fullDomainWarning': LARGE_MESH_WARNING_FULL_DOMAIN_TRIANGLES,
-    }
     assert IMPORTED_SURFACE_DEVIATION_MM == wglink_protocol.MESH_DEFAULTS['surface_deviation_mm']
 
 

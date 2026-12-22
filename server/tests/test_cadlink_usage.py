@@ -30,7 +30,8 @@ def test_setup_written_record_without_an_installed_addin(tmp_path):
 
 
 @pytest.mark.parametrize("raw", [
-    "{", "null", "[]", '{"schemaVersion":2}',
+    "{", "null", "[]",
+    '{"schemaVersion":2,"reason":"setup-task","recordedAt":"2026-09-30T10:00:00Z"}',
     '{"schemaVersion":true,"reason":"setup-task","recordedAt":"2026-09-30T10:00:00Z"}',
     '{"schemaVersion":1,"reason":"panel-open","recordedAt":"2026-09-30T10:00:00Z"}',
     '{"schemaVersion":1,"reason":[],"recordedAt":"2026-09-30T10:00:00Z"}',

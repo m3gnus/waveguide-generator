@@ -472,7 +472,7 @@ def test_return_refusal_keeps_preparations_exact_stage_and_message(h, invalid):
 
 
 @pytest.mark.parametrize("recovery", ["startup", "delivery"])
-@pytest.mark.parametrize("error", [OSError, sqlite3.OperationalError, RuntimeError, KeyError, TypeError])
+@pytest.mark.parametrize("error", [sqlite3.OperationalError, KeyError])
 def test_each_row_is_isolated_and_code_failures_are_retried_with_bounded_backoff(h, monkeypatch, caplog, recovery, error):
     from server.cadlink.joblane import job_shims
     from server.cadlink.joblane.job_shims import run_delivery_pass

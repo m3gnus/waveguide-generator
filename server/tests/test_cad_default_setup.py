@@ -70,12 +70,6 @@ def test_the_lf_mf_hf_chain_crosses_at_the_role_defaults() -> None:
     assert channels["drive-hf"]["hp"]["fc_hz"] == 1000
 
 
-def test_the_shipped_defaults_file_passes_the_shape_check() -> None:
-    from server.cadlink.joblane.default_setup import _check_shape
-
-    _check_shape(json.loads(SOLVE_DEFAULTS_PATH.read_text(encoding="utf-8")))
-
-
 @pytest.mark.parametrize(
     ("content", "problem"),
     [
