@@ -19,7 +19,7 @@ if sys.platform == "win32":
 from scripts.build_bundle import linux_launcher
 from scripts.tests.test_installer_journal import sandbox, stage_recovery
 from scripts.tests.test_linux_bundle_install_update import (
-    InstallerFamily, installed_dir, installer_process_signals, late_failure_env, make_tarball, run,
+    InstallerFamily, copy_installation, installed_dir, installer_process_signals, late_failure_env, make_tarball,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -107,13 +107,12 @@ def set_native_entry(payload, started):
 
 
 @pytest.mark.parametrize("phase", ["copy", "committed"])
-def test_helper_only_sigkill_native_settles_and_next_start_records_decision(tmp_path, phase):
+def test_helper_only_sigkill_native_settles_and_next_start_records_decision(tmp_path, installed_linux, phase):
     env = sandbox(tmp_path)
     started = tmp_path / "started"
-    old = native_layout(tmp_path, env, "old")
-    set_native_entry(old, started)
-    assert run(old, env, "--no-launch").returncode == 0
+    copy_installation(installed_linux, env)
     root = installed_dir(env)
+    set_native_entry(root.parent, started)
     payload = native_layout(tmp_path, env, "new")
     set_native_entry(payload, started)
     boundary, release = tmp_path / "boundary", tmp_path / "release"
@@ -154,9 +153,9 @@ def test_helper_only_sigkill_native_settles_and_next_start_records_decision(tmp_
             proc.wait(timeout=5)
 
 
-def test_later_row_rollback_reports_retained_backup_not_restored_application(tmp_path):
+def test_later_row_rollback_reports_retained_backup_not_restored_application(tmp_path, installed_linux):
     env = sandbox(tmp_path)
-    assert run(native_layout(tmp_path, env, "old"), env, "--no-launch").returncode == 0
+    copy_installation(installed_linux, env)
     root = installed_dir(env)
     payload = native_layout(tmp_path, env, "new")
     failed_env = late_failure_env(tmp_path, env, restore_failure="desktop")
@@ -363,9 +362,9 @@ def test_owned_prior_active_and_rotation_are_adopted_with_one_new_rotation(tmp_p
         family.stop()
 
 
-def test_hard_killed_native_recovery_output_uses_same_rotating_cap(tmp_path):
+def test_hard_killed_native_recovery_output_uses_same_rotating_cap(tmp_path, installed_linux):
     env = sandbox(tmp_path)
-    assert run(native_layout(tmp_path, env, "old"), env, "--no-launch").returncode == 0
+    copy_installation(installed_linux, env)
     root = installed_dir(env)
     original = (root.stat().st_dev, root.stat().st_ino)
     payload = native_layout(tmp_path, env, "new")
@@ -560,9 +559,9 @@ exit 0
 
 
 @pytest.mark.parametrize("failure", ["foreign-log", "writer-io", "fifo-create", "fifo-identity", "foreign-fifo"])
-def test_killed_native_still_recovers_exact_old_objects_after_diagnostic_failure(tmp_path, failure):
+def test_killed_native_still_recovers_exact_old_objects_after_diagnostic_failure(tmp_path, installed_linux, failure):
     env = sandbox(tmp_path)
-    assert run(native_layout(tmp_path, env, "old"), env, "--no-launch").returncode == 0
+    copy_installation(installed_linux, env)
     root = installed_dir(env)
     original = (root.stat().st_dev, root.stat().st_ino)
     payload = native_layout(tmp_path, env, "new")
@@ -635,9 +634,9 @@ touch {shlex.quote(str(completed))}
         family.stop()
 
 
-def test_recovery_move_clocks_are_reaped_before_fifo_drain(tmp_path):
+def test_recovery_move_clocks_are_reaped_before_fifo_drain(tmp_path, installed_linux):
     env = sandbox(tmp_path)
-    assert run(native_layout(tmp_path, env, "old"), env, "--no-launch").returncode == 0
+    copy_installation(installed_linux, env)
     root = installed_dir(env)
     payload = native_layout(tmp_path, env, "new")
     trace = tmp_path / "owned-recovery-children"

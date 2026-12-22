@@ -18,13 +18,13 @@ import pytest
 if sys.platform == "win32":
     pytest.skip("POSIX installer identity journals", allow_module_level=True)
 
-from scripts.tests.test_linux_bundle_install_update import make_tarball, run, installed_dir, installer_process_signals, late_failure_env
+from scripts.tests.test_linux_bundle_install_update import (
+    copy_installation, installed_dir, installer_process_signals, late_failure_env, linux_env, make_tarball, run,
+)
 
 
 def sandbox(tmp_path):
-    home = tmp_path / "home"
-    home.mkdir()
-    return {**os.environ, "HOME": str(home), "XDG_DATA_HOME": str(home / "share")}
+    return linux_env(tmp_path / "home")
 
 
 @lru_cache(maxsize=1)
@@ -52,9 +52,9 @@ def stage_recovery(root, env, tmp_path):
     return recovery, work
 
 
-def test_kill_after_displacement_preserves_ledger_and_refuses_rerun(tmp_path):
+def test_kill_after_displacement_preserves_ledger_and_refuses_rerun(tmp_path, installed_linux):
     env = sandbox(tmp_path)
-    assert run(make_tarball(tmp_path / "v1", "old"), env, "--no-launch").returncode == 0
+    copy_installation(installed_linux, env)
     new = make_tarball(tmp_path / "v2", "new")
     recovery, work = stage_recovery(installed_dir(env), env, tmp_path)
     paused = tmp_path / "paused"
@@ -97,9 +97,9 @@ def test_kill_after_displacement_preserves_ledger_and_refuses_rerun(tmp_path):
     assert list(journal.parent.glob(journal.name + ".recovered.*"))
 
 
-def test_status_three_preserves_exact_recovery_ledger(tmp_path):
+def test_status_three_preserves_exact_recovery_ledger(tmp_path, installed_linux):
     env = sandbox(tmp_path)
-    assert run(make_tarball(tmp_path / "v1", "old"), env, "--no-launch").returncode == 0
+    copy_installation(installed_linux, env)
     result = run(make_tarball(tmp_path / "v2", "new"),
         late_failure_env(tmp_path, env, restore_failure="application"), "--update")
     assert result.returncode == 3, result.stdout + result.stderr
@@ -116,9 +116,9 @@ def test_status_three_preserves_exact_recovery_ledger(tmp_path):
     assert str(journal) in result.stderr
 
 
-def test_helper_lock_adoption_requires_identity_and_live_owner(tmp_path):
+def test_helper_lock_adoption_requires_identity_and_live_owner(tmp_path, installed_linux):
     env = sandbox(tmp_path)
-    assert run(make_tarball(tmp_path / "v1", "old"), env, "--no-launch").returncode == 0
+    copy_installation(installed_linux, env)
     root = installed_dir(env)
     lock = root.parent / ".waveguide-generator.install.lock"
     lock.mkdir()

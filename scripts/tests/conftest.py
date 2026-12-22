@@ -54,6 +54,24 @@ INSTALLER_DEFAULT_CASES = 2
 INSTALLER_HOSTED_MACOS_CASES = 1
 
 
+@pytest.fixture(scope="session")
+def installed_linux(tmp_path_factory):
+    """The environment of one real Linux installation of version "old".
+
+    Read only: tests take their own copy with ``copy_installation``. The check
+    at the end names a test that wrote here instead.
+    """
+    from scripts.tests import test_linux_bundle_install_update as linux
+
+    root = tmp_path_factory.mktemp("installed-linux")
+    env = linux.linux_env(root / "home")
+    result = linux.run(linux.make_tarball(root / "v1", "old"), env, "--no-launch")
+    assert result.returncode == 0, result.stdout + result.stderr
+    before = linux.installed_tree(root / "home")
+    yield env
+    assert linux.installed_tree(root / "home") == before, "a test changed the shared Linux installation"
+
+
 def _installer_cases_per_function() -> int:
     if os.environ.get("CI") == "true" and sys.platform == "darwin":
         return INSTALLER_HOSTED_MACOS_CASES

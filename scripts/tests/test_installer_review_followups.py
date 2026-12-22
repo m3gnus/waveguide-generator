@@ -81,12 +81,8 @@ class Install:
 def install(request, tmp_path: Path) -> Install:
     platform = request.param
     if platform == "linux":
-        home = tmp_path / "home"
-        home.mkdir()
-        env = {**os.environ, "HOME": str(home), "XDG_DATA_HOME": str(home / "share")}
-        old = linux.make_tarball(tmp_path / "v1", "old")
-        result = linux.run(old, env, "--no-launch")
-        assert result.returncode == 0, result.stdout + result.stderr
+        env = linux.linux_env(tmp_path / "home")
+        linux.copy_installation(request.getfixturevalue("installed_linux"), env)
         new = linux.make_tarball(tmp_path / "v2", "new")
         target = linux.installed_dir(env)
         return Install(platform, new / "install.sh", target, env, [target, *linux.integration_paths(env).values()])
@@ -140,7 +136,9 @@ def spawn(install: Install, env: dict[str, str] | None = None, *, stdin=subproce
     return proc
 
 
-def wait_marker(proc, marker: Path, timeout: float = 15) -> None:
+def wait_marker(proc, marker: Path, timeout: float = 90) -> None:
+    """Wait for the point a test starts from. The limit only ends a hang: it is
+    not a deadline under test, and a loaded machine needs over 15 s to get here."""
     deadline = time.monotonic() + timeout
     while not marker.exists():
         proc.installer_family.live()
@@ -1940,8 +1938,16 @@ def test_slow_forward_primitives_succeed(install: Install, tmp_path: Path, primi
 @pytest.mark.parametrize('model', ('restore-stat', 'cleanup-rm', 'cleanup-rmdir', 'commit-rm', 'restore-mv', 'commit-cache'))
 def test_cleanup_commit_blocked_commands_have_deadlines(install: Install, tmp_path: Path, model: str, scope: str) -> None:
     """Round-4 gated blockers, without releasing the gate to finish cleanup."""
-    install.script.write_text(install.script.read_text().replace('sleep 0.01', 'sleep 0.25'))
     ready, failed = tmp_path / 'blocked-command', tmp_path / 'failed-forward'
+    # From the blocked command on, every poll in the script takes 0.25 s: a
+    # deadline that counts polls instead of elapsed time overruns the limit.
+    # The healthy install before it keeps the shipped polls.
+    body = install.script.read_text()
+    assert body.count('sleep 0.01') >= 2, 'the installer poll changed; update this test'
+    body = body.replace('sleep 0.01', 'poll_sleep')
+    install.script.write_text(body.replace('set -u\n', f'''set -u
+poll_sleep() {{ if [ -e '{ready}' ]; then sleep 0.25; else sleep 0.01; fi; }}
+''', 1))
     original = {path: identity(path) for path in install.paths}
     rollback = not model.startswith('commit')
     env = install.env
@@ -1995,10 +2001,7 @@ if {match}:
     env = {**env, 'PATH': str(directory) + os.pathsep + env['PATH']}
     proc = spawn(install, env)
     try:
-        # Every poll in the script is slowed to 0.25 s above, so the forward
-        # install alone takes about 15.5 s for the Linux script with BSD tools on
-        # macOS, just over the usual 15 s marker wait (measured 2026-10-01).
-        wait_marker(proc, ready, timeout=90)
+        wait_marker(proc, ready)
         start = time.monotonic()
         for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM, signal.SIGQUIT):
             (os.kill if scope == 'parent' else os.killpg)(proc.pid, sig)
