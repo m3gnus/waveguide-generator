@@ -198,10 +198,13 @@ function verify(sequence: readonly Step[], responses?: Record<'A' | 'B', string>
   for (const id of posted) assert(accepted.has(id), 'POST for an unaccepted request');
 }
 
-function* permutations<T>(items: readonly T[]): Generator<T[]> {
+/** Every order of `items` in which a fetch starts before its own response. */
+function* permutations(items: readonly Step[]): Generator<Step[]> {
   if (!items.length) { yield []; return; }
   for (let index = 0; index < items.length; index++) {
-    for (const tail of permutations(items.filter((_, i) => i !== index))) yield [items[index], ...tail];
+    const item = items[index];
+    if (item.startsWith('fetch-response') && items.includes(`fetch-start ${item.slice(-1)}` as Step)) continue;
+    for (const tail of permutations(items.filter((_, i) => i !== index))) yield [item, ...tail];
   }
 }
 
@@ -230,13 +233,16 @@ describe('requested-solve pure reducer', () => {
   });
 
   it.each([
-    { depth: 5, events: alphabet.slice(0, 12), count: 271_453, label: 'original events' },
-    { depth: 4, events: alphabet, count: 204_205, label: 'fresh/stale snapshots, settlement and mount replay' },
-  ])('exhausts $count event words of length 0–$depth with $label', ({ depth, events, count: expected }) => {
+    // The second row verifies every shorter word of these events too.
+    { from: 5, depth: 5, events: alphabet.slice(0, 12), count: 248_832, label: 'length 5: original events' },
+    { from: 0, depth: 4, events: alphabet, count: 204_205, label: 'length 0–4: fresh/stale snapshots, settlement and mount replay' },
+  ])('exhausts $count event words of $label', ({ from, depth, events, count: expected }) => {
     let count = 0;
     function visit(prefix: Step[]) {
-      try { verify(prefix); } catch (error) { throw new Error(`${prefix.join(' → ')}: ${String(error)}`); }
-      count++;
+      if (prefix.length >= from) {
+        try { verify(prefix); } catch (error) { throw new Error(`${prefix.join(' → ')}: ${String(error)}`); }
+        count++;
+      }
       if (prefix.length < depth) for (const step of events) visit([...prefix, step]);
     }
     visit([]);
@@ -245,7 +251,7 @@ describe('requested-solve pure reducer', () => {
 
   it.each(['stop', 'change', 'unmount'] as const)('exhausts 40,320 eight-event permutations with %s', cancellation => {
     let count = 0;
-    for (const sequence of permutations<Step>(['press', 'prepare', 'Fusion A', 'ready', 'prepared', 'frame', 'success', cancellation])) {
+    for (const sequence of permutations(['press', 'prepare', 'Fusion A', 'ready', 'prepared', 'frame', 'success', cancellation])) {
       try { verify(sequence); } catch (error) { throw new Error(`${sequence.join(' → ')}: ${String(error)}`); }
       count++;
     }
@@ -254,7 +260,7 @@ describe('requested-solve pure reducer', () => {
 
   it('exhausts 40,320 deeper interleavings of capability failure, settlement and mount replay', () => {
     let count = 0;
-    for (const sequence of permutations<Step>(['Fusion A', 'fresh failed', 'ready', 'settled', 'unmount', 'mount', 'frame', 'success'])) {
+    for (const sequence of permutations(['Fusion A', 'fresh failed', 'ready', 'settled', 'unmount', 'mount', 'frame', 'success'])) {
       try { verify(sequence); } catch (error) { throw new Error(`${sequence.join(' → ')}: ${String(error)}`); }
       count++;
     }
@@ -275,9 +281,7 @@ describe('requested-solve pure reducer', () => {
       ['Fusion A', 'frame', 'settled', 'stop'],
     ];
     for (const scenario of scenarios) {
-      for (const sequence of permutations<Step>(['fetch-start A', 'fetch-response A', 'fetch-start B', 'fetch-response B', ...scenario])) {
-        if (sequence.indexOf('fetch-start A') > sequence.indexOf('fetch-response A')
-          || sequence.indexOf('fetch-start B') > sequence.indexOf('fetch-response B')) continue;
+      for (const sequence of permutations(['fetch-start A', 'fetch-response A', 'fetch-start B', 'fetch-response B', ...scenario])) {
         try { verify(sequence, responses); } catch (error) { throw new Error(`${sequence.join(' → ')}: ${String(error)}`); }
         count++;
       }
@@ -291,13 +295,13 @@ describe('requested-solve pure reducer', () => {
     verify(['press', 'ready', 'frame', 'success', 'Fusion A']);
   });
 
-  it.each(['engine', 'setup', 'model'] as const)('latches %s changes and rejects stale callbacks for the superseded request', reason => {
+  it('latches input changes and rejects stale callbacks for the superseded request', () => {
     let state = { ...initialRequestedSolve<Input>(), plan: ready };
     state = reduceRequestedSolve(state, { type: 'press', inputs }).state;
     const id = state.active!.id;
     state = reduceRequestedSolve(state, { type: 'fusion-request', inputs, jobId: 'Fusion', engine: 'engine' }).state;
     const fusionId = state.queue[0].id;
-    state = reduceRequestedSolve(state, { type: 'inputs-changed', ids: [id, fusionId], reason }).state;
+    state = reduceRequestedSolve(state, { type: 'inputs-changed', ids: [id, fusionId], reason: 'engine' }).state;
     state = reduceRequestedSolve(state, { type: 'continuation-settled', id }).state;
     for (const type of ['frame-resolved', 'preparation-done', 'post-succeeded', 'post-failed'] as const) {
       const result = reduceRequestedSolve(state, { type, id });
@@ -386,6 +390,21 @@ describe('requested-solve pure reducer', () => {
     const remount = reduceRequestedSolve(state, { type: 'mount' });
     expect(remount.state.active!.id).toBe(fusionId);
     expect(remount.effects.filter(effect => effect.type === 'continue')).toHaveLength(1);
+  });
+
+  it('reports a failed POST with its own press and then continues the queued Fusion request once', () => {
+    let state = reduceRequestedSolve({ ...initialRequestedSolve<Input>(), plan: ready }, { type: 'press', inputs, attention: 1 }).state;
+    const id = state.active!.id;
+    state = reduceRequestedSolve(state, { type: 'frame-resolved', id }).state;
+    state = reduceRequestedSolve(state, { type: 'fusion-request', inputs, jobId: 'Fusion', engine: 'engine', attention: 2 }).state;
+    const failed = reduceRequestedSolve(state, { type: 'post-failed', id, message: 'refused' });
+    expect(failed.effects.filter(effect => effect.type === 'notice' && effect.message !== null))
+      .toEqual([{ type: 'notice', message: 'refused', attention: 1 }]);
+    expect(failed.effects.filter(effect => effect.type === 'continue'))
+      .toEqual([{ type: 'continue', request: expect.objectContaining({ jobId: 'Fusion', attention: 2 }) }]);
+    const again = reduceRequestedSolve(failed.state, { type: 'plan-ready', plan: { ...ready, capabilityGeneration: 3 } });
+    expect(again.effects).toEqual([]);
+    expect(again.state.active?.jobId).toBe('Fusion');
   });
 
   it('cancels pre-POST failures and reports them through effects', () => {

@@ -18,24 +18,6 @@ describe('assembly Solve press', () => {
   beforeEach(() => { counter = 0; resetDocumentStore(); resetDesignStore(); resetAssemblyBuild(); resetSolveOptionsStore(); });
   afterEach(() => { vi.useRealTimers(); });
 
-  it('binds the check, the build and the press to one revision', async () => {
-    const { assembly } = addWoofer(emptyAssembly(ids), { anchor: 'below' }, ids);
-    useDesignStore.getState().replaceDocument({ ...designForFamily('R-OSSE'), assembly });
-    const asked: string[] = [];
-    let answer!: (response: Response) => void;
-    const fetcher = ((url: string) => {
-      asked.push(url);
-      return url.endsWith('/context') ? new Promise<Response>(resolve => { answer = resolve; })
-        : Promise.resolve(new Response(JSON.stringify({ status: 'superseded' }), { status: 200 }));
-    }) as unknown as typeof fetch;
-    const pressed = prepareDesignAssembly(fetcher);
-    // The user edits while the check is on its way.
-    useDesignStore.getState().updateValue('simulation.f1', 200);
-    answer(new Response(JSON.stringify({ minimum_clearance_mm: 0.1, clearances: {} }), { status: 200 }));
-    await expect(pressed).rejects.toThrow('The design changed while it was being prepared');
-    expect(asked).toEqual(['/api/models/assembly/context']);
-  });
-
   it('requires a current build for a synchronous snapshot', () => {
     useDesignStore.getState().replaceDocument({ ...designForFamily('R-OSSE'), assembly: emptyAssembly(ids) });
     expect(designAssemblySnapshot).toThrow(NEEDS_BUILD);
@@ -79,7 +61,9 @@ describe('assembly Solve press', () => {
 
   it.each(['context', 'compile'].flatMap(stage => ['uid', 'load', 'revision'].map(identity => [stage, identity])))
   ('fences %s completion against a changed document %s', async (stage, identity) => {
-    useDesignStore.getState().replaceDocument({ ...designForFamily('R-OSSE'), assembly: emptyAssembly(ids) });
+    const empty = emptyAssembly(ids);
+    const assembly = stage === 'context' && identity === 'revision' ? addWoofer(empty, { anchor: 'below' }, ids).assembly : empty;
+    useDesignStore.getState().replaceDocument({ ...designForFamily('R-OSSE'), assembly });
     let answer!: (response: Response) => void;
     const fetcher = vi.fn<typeof fetch>(async url => {
       if (String(url).endsWith(`/${stage}`)) return new Promise<Response>(resolve => { answer = resolve; });
@@ -96,7 +80,8 @@ describe('assembly Solve press', () => {
     }
     answer(Response.json(stage === 'context' ? { minimum_clearance_mm: 0.1, clearances: {} } : { status: 'superseded' }));
     await expect(pressed).rejects.toThrow('The design changed while it was being prepared. Press Solve again.');
-    expect(fetcher).toHaveBeenCalledTimes(stage === 'context' ? 1 : 2);
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/api/models/assembly/context',
+      ...(stage === 'compile' ? ['/api/models/assembly/compile'] : [])]);
   });
 
   it('refuses an unfinished woofer driver before checking or building anything', async () => {
