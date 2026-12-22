@@ -63,33 +63,102 @@ async function enter(label: string, value: string) {
     field.dispatchEvent(new Event('input', { bubbles: true }));
   });
 }
-// One tag per line with whitespace-only text dropped, so the snapshot has no trailing whitespace.
-const markup = (element: Element | null) => element?.outerHTML.replace(/>\s+</g, '><').replace(/></g, '>\n<');
-function snapshotWorkspace() {
-  // Only drawing + toolbar DOM. The inline form and conflict banner are siblings:
-  // assert their state explicitly below without snapshotting the whole editor.
-  expect({ svg: markup(svg()), toolbar: markup(host.querySelector('.sketch-toolbar')) }).toMatchSnapshot();
+const drawn = (selector: string) => [...svg().querySelectorAll<SVGElement>(selector)];
+/** Screen numbers to a tenth of a pixel. */
+const px = (value: string | null) => (value ?? '').replace(/-?\d+(?:\.\d+)?/g, number => String(Math.round(Number(number) * 10) / 10));
+const at = (element: Element, x: string, y: string) => px(`${element.getAttribute(x)},${element.getAttribute(y)}`);
+/** What an element's classes say about it, without the names that only style it. */
+const state = (element: Element) => [...element.classList].filter(word => !word.startsWith('sketch-') && !word.startsWith('role-')).join(' ');
+/** Everything the canvas shows: what it is, its state, and where it is drawn. */
+function drawing() {
+  expect([svg().getAttribute('role'), svg().getAttribute('tabindex')]).toEqual(['application', '0']);
+  drawn('.sketch-entity, .sketch-point, .sketch-glyph').forEach(item => expect(item.getAttribute('role')).toBe('button'));
+  // Each thing that can be picked has a wider target over the same place.
+  drawn('.sketch-entity').forEach(curve => expect(curve.previousElementSibling?.getAttribute('d')).toBe(curve.getAttribute('d')));
+  drawn('.sketch-point').forEach(point => expect(at(point.previousElementSibling!, 'cx', 'cy')).toBe(at(point, 'cx', 'cy')));
+  drawn('.sketch-glyph').forEach(mark => expect(mark.previousElementSibling?.getAttribute('data-id')).toBe(mark.getAttribute('data-id')));
+  return {
+    context: drawn('[data-context-id]').map(item => [item.querySelector('title')!.textContent,
+      [state(item), item.style.pointerEvents === 'none' ? 'not selectable' : '', item.querySelector(':scope > text')?.lastChild?.textContent ?? ''].filter(Boolean).join('; '),
+      px(item.querySelector('path:last-of-type')!.getAttribute('d'))]),
+    curves: drawn('.sketch-entity').map(curve => [curve.getAttribute('aria-label'), state(curve), px(curve.getAttribute('d'))]),
+    points: drawn('.sketch-point').map(point => [point.getAttribute('aria-label'), point.querySelector('title')!.textContent, state(point), at(point, 'cx', 'cy')]),
+    marks: drawn('.sketch-glyph').map(mark => [mark.getAttribute('aria-label'), mark.lastChild!.textContent, state(mark), at(mark, 'x', 'y')]),
+    dimensionLines: drawn('.sketch-extension-lines').map(line => px(line.getAttribute('d'))),
+  };
 }
+/** The grid is even, and one line of it runs through the origin. */
+function expectGridThroughOrigin(origin: { x: number; y: number }) {
+  for (const [axis, across] of [['x', 'y2'], ['y', 'x2']] as const) {
+    const lines = drawn('.sketch-grid line').filter(line => line.getAttribute(`${axis}1`) === line.getAttribute(`${axis}2`) && line.getAttribute(across) !== '0')
+      .map(line => Number(line.getAttribute(`${axis}1`))).sort((a, b) => a - b);
+    expect(lines.length).toBeGreaterThan(10);
+    const step = lines[1] - lines[0];
+    lines.slice(1).forEach((value, index) => expect(value - lines[index]).toBeCloseTo(step, 6));
+    expect(Math.min(...lines.map(value => Math.abs(value - origin[axis])))).toBeCloseTo(0, 4);
+  }
+}
+/** The toolbar's groups and buttons in order; `*` marks what is switched on. */
+const toolbar = () => [...host.querySelectorAll('.sketch-toolbar [role="group"], .sketch-toolbar button')].map(item => {
+  expect((item as HTMLButtonElement).disabled ?? false).toBe(false);
+  const name = item.getAttribute('aria-label') ?? item.textContent;
+  return item.tagName === 'BUTTON' ? `${name}${item.getAttribute('aria-pressed') === 'true' ? ' *' : ''}` : `[${name}]`;
+});
+
+const TOOLBAR = [
+  '[Navigate]', 'Select (Esc)', 'Pan (hold Space)',
+  '[Sketch]', 'Line (L)', '3-point arc (A)', 'Arc options', 'Dimension (D)', 'Split (S)',
+  '[Modify]', 'Fillet (G)', 'Trim (T)', 'Extend (E)',
+  '[Constraints]', 'Horizontal', 'Vertical', 'Coincident', 'Tangent', 'Fix', 'Equal', 'Parallel', 'Perpendicular', 'Midpoint', 'Point on', 'Undo', 'Redo',
+  '[View]', 'Zoom out', 'Zoom in', 'Fit (F)', 'Fit all (Shift+F)', 'Dimensions *', 'Names', 'Constraints *', 'Line styles',
+];
+const toolbarWith = (tool: string) => TOOLBAR.map(name => name === tool ? `${name} *` : name);
+
 function snapshotPublishes() {
   expect(publishes).toHaveLength(1);
   const [record] = publishes;
   expect(record.status).toBe('valid');
   expect(record.draftKey).toBe(JSON.stringify(record.authoring));
   // Retain W0's exact document and sidecar payload snapshots, projected from the
-  // single atomic host call. DOM and request-body baselines remain unchanged.
+  // single atomic host call. Request-body baselines remain unchanged.
   expect([
     { callback: 'onDraftChange', payload: record.document },
     { callback: 'onAuthoringChange', payload: { ...(record.authoring as object), document: record.document } },
   ]).toMatchSnapshot();
 }
 
-describe('W0 workspace DOM at 77c641c8', () => {
+describe('source workspace drawing', () => {
   it('HF contour', async () => {
     const document = expandedPreset('dome');
     await mount(document, { limit: { kind: 'throat', radius: 11, hard: true } });
     expect(host.querySelector('.sketch-limit > title')?.textContent).toContain('Throat');
     expect(svg().querySelector('[data-id="dome"]')).not.toBeNull();
-    snapshotWorkspace();
+    expect(drawing()).toEqual({
+      context: [
+        ['Throat r 11.00 🔒 · Set by the horn design', 'not selectable; Throat r 11.00 🔒', 'M608,254.5 l4,4 -4,4 -4,-4 Z'],
+        ['Axis (r = 0.00)', '', 'M32,360 L32,0'],
+        ['Rim plane (z = 0.00)', '', 'M0,258.5 L640,258.5'],
+      ],
+      curves: [
+        ['Select arc Dome', 'moving under', 'M32,101.5 A637.1,637.1 0 0 1 450.9,258.5'],
+        ['Select arc Surround', 'moving under', 'M450.9,258.5 A65.5,65.5 0 0 1 555.6,258.5'],
+        ['Select line Land', 'rigid under', 'M555.6,258.5 L608,258.5'],
+      ],
+      points: [
+        ['Select point Pole', 'pole: 0, 3 mm', 'under', '32,101.5'],
+        ['Select point Dome edge', 'dome.rim: 8, 0 mm', 'under', '450.9,258.5'],
+        ['Select point Surround edge', 'surround.rim: 10, 0 mm', 'under', '555.6,258.5'],
+        ['Select point Rim', 'rim: 11, 0 mm', 'determined', '608,258.5'],
+      ],
+      marks: [
+        ['Constraint pointOnLine c7', '⊙', 'ok', '40,89.5'],
+        ['Constraint pointOnLine c8', '⊙', 'ok', '616,232.5'],
+        ['Constraint pointOnLine c12', '⊙', 'ok', '616,218.5'],
+      ],
+      dimensionLines: [],
+    });
+    expectGridThroughOrigin({ x: 32, y: 258.545454 });
+    expect(toolbar()).toEqual(toolbarWith('Select (Esc)'));
   });
   it('woofer with aperture context', async () => {
     const document = expandedPreset('cone');
@@ -98,7 +167,41 @@ describe('W0 workspace DOM at 77c641c8', () => {
     await mount(document, { context, limit: { kind: 'aperture', radius: 14 } });
     expect(svg().textContent).toContain('Aperture');
     expect(svg().textContent).toContain('Enclosure back');
-    snapshotWorkspace();
+    const hatch = svg().querySelector('.role-keepout path')!.getAttribute('fill')!.match(/^url\(#(.+)\)$/)![1];
+    expect(svg().querySelector(`pattern[id="${hatch}"] line`)).not.toBeNull();
+    expect(drawing()).toEqual({
+      context: [
+        ['Aperture r 14.00 · Double-click to edit limit', 'Aperture r 14.00', 'M608,114.3 l4,4 -4,4 -4,-4 Z'],
+        ['Front baffle (z = 0.00)', '', 'M32,118.3 L566.9,118.3'],
+        ['Front baffle (z = 0.00)', '', 'M608,118.3 L4146.3,118.3'],
+        ['Enclosure back', '', 'M32,3409.7 L6203.4,3409.7'],
+        ['Enclosure side (nearest, +x) 100.00 mm', 'near', 'M4146.3,3409.7 L4146.3,118.3'],
+        ['Enclosure side (farthest, −y) 150.00 mm', 'far; not selectable', 'M6203.4,3409.7 L6203.4,118.3'],
+        ['Minimum clearance 0.10 mm', 'not selectable', 'M32,3409.7 L6203.4,3409.7 L6203.4,3405.6 L32,3405.6 L32,3409.7'],
+        ['Mounting collar', 'not selectable', 'M566.9,118.3 L608,118.3'],
+        ['Axis (r = 0.00)', '', 'M32,360 L32,0'],
+      ],
+      curves: [
+        ['Select arc Dust cap', 'moving under', 'M32,200.6 A133.7,133.7 0 0 1 155.4,282.9'],
+        ['Select line Cone', 'moving under', 'M155.4,282.9 L443.4,118.3'],
+        ['Select arc Surround', 'moving under', 'M443.4,118.3 A46.6,46.6 0 0 1 525.7,118.3'],
+        ['Select line Land', 'rigid under', 'M525.7,118.3 L566.9,118.3'],
+      ],
+      points: [
+        ['Select point Pole', 'pole: 0, -2 mm', 'under', '32,200.6'],
+        ['Select point Dust-cap edge', 'cap.rim: 3, -4 mm', 'under', '155.4,282.9'],
+        ['Select point Cone edge', 'cone.rim: 10, 0 mm', 'under', '443.4,118.3'],
+        ['Select point Surround edge', 'surround.rim: 12, 0 mm', 'under', '525.7,118.3'],
+        ['Select point Rim', 'rim: 13, 0 mm', 'under', '566.9,118.3'],
+      ],
+      marks: [
+        ['Constraint pointOnLine c7', '⊙', 'ok', '40,188.6'],
+        ['Constraint pointOnLine c8', '⊙', 'ok', '574.9,92.3'],
+      ],
+      dimensionLines: [],
+    });
+    expectGridThroughOrigin({ x: 32, y: 118.285714 });
+    expect(toolbar()).toEqual(toolbarWith('Select (Esc)'));
   });
   it('conflict state', async () => {
     const state = seed(INITIAL_SOURCE);
@@ -110,14 +213,67 @@ describe('W0 workspace DOM at 77c641c8', () => {
     await settle();
     expect(host.querySelector('.sketch-conflict-banner')?.textContent).toContain('The new throat conflicts with:');
     expect(host.querySelector('.sketch-conflict-banner')?.textContent).toContain('Typed radius');
-    snapshotWorkspace();
+    expect(drawing()).toEqual({
+      context: [
+        ['Throat r 8.00 🔒 · Set by the horn design', 'selected; not selectable; Throat r 8.00 🔒', 'M486,189.4 l4,4 -4,4 -4,-4 Z'],
+        ['Axis (r = 0.00)', 'selected; Axis (r = 0.00)', 'M80,360 L80,0'],
+        ['Rim plane (z = 0.00)', '', 'M0,193.4 L640,193.4'],
+      ],
+      curves: [
+        ['Select line Piston', 'moving conflicting selected', 'M80,193.4 L486,193.4'],
+      ],
+      points: [
+        ['Select point Pole', 'pole: 0, 0 mm', 'conflicting selected', '80,193.4'],
+        ['Select point Rim', 'rim: 8, 0 mm', 'conflicting selected', '486,193.4'],
+      ],
+      marks: [
+        ['Constraint pointOnLine c5 implied', '⊙', 'redundant conflicting problem', '88,181.4'],
+        ['Constraint pointOnLine c6', '⊙', 'ok', '494,167.4'],
+        ['Dimension distanceX radius Typed radius 8.00 mm implied', '8.00 mm', 'redundant conflicting problem', '283,213.4'],
+        ['Constraint pointOnLine c10 implied', '⊙', 'redundant conflicting problem', '494,181.4'],
+      ],
+      dimensionLines: [
+        'M80,193.4 L80,225.4 M486,193.4 L486,225.4 M80,219.4 L486,219.4',
+      ],
+    });
+    expectGridThroughOrigin({ x: 80, y: 193.375 });
+    expect(toolbar()).toEqual(toolbarWith('Select (Esc)'));
   });
   it('dimension editing with the value box open', async () => {
     await mount();
     await placeDimension();
     expect(host.querySelector<HTMLInputElement>('[aria-label="Dimension value"]')?.value).toBe('8');
     expect(host.querySelector('[aria-label="Edit dimension"]')).not.toBeNull();
-    snapshotWorkspace();
+    expect(drawing()).toEqual({
+      context: [
+        ['Aperture r 14.00 · Double-click to edit limit', 'Aperture r 14.00', 'M608,196.6 l4,4 -4,4 -4,-4 Z'],
+        ['Front baffle (z = 0.00)', '', 'M32,200.6 L361.1,200.6'],
+        ['Front baffle (z = 0.00)', '', 'M608,200.6 L937.1,200.6'],
+        ['Enclosure back', '', 'M32,694.3 L1142.9,694.3'],
+        ['Enclosure side (nearest, +x) 22.00 mm', 'near', 'M937.1,694.3 L937.1,200.6'],
+        ['Enclosure side (farthest, −y) 27.00 mm', 'far; not selectable', 'M1142.9,694.3 L1142.9,200.6'],
+        ['Minimum clearance 0.10 mm', 'not selectable', 'M32,694.3 L1142.9,694.3 L1142.9,690.2 L32,690.2 L32,694.3'],
+        ['Mounting collar', 'not selectable', 'M361.1,200.6 L608,200.6'],
+        ['Axis (r = 0.00)', '', 'M32,360 L32,0'],
+      ],
+      curves: [
+        ['Select line Piston', 'moving under', 'M32,200.6 L361.1,200.6'],
+      ],
+      points: [
+        ['Select point Pole', 'pole: 0, 0 mm', 'under', '32,200.6'],
+        ['Select point Rim', 'rim: 8, 0 mm', 'determined', '361.1,200.6'],
+      ],
+      marks: [
+        ['Constraint pointOnLine c5', '⊙', 'ok', '40,188.6'],
+        ['Constraint pointOnLine c6', '⊙', 'ok', '369.1,174.6'],
+        ['Dimension distanceX c10 Horizontal distance 8.00 mm', '8.00 mm', 'ok', '196.6,144.6'],
+      ],
+      dimensionLines: [
+        'M32,200.6 L32,144.6 M361.1,200.6 L361.1,144.6 M32,150.6 L361.1,150.6',
+      ],
+    });
+    expectGridThroughOrigin({ x: 32, y: 200.571428 });
+    expect(toolbar()).toEqual(toolbarWith('Dimension (D)'));
   });
 });
 
