@@ -177,14 +177,6 @@ describe('solver session with real slvs', () => {
       expect(factory).toHaveBeenCalledTimes(2); expect(session.sketch).toBe(sketch);
     } finally { for (const trap of traps) trap.mockRestore(); session.destroy(); }
   });
-  it('reports wall-clock solves over 250ms without adding a worker', async () => {
-    const session = await createSession(lineSketch(), { references: [] }), original = capture.slvs!.solveSketch.bind(capture.slvs);
-    let now = 0;
-    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
-    const solve = vi.spyOn(capture.slvs!, 'solveSketch').mockImplementation((...args) => { const r = original(...args); now += 251; return r; });
-    try { await session.solveFull(); expect(session.stats.slowSolves).toBe(1); expect(session.stats.maxSolveMs).toBeGreaterThanOrEqual(251); }
-    finally { solve.mockRestore(); clock.mockRestore(); session.destroy(); }
-  });
   it('rejects malformed lifecycle calls', async () => {
     const session = await createSession(lineSketch(), { references: [] });
     await expect(session.dragTo({ pointId: 'a', x: 0, y: 0 })).rejects.toThrow('beginDrag');

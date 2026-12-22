@@ -19,7 +19,7 @@ export interface Diagnosis extends SolveResult {
   sketch: Sketch; constraintStates: Record<string, 'ok' | 'redundant' | 'conflicting'>;
   pointDetermined: Record<string, boolean> | undefined;
 }
-export interface SessionStats { solves: number; slowSolves: number; maxSolveMs: number; recoveries: number }
+export interface SessionStats { solves: number; recoveries: number }
 export type SolverFactory = () => Promise<SketchSolver>;
 /** dragTolerance: projected cursor error (mm) accepted on interactive drag frames. */
 export interface SessionOptions { solverFactory?: SolverFactory; references: Reference[]; dragTolerance?: number }
@@ -29,7 +29,7 @@ export type ConstraintAttempt = { ok: true; sketch: Sketch; id: string; diagnosi
 type DimensionResult = { ok: boolean; sketch: Sketch; reason?: string };
 type Pending<T, R> = { value: T; waiting: { resolve: (result: R) => void; reject: (error: unknown) => void }[] };
 export class SketchSession {
-  readonly stats: SessionStats = { solves: 0, slowSolves: 0, maxSolveMs: 0, recoveries: 0 };
+  readonly stats: SessionStats = { solves: 0, recoveries: 0 };
   private dragIds?: string[];
   private destroyed = false;
   private lastTargets?: DragTarget[];
@@ -53,7 +53,6 @@ export class SketchSession {
   private async call<T>(operation: () => T, resumeDrag = true, measure = true): Promise<T> {
     this.alive();
     for (let attempt = 0; ; attempt++) {
-      const start = performance.now();
       try { return operation(); }
       catch (e) {
         if (attempt || !(e instanceof WebAssembly.RuntimeError || e instanceof RangeError || e instanceof Error && /retired/i.test(e.message))) throw e;
@@ -61,11 +60,7 @@ export class SketchSession {
         this.solver = await this.factory(); this.stats.recoveries++; this.load();
         if (resumeDrag && this.dragIds) this.solver.beginDrag(this.dragIds);
       } finally {
-        const ms = performance.now() - start;
-        if (measure) {
-          this.stats.solves++; this.stats.maxSolveMs = Math.max(this.stats.maxSolveMs, ms);
-          if (ms > 250) this.stats.slowSolves++;
-        }
+        if (measure) this.stats.solves++;
       }
     }
   }
