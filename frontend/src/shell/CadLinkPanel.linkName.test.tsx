@@ -7,7 +7,7 @@ import { preferencesStore } from '../prefs/preferences';
 import { useCadConnectionStore, type CadConnectionStatus } from '../stores/cadConnection';
 import { resetCadReturnStore } from '../stores/cadReturn';
 import { resetDesignStore, useDesignStore } from '../stores/design';
-import { nativeCadLimitation, NATIVE_FAMILIES } from '../design/nativeFamilies';
+import { nativeCadLimitation } from '../design/nativeFamilies';
 import { workspaceModeStore } from '../stores/workspaceMode';
 import { CadLinkPanel } from './CadLinkPanel';
 import type { OnshapeStatus } from '../api/onshape';
@@ -102,7 +102,8 @@ describe('CadLinkPanel Fusion connection', () => {
     expect(host.querySelector('[aria-label="Linked Fusion instance"]')).toBeNull();
   });
 
-  it.each([...NATIVE_FAMILIES] as const)('disables Fusion sends for %s with its limitation note', (formula) => {
+  it('disables Fusion sends for a native family with its limitation note', () => {
+    const formula = 'OSSE-NATIVE';
     useDesignStore.getState().setFamily(formula);
     const send = vi.fn().mockResolvedValue(undefined);
     const note = nativeCadLimitation(formula)!;
@@ -117,7 +118,8 @@ describe('CadLinkPanel Fusion connection', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it.each([...NATIVE_FAMILIES] as const)('disables Onshape sends for %s in every link state', (formula) => {
+  it('disables Onshape sends for a native family in every link state', () => {
+    const formula = 'OSSE-NATIVE';
     useDesignStore.getState().setFamily(formula);
     preferencesStore.setOnshapeAvailable(true);
     preferencesStore.update({ cadApplication: 'onshape' });

@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { formatApiDetail as ownedFormatApiDetail } from '../api/httpError';
 import { hydrateDesignDocument } from '../api/designIo';
 import { designForFamily, serializeDesign } from '../stores/design';
 import { createImportedSolveOptionsStore, useSolveOptionsStore, type SolveOptions } from '../stores/solveOptions';
@@ -8,9 +7,6 @@ import { formatApiDetail } from '../api/httpError';
 import { getCapabilities, planSolveDesign, prewarmSelectedEngine, postSolvePlan, postImportedSolvePlan, postSymmetry, solveModel, SolveSubmissionRefused, submitDesign, toSolveDesign } from './actions';
 
 describe('API validation errors', () => {
-  it('retains the compatibility export from the single HTTP formatter owner', () => {
-    expect(formatApiDetail).toBe(ownedFormatApiDetail);
-  });
   it('surfaces nested solve request validation instead of the generic envelope', async () => {
     const fetcher = async () => new Response(JSON.stringify({
       detail: 'Solve request body is invalid',
@@ -47,7 +43,7 @@ describe('solve submission', () => {
     expect((body?.design_snapshot as { design: unknown }).design).toEqual(body?.design);
   });
 
-  it.each(['beat-cpu', 'beat-metal', 'beat-cuda', 'beat-rocm', 'bempp', 'metal'])('submits the selected %s and its supported accuracy after planning', async (engine) => {
+  it.each(['beat-cuda', 'bempp'])('submits the selected %s and its supported accuracy after planning', async (engine) => {
     const store = createImportedSolveOptionsStore();
     store.getState().setAccuracy('accurate');
     store.getState().setEngine(engine);

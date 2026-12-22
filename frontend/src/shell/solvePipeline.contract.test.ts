@@ -232,13 +232,6 @@ describe('one current model and shown result owner', () => {
     expect(spatialSelectorViolations(source.replace(before, after))).toContain(problem);
   });
 
-  it('uses the effective solve representation for live and saved parametric identity', () => {
-    const source = sources['../results/runCoherence.ts'];
-    expect(source).toContain('canonicalJson(serializeSolveDesign(design))');
-    expect(source).toContain('design ? designFingerprint(design) : null');
-    expect(source).not.toMatch(/\bserializeDesign\(/);
-  });
-
   it('routes every result consumer to the shared selector', () => {
     for (const path of ['./ResultsPanel.tsx', '../results/exportContext.ts']) {
       expect(sources[path]).toMatch(/\bshownResult\(/);

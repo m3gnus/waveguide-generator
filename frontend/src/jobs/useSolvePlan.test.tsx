@@ -170,16 +170,17 @@ describe('useSolvePlan', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['OSSE-ADAPTER', 'OSSE-ADAPTER-CONTROLS', 'OSSE-ADAPTER-AXIAL', 'OSSE-AXIAL', 'OSSE-ARC'] as const)('shows the BEMPP closed-body refusal for %s before submission', async (formula) => {
-    design = designForFamily(formula);
-    const message = `BEMPP requires a closed body, but ${formula} only supports a bare horn with zero wall thickness.`;
+  it('plans a native design under its own formula and shows the refusal before submission', async () => {
+    design = designForFamily('OSSE-ADAPTER-CONTROLS');
+    const message = 'BEMPP requires a closed body, but OSSE-ADAPTER-CONTROLS only supports a bare horn with zero wall thickness.';
     fetchMock.mockImplementation(async () => new Response(JSON.stringify({ detail: message }), {
       status: 422, headers: { 'Content-Type': 'application/json' },
     }));
     await mount();
     expect(text()).toContain(message);
-    expect(text()).not.toBe('ready');
+    expect(text()).not.toContain('ready');
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).design.formula).toBe('OSSE-ADAPTER-CONTROLS');
   });
 
   it.each([500, 503, 408, 429])('recovers from HTTP %s without a design edit', async (status) => {

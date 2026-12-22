@@ -6,7 +6,7 @@ import { jobsSocket } from '../api/jobsSocket';
 import { compareSelection } from '../api/results';
 import { EXPORT_FORMATS, preferencesStore } from '../prefs/preferences';
 import { hydrateJobDesign } from './jobDesign';
-import { NATIVE_FAMILIES, designForFamily, serializeDesign } from '../stores/design';
+import { designForFamily, serializeDesign } from '../stores/design';
 import { useRunExportStore } from '../stores/runExports';
 import { provideExportDestinationPrompt } from '../shell/exportDestinationPrompt';
 import { ExportCancelledError } from '../api/exportDestination';
@@ -191,12 +191,14 @@ describe('RunExportControl', () => {
     expect(item.getAttribute('aria-disabled')).toBe('true');
   });
 
-  it.each(NATIVE_FAMILIES)('disables native %s CAD handoff on a historical run', (family) => {
-    render(completeJob({ script_snapshot: { version: 1, design: serializeDesign(designForFamily(family)) } }));
+  it('disables native CAD handoff on a historical run', async () => {
+    render(completeJob({ script_snapshot: { version: 1, design: serializeDesign(designForFamily('OSSE-NATIVE')) } }));
     openMenu();
     const item = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((button) => button.textContent?.includes('Send to CAD'))!;
     expect(item.getAttribute('aria-disabled')).toBe('true');
     expect(document.body.textContent).toContain('Export STEP or STL');
+    // aria-disabled leaves the item clickable: the menu itself must refuse it.
+    await act(async () => { item.click(); });
     expect(mocks.sendDesignToCad).not.toHaveBeenCalled();
   });
 

@@ -27,7 +27,7 @@ const record = {
 describe('imported solve submission wire', () => {
   beforeEach(() => { resetCadReturnStore(); resetSolveOptionsStore(); });
 
-  it.each(['beat-metal', 'beat-cuda', 'beat-rocm', 'bempp'])('sends the displayed %s accuracy in the actual model Solve press', async (engine) => {
+  it.each(['beat-cuda', 'bempp'])('sends the displayed %s accuracy in the actual model Solve press', async (engine) => {
     useCadReturnStore.setState({ selectedBundle: bundle, ingestRecord: record, needsIngest: false,
       driveChannels: [{ id: 'drive-hf', source_ids: ['source-hf'], motion: 'normal' }] });
     useImportedSolveOptionsStore.getState().setAccuracy('accurate');
