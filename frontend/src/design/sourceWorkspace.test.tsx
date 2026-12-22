@@ -112,6 +112,12 @@ const TOOLBAR = [
   '[Constraints]', 'Horizontal', 'Vertical', 'Coincident', 'Tangent', 'Fix', 'Equal', 'Parallel', 'Perpendicular', 'Midpoint', 'Point on', 'Undo', 'Redo',
   '[View]', 'Zoom out', 'Zoom in', 'Fit (F)', 'Fit all (Shift+F)', 'Dimensions *', 'Names', 'Constraints *', 'Line styles',
 ];
+/** What the toolbar's buttons show on hover, with the shortcut of those that have one. */
+const TOOLTIPS = [
+  'Select (Esc)', 'Pan (hold Space)', 'Line (L)', '3-point arc (A)', 'Dimension (D)', 'Split (S)', 'Fillet (G)', 'Trim (T)', 'Extend (E)',
+  'Horizontal (H)', 'Vertical (V)', 'Coincident', 'Tangent', 'Fix', 'Equal', 'Parallel (P)', 'Perpendicular (N)', 'Midpoint (M)', 'Point on',
+  'Zoom out (−)', 'Zoom in (+)', 'Fit (F)', 'Fit all (Shift+F)', 'Line styles',
+];
 const toolbarWith = (tool: string) => TOOLBAR.map(name => name === tool ? `${name} *` : name);
 
 function snapshotPublishes() {
@@ -158,6 +164,7 @@ describe('source workspace drawing', () => {
       dimensionLines: [],
     });
     expectGridThroughOrigin({ x: 32, y: 258.545454 });
+    expect([...host.querySelectorAll('.sketch-toolbar button[title]')].map(button => button.getAttribute('title'))).toEqual(TOOLTIPS);
     expect(toolbar()).toEqual(toolbarWith('Select (Esc)'));
   });
   it('woofer with aperture context', async () => {
