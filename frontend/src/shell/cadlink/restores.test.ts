@@ -90,27 +90,45 @@ describe('job and last-model restores without the coordinator', () => {
     expect(workspaceModeStore.getSnapshot().mode).toBe('cad');
   });
 
-  it.each(['success', 'error'] as const)('never lets a delayed archived ingest %s overtake a newer pick', async (outcome) => {
-    const pending = deferred<Response>(); const status = vi.fn();
-    const first = restoreCadJobModel(job(), { reportStatus: status }, (() => pending.promise) as typeof fetch);
+  // Each read of the archive held in turn; the control shows the same reads do open the model.
+  it.each([
+    ['workspace', 'success'], ['workspace', 'error'], ['ingest', 'success'], ['ingest', 'error'],
+  ] as const)('never lets a delayed archived %s %s overtake a newer pick', async (held, outcome) => {
+    const pending = deferred<void>(); const requested = deferred<void>(); const status = vi.fn();
+    const fetcher = (async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/viewport-mesh')) return new Response(mesh);
+      if (isWorkspace(input) === (held === 'workspace')) {
+        requested.resolve(); await pending.promise;
+        if (outcome === 'error') return json({ detail: 'missing archived ingest' }, 404);
+      }
+      return isWorkspace(input) ? json(workspaceFor()) : json(record);
+    }) as typeof fetch;
+    const first = restoreCadJobModel(job(), { reportStatus: status }, fetcher);
+    await requested.promise;
     useCadReturnStore.getState().selectBundle(bundle);
     useCadReturnStore.getState().setDriveVoltage(5);
     const state = useCadReturnStore.getState(); const calls = status.mock.calls.length;
-    pending.resolve(outcome === 'success' ? json(record) : json({ detail: 'missing archived ingest' }, 404));
+    pending.resolve();
     expect(await first).toBe(false);
     expect(useCadReturnStore.getState()).toBe(state);
     expect(status).toHaveBeenCalledTimes(calls);
     expect(importedMeshStore.getSnapshot().cad).toBeNull();
+    // Released and unopposed, the same reads open the model.
+    expect(await restoreCadJobModel(job(), { reportStatus: status }, fetcher)).toBe(outcome === 'success');
+    expect(importedMeshStore.getSnapshot().cad?.ingestId).toBe(outcome === 'success' ? record.ingest_id : undefined);
   });
 
   it('keeps the newest overlapping archived run', async () => {
-    const pending = deferred<Response>();
-    const first = restoreCadJobModel(job(), {}, (() => pending.promise) as typeof fetch);
+    const pending = deferred<void>();
+    const first = restoreCadJobModel(job(), {}, (async (input: RequestInfo | URL) => {
+      await pending.promise;
+      return archiveFetcher(input);
+    }) as typeof fetch);
     const nextRecord = { ...record, ingest_id: 'wgi_next' };
     expect(await restoreCadJobModel(job('wgi_next'), {}, (async (input: RequestInfo | URL) =>
       String(input).endsWith('/viewport-mesh') ? new Response(mesh) : isWorkspace(input)
         ? json(workspaceFor('wgi_next')) : json(nextRecord)) as typeof fetch)).toBe(true);
-    pending.resolve(json(record)); expect(await first).toBe(false);
+    pending.resolve(); expect(await first).toBe(false);
     expect(useCadReturnStore.getState().ingestRecord?.ingest_id).toBe('wgi_next');
     expect(importedMeshStore.getSnapshot().cad?.ingestId).toBe('wgi_next');
   });

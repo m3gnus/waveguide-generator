@@ -4,7 +4,7 @@ import { compareSelection } from '../../api/results';
 import { acknowledgeCadSolve, cadSolveClaim, rememberCadSolve } from '../../jobs/cadSolve';
 import { currentModel, currentModelStatus, runVerdict } from '../../model/currentModel';
 import { resetCadReturnStore, useCadReturnStore } from '../../stores/cadReturn';
-import { resetDesignStore, useDesignStore } from '../../stores/design';
+import { designForFamily, resetDesignStore, useDesignStore } from '../../stores/design';
 import { resetDocumentStore } from '../../stores/document';
 import { resetSolveOptionsStore, useSolveOptionsStore } from '../../stores/solveOptions';
 import { importedMeshStore } from '../../viewport/importedMeshStore';
@@ -42,6 +42,15 @@ function fixture(fetcher: typeof fetch = vi.fn(async input => json(String(input)
     setActive: (value: boolean) => { active = value; },
     send: (at: number) => { sendAt = at; } };
 }
+/** A run's reads with only its workspace held back: once released, the model can be shown. */
+const heldWorkspace = () => {
+  const { promise, resolve } = deferred<void>();
+  return { release: resolve, fetcher: vi.fn(async (input: RequestInfo | URL) => {
+    if (!String(input).endsWith('/workspace')) return json(record);
+    await promise;
+    return json(workspaceFor());
+  }) };
+};
 beforeEach(() => {
   localStorage.clear(); sessionStorage.clear(); resetDesignStore(); resetDocumentStore(); resetCadReturnStore();
   resetSolveOptionsStore(); resetWorkspaceNavigationForTests(); resetSolveAttentionForTests(); compareSelection.clear();
@@ -254,9 +263,19 @@ it('preserves navigation made while Fusion preparation was pending', async () =>
   await f.observe([run]); expect(f.fetcher).not.toHaveBeenCalled();
 });
 
-it.each(['navigation', 'selection', 'edit', 'voltage', 'sweep', 'options', 'design', 'newer-send', 'dispose', 'removed'] as const)(
+it('paints the model once its held reads are released and nothing changed', async () => {
+  const held = heldWorkspace(); const f = fixture(held.fetcher);
+  const run = external(); const pending = f.observe([run]);
+  expect(f.display.showIngestedMesh).not.toHaveBeenCalled();
+  held.release(); await pending;
+  expect(f.display.showIngestedMesh).toHaveBeenCalledOnce();
+  expect(importedMeshStore.getSnapshot().cad?.ingestId).toBe(record.ingest_id);
+  expect(compareSelection.getSnapshot().awaiting).toBe(run.id);
+});
+
+it.each(['navigation', 'selection', 'edit', 'voltage', 'sweep', 'options', 'design', 'document', 'inactive', 'newer-send', 'dispose', 'removed'] as const)(
   'does not paint an obsolete model after %s while its ingestion is loading', async (change) => {
-    const response = deferred<Response>(); const f = fixture(vi.fn(() => response.promise));
+    const held = heldWorkspace(); const f = fixture(held.fetcher);
     const run = external(); const pending = f.observe([run]);
     if (change === 'navigation') noteExplicitNavigation();
     if (change === 'selection') useCadReturnStore.getState().selectBundle(bundle);
@@ -265,10 +284,12 @@ it.each(['navigation', 'selection', 'edit', 'voltage', 'sweep', 'options', 'desi
     if (change === 'sweep') useCadReturnStore.getState().setSweep({ frequencyCount: 19 });
     if (change === 'options') useSolveOptionsStore.getState().setVerbose(true);
     if (change === 'design') useDesignStore.getState().updateValue('length', 234);
+    if (change === 'document') useDesignStore.getState().replaceDocument(designForFamily('OSSE'));
+    if (change === 'inactive') f.setActive(false);
     if (change === 'newer-send') f.send(NOW);
     if (change === 'dispose') f.dispose();
     if (change === 'removed') await f.observe([]);
-    response.resolve(json(record)); await pending;
+    held.release(); await pending;
     expect(f.display.showIngestedMesh).not.toHaveBeenCalled();
     expect(compareSelection.getSnapshot().awaiting).toBeNull();
     if (change === 'voltage') expect(useCadReturnStore.getState().driveVoltageV).toBe(7);
@@ -287,13 +308,13 @@ it('keeps parametric work and undo history while following an external solve', a
 });
 
 it.each(['parametric', 'WG-owned CAD'] as const)('a newer %s solve cancels an in-flight Fusion model load', async (kind) => {
-  const response = deferred<Response>(); const f = fixture(vi.fn(() => response.promise));
+  const held = heldWorkspace(); const f = fixture(held.fetcher);
   const old = external(); const pending = f.observe([old]);
   const newer = external('newer', NOW);
   if (kind === 'parametric') { newer.cad_state = null; newer.config_summary.geometry_type = 'parametric'; }
   else rememberCadSolve(newer.id, 'WG design', 'newer-ingest');
   await f.observe([newer, old]);
-  response.resolve(json(record)); await pending;
+  held.release(); await pending;
   expect(f.display.showIngestedMesh).not.toHaveBeenCalled();
   expect(compareSelection.getSnapshot().awaiting).toBeNull();
 });
@@ -392,14 +413,13 @@ it.each(['running', 'complete'] as const)('owns the first already-bound %s snaps
 });
 
 it('keeps a user model pick made after binding when run #2 completes', async () => {
-  const response = deferred<Response>();
-  const f = fixture(vi.fn(() => response.promise));
+  const held = heldWorkspace(); const f = fixture(held.fetcher);
   const first = { ...external('first'), status: 'complete' as const, run_number: 1 };
   const second = { ...external('second', NOW), cad_intent: null, run_number: 2 };
   const opening = f.observe([second, first]);
   const picked = { ...bundle, bundlePath: 'wgreturn/picked.wgreturn', returnId: 'wgr_picked' };
   useCadReturnStore.getState().selectBundle(picked);
-  response.resolve(json(workspaceFor())); await opening;
+  held.release(); await opening;
   await f.observe([{ ...second, status: 'complete', has_results: true }, first]);
   expect(useCadReturnStore.getState().selectedBundle).toBe(picked);
   expect(f.display.showIngestedMesh).not.toHaveBeenCalled();
@@ -487,9 +507,18 @@ it.each(['preparing', 'held', 'complete'] as const)('shows an older explicit %s 
   else expect(currentModel().ingestId).toBe(record.ingest_id);
 });
 
+it('shows an explicit result once its held reads are released and nothing changed', async () => {
+  const held = heldWorkspace(); const f = fixture(held.fetcher);
+  const run = { ...external('old', NOW - 86400_000), status: 'complete' as const, has_results: true };
+  await f.observe([run]);
+  const pending = f.showRequest({ operationId: 'old', jobId: 'old' });
+  held.release(); await pending;
+  expect(f.display.showIngestedMesh).toHaveBeenCalledOnce();
+  expect(compareSelection.getSnapshot().primary).toBe('old');
+});
+
 it.each(['navigation', 'edit', 'choice', 'dispose'] as const)('keeps a later %s while an explicit result is loading', async (change) => {
-  const reply = deferred<Response>();
-  const f = fixture(vi.fn(() => reply.promise));
+  const held = heldWorkspace(); const f = fixture(held.fetcher);
   const run = { ...external('old', NOW - 86400_000), status: 'complete' as const, has_results: true };
   await f.observe([run]);
   const pending = f.showRequest({ operationId: 'old', jobId: 'old' });
@@ -498,7 +527,7 @@ it.each(['navigation', 'edit', 'choice', 'dispose'] as const)('keeps a later %s 
   if (change === 'choice') useCadReturnStore.getState().selectBundle({ ...bundle, bundlePath: 'wgreturn/other.wgreturn' });
   if (change === 'dispose') f.dispose();
   compareSelection.setPrimary('person-choice');
-  reply.resolve(json(workspaceFor()));
+  held.release();
   await pending;
   expect(f.display.showIngestedMesh).not.toHaveBeenCalled();
   expect(compareSelection.getSnapshot().primary).toBe('person-choice');
@@ -554,13 +583,12 @@ it('uses the server-named retry job even when its parent remains in the current 
 });
 
 it('keeps a newer Send while an explicit history model is loading', async () => {
-  const reply = deferred<Response>();
-  const f = fixture(vi.fn(() => reply.promise));
+  const held = heldWorkspace(); const f = fixture(held.fetcher);
   const run = { ...external('old', NOW - 86400_000), status: 'complete' as const, has_results: true };
   await f.observe([run]);
   const pending = f.showRequest({ operationId: 'old', jobId: 'old' });
   f.send(NOW + 1);
-  reply.resolve(json(workspaceFor()));
+  held.release();
   await pending;
   expect(f.display.showIngestedMesh).not.toHaveBeenCalled();
 });
