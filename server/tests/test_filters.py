@@ -7,9 +7,14 @@ the alignment or the level match drifted.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+from typing import get_args
+
 import numpy as np
 import pytest
 
+from server import solve_request
 from server.solver import filters
 
 
@@ -51,11 +56,13 @@ def _db_at_fc(values: np.ndarray) -> float:
     return 20.0 * np.log10(max(abs(_at_fc(values)), 1.0e-30))
 
 
-def test_the_registry_states_the_offered_orders() -> None:
-    assert filters.FAMILY_ORDERS["lr"] == (2, 4, 6, 8)
-    assert filters.FAMILY_ORDERS["butterworth"] == (1, 2, 3, 4, 5, 6, 7, 8)
-    assert filters.FAMILY_ORDERS["bessel"] == (2, 3, 4)
-    assert filters.FAMILY_ORDERS["linear_phase"] == (2, 4, 8)
+def test_the_solver_and_the_wire_offer_the_shared_families_and_orders() -> None:
+    # crossoverSpec.test.ts holds the interface's table to the same file.
+    fixture = Path(__file__).parent / "fixtures" / "crossover-families.json"
+    offered = {family: tuple(orders) for family, orders in json.loads(fixture.read_text(encoding="utf-8")).items()}
+    assert filters.FAMILY_ORDERS == offered
+    assert solve_request._FILTER_FAMILY_ORDERS == offered
+    assert set(get_args(solve_request.FilterFamily)) == set(offered)
 
 
 @pytest.mark.parametrize(

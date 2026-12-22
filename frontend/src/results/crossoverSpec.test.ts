@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import serverFamilies from '../../../server/tests/fixtures/crossover-families.json';
 import {
   driverXoMinNote,
   expandLegacy,
+  FILTER_FAMILIES,
   FILTER_FAMILY_ORDERS,
   fromResult,
   isSimple,
@@ -28,13 +30,10 @@ import {
 const MEMBERS = ['lf', 'mf', 'hf'];
 
 describe('the family and order table', () => {
-  it('matches server/solver/filters.py FAMILY_ORDERS', () => {
-    expect(FILTER_FAMILY_ORDERS).toEqual({
-      lr: [2, 4, 6, 8],
-      butterworth: [1, 2, 3, 4, 5, 6, 7, 8],
-      bessel: [2, 3, 4],
-      linear_phase: [2, 4, 8],
-    });
+  it('offers the families and orders the server offers', () => {
+    // server/tests/test_filters.py holds both server tables to the same file.
+    expect(FILTER_FAMILY_ORDERS).toEqual(serverFamilies);
+    expect([...FILTER_FAMILIES].sort()).toEqual(Object.keys(serverFamilies).sort());
   });
 
   it('states a slope as 6 dB per octave per order', () => {
