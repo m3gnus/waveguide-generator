@@ -115,7 +115,7 @@ def test_a_transient_read_error_cannot_wipe_existing_namespaces(
     monkeypatch.setattr(Path, "read_text", fail_first_read)
     store = SettingsStore(tmp_path, settings_path=path)
 
-    with pytest.raises(SettingsError, match="Could not read settings"):
+    with pytest.raises(SettingsError, match="could not read its settings file"):
         store.put("theme", "dark")
     assert json.loads(real_read_text(path, encoding="utf-8")) == original
 
@@ -411,7 +411,9 @@ def test_a_change_to_settings_that_cannot_be_read_is_refused_and_changes_nothing
         patched.setattr(Path, "read_text", unreadable)
         refused = send()
     assert refused.status_code == 400
-    assert "Could not read settings file" in refused.json()["detail"]
+    detail = refused.json()["detail"]
+    assert "could not read its settings file, ui_settings.json" in detail and "try again" in detail
+    assert str(tmp_path) not in detail and "transient failure" not in detail
     assert store.settings_path.read_bytes() == original
     assert send().status_code == 200
 
@@ -529,7 +531,7 @@ def test_migration_write_error_reports_write_failure_and_retries_without_losing_
     monkeypatch.setattr(settings_store, "_write_json_atomic", fail_write)
     store = store_for(tmp_path)
     for _ in range(2):
-        with pytest.raises(SettingsError, match="Could not write settings file.*migration disk failure"):
+        with pytest.raises(SettingsError, match="could not save its settings file.*disk has space"):
             store.put("designDraft", "new")
         assert json.loads(path.read_text()) == original
     monkeypatch.setattr(settings_store, "_write_json_atomic", real_write)
