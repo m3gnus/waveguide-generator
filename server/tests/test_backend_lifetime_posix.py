@@ -209,7 +209,7 @@ def test_foreign_pid_and_second_websocket_both_keep_the_backend(backend):
             consumed()
             time.sleep(0.5)
             assert process.poll() is None
-    time.sleep(3 + 2 * POLL_S + 1)  # Three seconds of quiet, two looks, and a margin.
+    time.sleep(3 + 2 * POLL_S + 4)  # Three seconds of quiet, two looks, and time to exit.
     assert process.poll() is None
 
 

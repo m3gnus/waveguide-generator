@@ -78,10 +78,10 @@ def test_viewport_shares_flush_admission(enclosure_design, lod, margin, refused)
 
 # Below 0.1 mm the baffle is flush, whatever the exact margin; from 0.1 mm it is
 # an ordinary one. Symmetry decides which sides are real, so both kinds are built
-# for every symmetry, and a margin between them once. The whole and the quarter
-# flush box keep the design's own element sizes; the others use coarse ones,
-# which change neither the box nor the rim sampling an enclosure is admitted on.
-AS_SAVED = {("full", 0), ("quarter", 0)}
+# for every symmetry, and a margin between them once. One of each kind and the
+# quarter flush box keep the design's own element sizes. The others use coarse
+# ones, which sample the wall more coarsely but take the same admission path.
+AS_SAVED = {("full", 0), ("quarter", 0), ("full", 0.1)}
 
 
 def _with_coarse_elements(design):
