@@ -131,8 +131,7 @@ def _from_package(folder: Path, filename: str):
             assert dependency not in sys.modules
 
 
-@requires_symlinks
-def test_endpoint_oracle_bytes_and_messages(tmp_path: Path):
+def test_endpoint_oracle_bytes_and_messages():
     provenance = json.loads((CORPUS / "PROVENANCE.json").read_text())
     assert provenance["wg_commit"] == "c1b3d95658d888c69cceb839d43da2d6b9f53ace"
     assert provenance["addin_commit"] == PIN["commit"]
@@ -153,12 +152,20 @@ def test_endpoint_oracle_bytes_and_messages(tmp_path: Path):
             bare[name] if name in bare else json.loads((folder / "wgreturn.json").read_bytes())
         )
         assert _verdict(lambda: validate_manifest(manifest)) == expected["validate_manifest"], name
-        disk_folder = folder
-        if name in disk_setup:
-            disk_folder = tmp_path / f"{name}.wgreturn"
-            shutil.copytree(folder, disk_folder)
-            (disk_folder / disk_setup[name]["link"]).symlink_to(disk_setup[name]["target"])
-        assert _verdict(lambda: read_wgreturn(disk_folder)) == expected["read_wgreturn"], name
+        if name not in disk_setup:  # Those need a symlink; the next test reads them.
+            assert _verdict(lambda: read_wgreturn(folder)) == expected["read_wgreturn"], name
+
+
+@requires_symlinks
+def test_endpoint_oracle_reads_of_linked_members(tmp_path: Path):
+    oracle = json.loads((CORPUS / "ORACLE.json").read_text())
+    disk_setup = json.loads((CORPUS / "DISK_SETUP.json").read_text())
+    assert disk_setup
+    for name, setup in disk_setup.items():
+        folder = tmp_path / f"{name}.wgreturn"
+        shutil.copytree(CORPUS / f"{name}.wgreturn", folder)
+        (folder / setup["link"]).symlink_to(setup["target"])
+        assert _verdict(lambda: read_wgreturn(folder)) == oracle[name]["read_wgreturn"], name
 
 
 @requires_symlinks
@@ -358,24 +365,6 @@ def test_pinned_writer_bundle_request_claim_and_ingest(packaged: Path, tmp_path:
                 altered["required_features"].append("future-physics-v1")
             (bundle / "wgreturn.json").write_text(json.dumps(altered), encoding="utf-8")
             assert _verdict(lambda: read_wgreturn(bundle)) == oracle[name]["read_wgreturn"]
-
-
-def test_pinned_writer_negative_manifest_messages(packaged: Path):
-    with _from_package(packaged, "wglink_return.py") as writer:
-        base = json.loads((CORPUS / "base-1-1.wgreturn/wgreturn.json").read_text())
-        for name in ("major-2", "unknown-feature"):
-            altered = deepcopy(base)
-            if name == "major-2":
-                altered["wgreturn_version"] = "2.0"
-            else:
-                altered["required_features"].append("future-physics-v1")
-            # WG's exact refusal remains independent of the writer's own
-            # validation and is asserted by the committed endpoint oracle.
-            assert (
-                _verdict(lambda m=altered: validate_manifest(m))
-                == json.loads((CORPUS / "ORACLE.json").read_text())[name]["validate_manifest"]
-            )
-        assert writer.__file__.endswith("wglink_return.py")
 
 
 def test_oversized_step_refusal_is_exact(tmp_path: Path):
