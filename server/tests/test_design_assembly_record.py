@@ -89,6 +89,37 @@ def compile_(store, tmp_path, dump, *, revision=1, fence=None, name="Front horn"
     ))
 
 
+_BUILT: dict[str, dict] = {}
+
+
+@pytest.fixture
+def built_once(monkeypatch):
+    """Build each of three fixed designs once for the tests of the registry around it.
+
+    Only the mesher's output is kept, copied out each time, and it is found by
+    the whole normalised design, never by the compile digest under test. Every
+    other design is built for real, as are all the geometry tests' designs."""
+
+    def key(value):
+        return json.dumps(DesignConfig.model_validate(value).model_dump(mode="json"), sort_keys=True)
+
+    fixed = {key(design(assembly=assembly(item)))
+             for item in (woofer(enabled=False), woofer(), woofer(gap=30))}
+    real = design_assembly.build_assembly_mesh
+
+    async def build(dump, cancel_cb=None):
+        wanted = key(dump)
+        if wanted not in fixed:
+            return await real(dump, cancel_cb)
+        if cancel_cb is not None:
+            cancel_cb()
+        if wanted not in _BUILT:
+            _BUILT[wanted] = await real(dump, cancel_cb)
+        return copy.deepcopy(_BUILT[wanted])
+
+    monkeypatch.setattr(design_assembly, "build_assembly_mesh", build)
+
+
 @pytest.mark.parametrize("phase", ["compose_record", "_publish"])
 def test_mesh_finalization_does_not_hold_registry_lock_or_transaction(phase, store, tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
@@ -330,7 +361,7 @@ def test_compile_identity_reuses_only_backend_equivalent_edits(edit):
             == design_assembly.compile_spec_digest(DesignConfig.model_validate(changed))) == edit["reuses"]
 
 
-def test_a_superseded_build_publishes_nothing(store, tmp_path, monkeypatch):
+def test_a_superseded_build_publishes_nothing(store, built_once, tmp_path, monkeypatch):
     fence = AssemblyBuildFence()
     real = design_assembly.build_assembly_mesh
 
@@ -345,7 +376,7 @@ def test_a_superseded_build_publishes_nothing(store, tmp_path, monkeypatch):
         compile_(store, tmp_path, design(assembly=assembly(woofer())), revision=5, fence=fence)
 
 
-def test_the_fence_is_checked_inside_the_publishing_transaction(store, tmp_path, monkeypatch):
+def test_the_fence_is_checked_inside_the_publishing_transaction(store, built_once, tmp_path, monkeypatch):
     fence = AssemblyBuildFence()
     published = design_assembly._publish
 
@@ -390,7 +421,7 @@ def test_an_unsaved_design_id_is_refused_before_building(store, tmp_path):
             design_name="x", design_revision=1, fence=AssemblyBuildFence()))
 
 
-def test_the_latest_compiled_record_is_retained_and_older_ones_collected(store, tmp_path):
+def test_the_latest_compiled_record_is_retained_and_older_ones_collected(store, built_once, tmp_path):
     jobs = JobStore.for_data_dir(tmp_path)
     jobs.initialize()
     old = compile_(store, tmp_path, design(assembly=assembly(woofer())))["record"]
@@ -405,7 +436,7 @@ def test_the_latest_compiled_record_is_retained_and_older_ones_collected(store, 
     assert not (tmp_path / "imports" / "files" / old["ingest_id"]).exists()
 
 
-def test_a_store_made_before_assembly_models_admits_them_and_keeps_its_rows(tmp_path):
+def test_a_store_made_before_assembly_models_admits_them_and_keeps_its_rows(built_once, tmp_path):
     import sqlite3
 
     first = CadLinkStore.for_data_dir(tmp_path)
@@ -491,7 +522,7 @@ def test_assembly_api_context_and_compile_share_the_refusal(store, tmp_path, dum
     asyncio.run(scenario())
 
 
-def test_revisions_are_ordered_within_a_client_build_session_only(store, tmp_path):
+def test_revisions_are_ordered_within_a_client_build_session_only(store, built_once, tmp_path):
     """A reloaded page numbers its revisions afresh and must not be fenced by an old session."""
     fence = AssemblyBuildFence()
     dump = design(assembly=assembly(woofer(enabled=False)))
@@ -509,7 +540,7 @@ def test_revisions_are_ordered_within_a_client_build_session_only(store, tmp_pat
     assert again["status"] == "published" and again["reused"]
 
 
-def test_an_older_document_load_cannot_publish_over_a_reopened_design(store, tmp_path, monkeypatch):
+def test_an_older_document_load_cannot_publish_over_a_reopened_design(store, built_once, tmp_path, monkeypatch):
     """Revision 50 of an old load is still building when a reopened design asks for revision 2."""
     fence = AssemblyBuildFence()
     real = design_assembly.build_assembly_mesh
@@ -537,7 +568,7 @@ def test_an_older_document_load_cannot_publish_over_a_reopened_design(store, tmp
     assert [row["ingest_id"] for row in store.list_model_ingests(design_model_id(UID))] == [newer["ingest_id"]]
 
 
-def test_a_stale_reuse_moves_no_pointer(store, tmp_path, monkeypatch):
+def test_a_stale_reuse_moves_no_pointer(store, built_once, tmp_path, monkeypatch):
     fence = AssemblyBuildFence()
     run = lambda dump, revision, session: asyncio.run(compile_design_assembly(  # noqa: E731
         store, tmp_path, dump, design_uid=UID, design_name="x", design_revision=revision,
@@ -556,7 +587,7 @@ def test_a_stale_reuse_moves_no_pointer(store, tmp_path, monkeypatch):
     assert store.get_model(design_model_id(UID))["latest_ingest_id"] == second["ingest_id"] != first["ingest_id"]
 
 
-def test_a_to_b_to_a_makes_the_reused_record_latest_and_keeps_it(store, tmp_path):
+def test_a_to_b_to_a_makes_the_reused_record_latest_and_keeps_it(store, built_once, tmp_path):
     jobs = JobStore.for_data_dir(tmp_path)
     jobs.initialize()
     first = compile_(store, tmp_path, design(assembly=assembly(woofer())))["record"]
@@ -572,7 +603,7 @@ def test_a_to_b_to_a_makes_the_reused_record_latest_and_keeps_it(store, tmp_path
     assert open(first["mesh_store_path"], encoding="utf-8").read().startswith("$MeshFormat")
 
 
-def test_collection_between_reuse_lookup_and_selection_cannot_remove_candidate(store, tmp_path, monkeypatch):
+def test_collection_between_reuse_lookup_and_selection_cannot_remove_candidate(store, built_once, tmp_path, monkeypatch):
     jobs = JobStore.for_data_dir(tmp_path)
     jobs.initialize()
     first = compile_(store, tmp_path, design(assembly=assembly(woofer())))["record"]
