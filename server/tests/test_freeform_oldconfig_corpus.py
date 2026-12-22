@@ -10,13 +10,14 @@ import pytest
 
 from server.tests import freeform_oldconfig_support as support
 from server.tests._frozen_bytes import off_frozen_platform
-from server.design.textcfg import parse, serialize
+from server.design.textcfg import TextConfigError, parse, serialize
 from server.tests.freeform_oldconfig_support import (
     CASES,
     DATA,
     MANIFEST,
     canonical,
     config_snapshot,
+    error_record,
     load_case,
     normalize_step,
     observe_artifact,
@@ -24,26 +25,28 @@ from server.tests.freeform_oldconfig_support import (
 )
 
 
+STAMP = "; Waveguide Generator design-id: wgu_01K00000000000000000000000\n"
+
+
+def load_stamped(case):
+    """The case as WG reads it once the file carries a design id."""
+
+    path = DATA / case["file"]
+    if path.suffix == ".json":
+        # JSON DesignConfig cannot carry comments. Prove stamp isolation on
+        # its text representation, then retain the original typed input (a text
+        # rewrite materializes compatibility defaults).
+        design = load_case(case)
+        text = serialize(design)
+        assert parse(STAMP + text).semantic_data() == parse(text).semantic_data()
+        return design
+    return parse(STAMP + path.read_text()).design
+
+
 @pytest.fixture(params=[False, True], ids=["original", "design-id"])
 def stamped_corpus(request, monkeypatch):
-    if not request.param:
-        return
-    original = support.load_case
-
-    def load_stamped(case):
-        path = DATA / case["file"]
-        stamp = "; Waveguide Generator design-id: wgu_01K00000000000000000000000\n"
-        if path.suffix == ".json":
-            # JSON DesignConfig cannot carry comments. Prove stamp isolation on
-            # its text representation, then retain the original typed input for
-            # frozen builds (a text rewrite materializes compatibility defaults).
-            design = original(case)
-            text = serialize(design)
-            assert parse(stamp + text).semantic_data() == parse(text).semantic_data()
-            return design
-        return parse(stamp + path.read_text()).design
-
-    monkeypatch.setattr(support, "load_case", load_stamped)
+    if request.param:
+        monkeypatch.setattr(support, "load_case", load_stamped)
 
 
 def expected(case, kind):
@@ -72,9 +75,26 @@ def test_resolved_config_and_no_silent_migration(case, stamped_corpus):
     frozen = expected(case, "config")
     assert canonical(config_snapshot(case)) == canonical(frozen), f"{case['name']}: config differs"
     if "error" not in frozen:
-        assert roundtrip_state(load_case(case)) == frozen["freeform"], (
+        assert roundtrip_state(support.load_case(case)) == frozen["freeform"], (
             f"{case['name']}: FREEFORM t, angles or stations changed on save/reload"
         )
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda case: case["name"])
+def test_a_design_id_leaves_the_builder_input_unchanged(case):
+    """The mesh and STEP builds below run once per case because of this.
+
+    Both builders receive a design as its complete JSON dump and nothing else, so
+    an equal dump (or the same refusal before there is a design) is the same build.
+    """
+
+    def builder_input(load):
+        try:
+            return canonical(load(case).model_dump(mode="json"))
+        except TextConfigError as exc:
+            return error_record(exc)
+
+    assert builder_input(load_stamped) == builder_input(load_case), case["name"]
 
 
 @pytest.mark.parametrize(
@@ -84,7 +104,7 @@ def test_resolved_config_and_no_silent_migration(case, stamped_corpus):
         for case in CASES
     ],
 )
-def test_solve_mesh_bytes(case, stamped_corpus):
+def test_solve_mesh_bytes(case):
     frozen = expected(case, "mesh")
     actual = asyncio.run(observe_artifact(case, "mesh"))
     # Refusals are platform-independent; produced bytes are not.
@@ -97,7 +117,7 @@ def test_solve_mesh_bytes(case, stamped_corpus):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case["name"])
-def test_step_bytes(case, stamped_corpus):
+def test_step_bytes(case):
     frozen = expected(case, "step")
     actual = asyncio.run(observe_artifact(case, "step"))
     # Refusals are platform-independent; produced bytes are not.
