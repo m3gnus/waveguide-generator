@@ -19,6 +19,7 @@ from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
 import numpy as np
 from pydantic import Field, JsonValue
 
+from server.jobs.body_index import SkinDistanceIndex
 from server.jobs.design_reader import read_request
 from server.contracts import JobModel
 from server.contracts.canonical import canonical_utf8_strict_json
@@ -32,9 +33,7 @@ from server.cadlink.interpretation.domain_decision import decision_problem
 from server.jobs.models import ImportedGeometrySource, SolveRequest
 from server.jobs.runtime.core import _solved_under_legacy_axial
 from server.jobs.runtime.cad_lane import _imported_symmetry_metadata
-from server.contracts.geometry import SYMMETRY_PLANE_AXIS
 from server.mesh.artifact import ImportedMeshArtifactError, read_verified_import_mesh
-from server.mesh.builder import _enforce_artifact_triangle_ceiling, _enforce_dense_solver_memory_ceiling
 from server.mesh.errors import MeshTooLarge, SolverMemoryTooLarge
 from server.mesh.file_import import FileMesh, MAX_MESH_BYTES, mesh_text, parse_file_mesh, prepare_file_mesh
 from server.jobs.request_cancellation import ClientDisconnected, RequestCancellation
@@ -43,9 +42,8 @@ from server.mesh.preparation_fence import PreparationSuperseded
 from server.mesh.child import MesherChildError, MesherCrashError
 from server.mesh.prepared_gc import prepared_mesh_use
 from server.mesh.records import get_prepared_mesh
-from server.mesh.imported import SYMMETRY_SNAP_TOLERANCE_MM, _tag_areas, verify_imported_reduced_mesh
-from server.mesh.integrity import mesh_element_quality_report, mesh_integrity_report
-from server.solver.imported import AXIAL_CONTRACT_VERSION, imported_domain_planes, imported_symmetry_from_cut_planes
+from server.mesh.imported import SYMMETRY_SNAP_TOLERANCE_MM, ImportedMeshError, _orientation_warnings, _tag_areas, describe_solver_mesh
+from server.solver.imported import AXIAL_CONTRACT_VERSION, imported_domain_planes
 from server.platform.temp_session import temporary_directory_root
 
 MAX_REPLAY_BYTES = 64 * 1024 * 1024
@@ -108,6 +106,11 @@ SAVED_MESH_REL_TOLERANCE = 1.0e-3
 #: The most the triangle count may differ: a coarser or finer mesh of the same
 #: surface was not made with this file's mesh sizes. Measured: 1.3 %.
 SAVED_MESH_COUNT_REL_TOLERANCE = 0.1
+
+#: How far a corner of one mesh may lie from the other mesh, as a multiple of how
+#: far the rebuilt triangles were measured from the CAD surface. That measurement
+#: samples inside each triangle, so it reads slightly low. Measured: 0.6.
+SAVED_MESH_DEVIATION_FACTOR = 1.5
 
 #: A package this build's symmetry rules exported whose mesh or settings are
 #: not what its CAD model gives here.
@@ -517,32 +520,51 @@ def _surface_parts(mesh: FileMesh) -> np.ndarray:
     """One row per connected piece of each tagged surface: what its triangulation does not change.
 
     The tag and the Euler characteristic (a hole, a handle or a tear changes
-    it), then the surface's area, area vector, first moment and enclosed-volume
+    it), then the piece's area, area vector, first moment and enclosed-volume
     integral, which move with its size, facing, place and winding.
     """
 
     from hornlab_mesher.symmetry import edge_connected_components
 
-    shells = edge_connected_components(mesh.triangles)
     rows = []
-    for shell, tag in np.unique(np.column_stack((shells, mesh.tags)), axis=0):
-        faces = mesh.triangles[(shells == shell) & (mesh.tags == tag)]
-        edges = np.unique(np.sort(faces[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1), axis=0)
-        a, b, c = (mesh.points[faces[:, corner]] for corner in range(3))
-        vectors = np.cross(b - a, c - a) / 2
-        areas = np.linalg.norm(vectors, axis=1)
-        rows.append([
-            tag, len(np.unique(faces)) - len(edges) + len(faces),
-            areas.sum(), *vectors.sum(axis=0), *(areas[:, None] * (a + b + c) / 3).sum(axis=0),
-            (vectors * a).sum() / 3,
-        ])
+    for tag in np.unique(mesh.tags):
+        tagged = mesh.triangles[mesh.tags == tag]
+        pieces = edge_connected_components(tagged)
+        for piece in np.unique(pieces):
+            faces = tagged[pieces == piece]
+            edges = np.unique(np.sort(faces[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1), axis=0)
+            a, b, c = (mesh.points[faces[:, corner]] for corner in range(3))
+            vectors = np.cross(b - a, c - a) / 2
+            areas = np.linalg.norm(vectors, axis=1)
+            rows.append([
+                tag, len(np.unique(faces)) - len(edges) + len(faces),
+                areas.sum(), *vectors.sum(axis=0), *(areas[:, None] * (a + b + c) / 3).sum(axis=0),
+                (vectors * a).sum() / 3,
+            ])
     return np.asarray(rows, dtype=float)
 
 
-def _other_surface(saved: FileMesh, rebuilt: FileMesh) -> str | None:
-    """Why ``saved`` is not another triangulation of ``rebuilt``'s tagged surface, or None."""
+def _corner_distance_mm(mesh: FileMesh, other: FileMesh) -> float:
+    """The farthest any corner of ``mesh`` lies from ``other``'s surface of the same tag."""
 
-    if saved.names != rebuilt.names:
+    return max(
+        float(SkinDistanceIndex(other.points[other.triangles[other.tags == tag]] * 1000.0).query(
+            mesh.points[np.unique(mesh.triangles[mesh.tags == tag])] * 1000.0).max())
+        for tag in np.unique(other.tags)
+    )
+
+
+def _other_surface(saved: FileMesh, rebuilt: FileMesh, deviation_mm: float) -> str | None:
+    """Why ``saved`` is not another triangulation of ``rebuilt``'s tagged surface, or None.
+
+    ``deviation_mm`` is how far ``rebuilt``'s triangles were measured from the
+    CAD surface. Both meshes have their corners on that surface, so no corner
+    of one is farther than that from the triangles of the other.
+    """
+
+    from scipy.optimize import linear_sum_assignment
+
+    if saved.names != rebuilt.names or set(saved.tags) != set(rebuilt.tags):
         return "its surface groups are named or tagged differently"
     counts = len(saved.triangles), len(rebuilt.triangles)
     if abs(counts[0] - counts[1]) > SAVED_MESH_COUNT_REL_TOLERANCE * counts[1]:
@@ -553,75 +575,93 @@ def _other_surface(saved: FileMesh, rebuilt: FileMesh) -> str | None:
     if np.abs(corners[0] - corners[1]).max() > SYMMETRY_SNAP_TOLERANCE_MM * 1e-3:
         return "its outer dimensions differ"
     ours, theirs = _surface_parts(rebuilt), _surface_parts(saved)
+    if len(ours) != len(theirs):
+        return "a surface has another shape, place, facing or opening"
     size = float(np.linalg.norm(corners[1][1] - corners[1][0]))
     allowed = SAVED_MESH_REL_TOLERANCE * ours[:, 2:3] * np.array([1.0] * 4 + [size] * 4)
     off = np.abs(theirs[None] - ours[:, None])
     same = (off[:, :, :2] == 0).all(axis=2) & (off[:, :, 2:] <= allowed[:, None]).all(axis=2)
-    if len(ours) != len(theirs) or not same.any(axis=0).all() or not same.any(axis=1).all():
+    if not same[linear_sum_assignment(~same)].all():
         return "a surface has another shape, place, facing or opening"
+    apart = max(_corner_distance_mm(saved, rebuilt), _corner_distance_mm(rebuilt, saved))
+    limit = SAVED_MESH_DEVIATION_FACTOR * deviation_mm + SYMMETRY_SNAP_TOLERANCE_MM
+    if apart > limit:
+        return f"a corner is {apart:.3g} mm off this model's surface, where {limit:.3g} mm is allowed"
     return None
 
 
-def _saved_mesh_build(built: Mapping[str, Any], saved_text: str) -> tuple[dict[str, Any] | None, str | None]:
+def _saved_mesh_build(
+    built: Mapping[str, Any], saved_text: str, transition_mm: float,
+) -> tuple[dict[str, Any] | None, str | None]:
     """``built`` with the replay file's mesh in place of its own, or why that mesh is not used.
 
     ``(None, None)`` when both are the same bytes: the ordinary build stands.
-    The saved mesh is held to what every prepared CAD mesh is held to
-    (``build_imported_mesh``: the size limits, the topology check, the shared
-    reduced-mesh check) and must be the surface this build just meshed. What
-    the record then says was measured on a mesh is measured on this one; what
-    could only be measured while meshing the CAD model is left out.
+    The saved mesh must be the surface this build just meshed, and is judged
+    and described by what judges and describes every prepared CAD mesh
+    (``describe_solver_mesh``). What could only be measured while meshing the
+    CAD model is left out. ``transition_mm`` is the request's.
     """
 
-    from hornlab_mesher import estimate_solve_cost
+    from hornlab_mesher import OccSurfaceRole, estimate_solve_cost
+    from hornlab_mesher.step_import import StepFaceGroup, StepLabelSelector, mesh_frequency_validation
 
     if saved_text == built["msh_text"]:
         return None, None
     planes = imported_domain_planes(built)
+    measured = built["metadata"]
+    deviation_mm = (measured.get("surface_deviation") or {}).get("peak_mm")
+    if deviation_mm is None:
+        # The build could not measure itself: hold the mesh to what was asked.
+        deviation_mm = measured["surface_deviation_mm"]
     try:
         saved = parse_file_mesh(saved_text)
-        problem = _other_surface(saved, parse_file_mesh(str(built["msh_text"])))
-        _enforce_artifact_triangle_ceiling(len(saved.triangles))
-        _enforce_dense_solver_memory_ceiling(
-            saved.triangles, imported_symmetry_from_cut_planes(planes).quadrants, tags=saved.tags)
-    except (ValueError, MeshTooLarge, SolverMemoryTooLarge) as exc:
+        problem = _other_surface(saved, parse_file_mesh(str(built["msh_text"])), float(deviation_mm))
+        if problem is not None:
+            return None, problem
+        points_mm = saved.points * 1000.0
+        frequency = mesh_frequency_validation(
+            points_mm, saved.triangles, saved.tags,
+            [StepFaceGroup(str(source["name"]), StepLabelSelector(str(source["name"])), OccSurfaceRole(str(source["name"])),
+                           tag=int(source["tag"]), resolution_mm=float(source["requested_resolution_mm"]))
+             for source in measured["mesh_frequency_validation"]["per_source"].values()],
+            unit_scale_to_m=1.0e-3, requested_max_frequency_hz=None, transition_mm=transition_mm,
+        )
+        described = describe_solver_mesh(
+            points_mm, saved.triangles, saved.tags, frequency=frequency, domain_planes=planes,
+            # The same surface, wound the same way: the same warnings hold.
+            orientation_warnings=_orientation_warnings(measured["postprocess"]),
+        )
+    except (ValueError, ImportedMeshError, MeshTooLarge, SolverMemoryTooLarge) as exc:
         return None, str(exc)
-    integrity = mesh_integrity_report(
-        saved.points, saved.triangles, symmetry_plane_axes=tuple(SYMMETRY_PLANE_AXIS[plane] for plane in planes))
-    verification = verify_imported_reduced_mesh(saved.points * 1000.0, saved.triangles, cut_planes=planes)
-    if not integrity["valid"]:
-        problem = problem or "its triangles do not form a valid surface"
+    verification = described["symmetry_verification"]
     if planes and not verification["verified"]:
-        problem = problem or f"its symmetry cut does not verify: {verification['reason']}"
-    if problem is not None:
-        return None, problem
-    tags, counts = np.unique(saved.tags, return_counts=True)
+        return None, f"its symmetry cut does not verify: {verification['reason']}"
     adopted = {
         **built,
         "msh_text": saved_text,
-        "stats": {
-            **{key: built["stats"][key] for key in ("units", "domain_multiplier")},
-            "vertex_count": len(saved.points), "triangle_count": len(saved.triangles),
-            "tag_counts": {str(tag): int(count) for tag, count in zip(tags, counts, strict=True)},
-            "integrity": integrity,
-        },
-        "integrity": integrity,
+        "stats": described["stats"],
+        "integrity": described["integrity"],
         "metadata": {
-            "element_shape": mesh_element_quality_report(saved.points, saved.triangles),
+            # The settings; the steps and results of meshing stay with the rebuilt mesh.
+            **{key: measured[key] for key in ("surface_deviation_mm", "tag_namespace", "tag_map", "occ_tessellation")},
+            "element_shape": described["integrity"]["element_quality"],
+            "mesh_frequency_validation": frequency,
             # Marks the record's mesh as the replay file's own.
             "adopted_from_replay": {"rebuilt_mesh_sha256": _digest(str(built["msh_text"]))},
         },
-        "symmetry_verification": {
-            **(built.get("symmetry_verification") or {}), **verification,
-            "integrity_off_plane_open_edge_count": integrity["off_plane_open_edge_count"],
-        },
+        "symmetry_verification": {**(built.get("symmetry_verification") or {}), **verification},
         "sizing_estimate": {
             **built["sizing_estimate"], "measured": estimate_solve_cost(len(saved.triangles)).to_dict(),
         },
     }
     if built.get("reflection"):
-        adopted["reflection"] = {**built["reflection"], "final_tag_areas": {
-            str(tag): area for tag, area in _tag_areas(saved.points * 1000.0, saved.triangles, saved.tags).items()}}
+        # A reflection keeps every area, so the saved mesh had these before it too.
+        areas = {str(tag): area for tag, area in _tag_areas(points_mm, saved.triangles, saved.tags).items()}
+        reflection = {**built["reflection"], "final_tag_areas": areas}
+        if "tag_areas" in reflection:
+            reflection.update(triangle_count=len(saved.triangles),
+                              tag_areas={tag: {"before": area, "after": area} for tag, area in areas.items()})
+        adopted["reflection"] = reflection
     return adopted, None
 
 
@@ -651,7 +691,8 @@ def _restore_cad_mesh(runtime: Any, store: Any, data_dir: Path, package: CadMesh
 
     def adopt_mesh(built: Mapping[str, Any]) -> dict[str, Any] | None:
         nonlocal saved_mesh_problem
-        adopted, saved_mesh_problem = _saved_mesh_build(built, package.solver_msh_text)
+        adopted, saved_mesh_problem = _saved_mesh_build(
+            built, package.solver_msh_text, float(package.request.geometry.mesh.transition_mm))
         return adopted
 
     def validate_record(record: dict[str, Any]) -> None:

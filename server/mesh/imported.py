@@ -2855,6 +2855,121 @@ def _validated_surface_deviation(value: Any) -> float | None:
     return number
 
 
+def describe_solver_mesh(
+    points_mm: np.ndarray,
+    triangles: np.ndarray,
+    tags: np.ndarray,
+    *,
+    frequency: Mapping[str, Any],
+    domain_planes: Iterable[str],
+    orientation_warnings: Iterable[str] = (),
+    mesh_sizes: Mapping[str, Any] | None = None,
+    mesh_limit_override: bool = False,
+) -> dict[str, Any]:
+    """Judge a finished solver mesh and state what is measured on it.
+
+    One path for a mesh WG has just built and for one a replay file carries
+    (``server/jobs/mesh_replay.py``): the size limits, the topology check and
+    the shared reduced-mesh check, then the ``stats``, ``integrity`` and
+    ``symmetry_verification`` a record holds. ``frequency`` is that mesh's
+    ``mesh_frequency_validation``. A mesh over a limit or with a broken
+    topology raises; a cut that does not verify is reported, for the caller.
+    """
+
+    domain_planes = tuple(domain_planes)
+    if len(triangles) == 0:
+        raise ImportedMeshError("meshing: imported mesh contains no triangles")
+    _enforce_artifact_triangle_ceiling(
+        int(len(triangles)), mesh_sizes=mesh_sizes, domain_planes=domain_planes,
+        mesh_limit_override=mesh_limit_override,
+    )
+    imported_symmetry = imported_symmetry_from_cut_planes(domain_planes)
+    dense = _enforce_dense_solver_memory_ceiling(
+        triangles,
+        imported_symmetry.quadrants,
+        tags=tags,
+    )
+    integrity = mesh_integrity_report(points_mm * 1.0e-3, triangles, symmetry_plane_axes=tuple(DOMAIN_PLANE_AXIS[plane] for plane in domain_planes if plane in DOMAIN_PLANE_AXIS))
+    if not integrity.get("valid"):
+        raise ImportedMeshError(
+            "meshing: postprocessed imported mesh failed topology integrity checks: "
+            f"{integrity}"
+        )
+    # ``integrity`` deliberately excludes open edges from ``valid`` because
+    # an imported open shell is legal; the reduced domain is where an open
+    # edge stops being legal, and the shared reduced-mesh check judges it,
+    # from the arrays the solver will read.
+    verification = verify_imported_reduced_mesh(
+        points_mm,
+        triangles,
+        cut_planes=domain_planes,
+    )
+    # The integrity report's own count of the same thing, kept in the
+    # record beside the check's.
+    verification["integrity_off_plane_open_edge_count"] = int(
+        integrity.get("off_plane_open_edge_count") or 0
+    )
+    # Imported geometry is where coincident or interpenetrating faces are
+    # most likely: nothing upstream guarantees the CAD was a clean solid.
+    # Reported, never fatal -- an import that is otherwise sound should not
+    # become unusable, and the same warning channel carries it as for a
+    # generated mesh.
+    integrity["self_intersection"] = mesh_self_intersection_report(
+        points_mm * 1.0e-3, triangles
+    )
+    # Reported beside the crossing check and with the same disposition, for the
+    # same reason: it is a quality signal, not a topology error, and folding it
+    # into integrity["valid"] would hard-fail models that solve today. Measured
+    # over the archived mesh library, 14 of 52 meshes hold at least one triangle
+    # under the threshold -- so a gate here would reject a quarter of the
+    # library on the day it landed, exactly as a strict self-intersection
+    # default would have.
+    integrity["element_quality"] = mesh_element_quality_report(
+        points_mm * 1.0e-3, triangles
+    )
+    bounds_min = np.min(points_mm, axis=0) * 1.0e-3
+    bounds_max = np.max(points_mm, axis=0) * 1.0e-3
+    unique_tags, counts = np.unique(tags, return_counts=True)
+    tag_counts = {str(int(tag)): int(count) for tag, count in zip(unique_tags, counts, strict=True)}
+    return {
+        "stats": {
+            "vertex_count": int(len(points_mm)),
+            "triangle_count": int(len(triangles)),
+            "tag_counts": tag_counts,
+            "units": "m",
+            "source": "hornlab_waveguide_mesher_step_import",
+            "generated_by": "hornlab-waveguide-mesher",
+            "bounds_m": {"min_x": float(bounds_min[0]), "min_y": float(bounds_min[1]), "min_z": float(bounds_min[2]), "max_x": float(bounds_max[0]), "max_y": float(bounds_max[1]), "max_z": float(bounds_max[2])},
+            "domain_multiplier": float(dense["domain_multiplier"]),
+            "artifact_actual_domain_triangle_limit": MAX_SOLVER_MESH_ARTIFACT_TRIANGLES,
+            **_dense_solver_memory_limit_stats(dense["limit"]),
+            "dense_solver_memory_estimate_bytes": dense["estimated_bytes"],
+            "dense_solver_used_vertex_count": dense["used_vertex_count"],
+            "dense_solver_metal_dof_count": dense["metal_dof_count"],
+            "dense_solver_metal_estimate_bytes": dense["metal_bytes"],
+            "dense_solver_bempp_estimate_bytes": dense["bempp_bytes"],
+            "dense_solver_domain_multiplier": dense["domain_multiplier"],
+            "dense_solver_metal_bytes_per_dof_squared": dense[
+                "metal_bytes_per_dof_squared"
+            ],
+            "dense_solver_bempp_bytes_per_vertex_squared": dense[
+                "bempp_bytes_per_vertex_squared"
+            ],
+            "dense_solver_aperture_triangle_count": dense[
+                "aperture_triangle_count"
+            ],
+            "warnings": [
+                *list(frequency.get("warnings") or []),
+                *_self_intersection_warnings(integrity["self_intersection"]),
+                *orientation_warnings,
+            ],
+            "integrity": integrity,
+        },
+        "integrity": integrity,
+        "symmetry_verification": verification,
+    }
+
+
 def build_imported_mesh(
     assembly_path: str | Path,
     manifest: Mapping[str, Any],
@@ -4138,57 +4253,14 @@ def build_imported_mesh(
                 "meshing: written artifact is missing allocated physical names "
                 f"{missing_physical_names}"
             )
-        if len(triangles) == 0:
-            raise ImportedMeshError("meshing: imported mesh contains no triangles")
-        _enforce_artifact_triangle_ceiling(
-            int(len(triangles)), mesh_sizes=normalized_sizes, domain_planes=domain_planes,
+        described = describe_solver_mesh(
+            points_mm, triangles, tags, frequency=frequency, domain_planes=domain_planes,
+            orientation_warnings=_orientation_warnings(repair), mesh_sizes=normalized_sizes,
             mesh_limit_override=(options or {}).get("mesh_limit_override") is True,
         )
-        imported_symmetry = imported_symmetry_from_cut_planes(domain_planes)
-        dense = _enforce_dense_solver_memory_ceiling(
-            triangles,
-            imported_symmetry.quadrants,
-            tags=tags,
-        )
-        integrity = mesh_integrity_report(points_mm * 1.0e-3, triangles, symmetry_plane_axes=tuple(DOMAIN_PLANE_AXIS[plane] for plane in domain_planes if plane in DOMAIN_PLANE_AXIS))
-        if not integrity.get("valid"):
-            raise ImportedMeshError(
-                "meshing: postprocessed imported mesh failed topology integrity checks: "
-                f"{integrity}"
-            )
-        # ``integrity`` deliberately excludes open edges from ``valid`` because
-        # an imported open shell is legal; the reduced domain is where an open
-        # edge stops being legal, and the shared reduced-mesh check judges it,
-        # from the arrays the solver will read.
-        verification = verify_imported_reduced_mesh(
-            points_mm,
-            triangles,
-            cut_planes=domain_planes,
-        )
+        integrity = described["integrity"]
+        verification = described["symmetry_verification"]
         verification["declared_cut_planes"] = list(declared_cut_planes)
-        # The integrity report's own count of the same thing, kept in the
-        # record beside the check's.
-        verification["integrity_off_plane_open_edge_count"] = int(
-            integrity.get("off_plane_open_edge_count") or 0
-        )
-        # Imported geometry is where coincident or interpenetrating faces are
-        # most likely: nothing upstream guarantees the CAD was a clean solid.
-        # Reported, never fatal -- an import that is otherwise sound should not
-        # become unusable, and the same warning channel carries it as for a
-        # generated mesh.
-        integrity["self_intersection"] = mesh_self_intersection_report(
-            points_mm * 1.0e-3, triangles
-        )
-        # Reported beside the crossing check and with the same disposition, for the
-        # same reason: it is a quality signal, not a topology error, and folding it
-        # into integrity["valid"] would hard-fail models that solve today. Measured
-        # over the archived mesh library, 14 of 52 meshes hold at least one triangle
-        # under the threshold -- so a gate here would reject a quarter of the
-        # library on the day it landed, exactly as a strict self-intersection
-        # default would have.
-        integrity["element_quality"] = mesh_element_quality_report(
-            points_mm * 1.0e-3, triangles
-        )
         if reflection is not None and reflection.get("tag_areas"):
             # Every source keeps its area through the reflection and the
             # post-processing of the reflected mesh: the solve drives exactly
@@ -4217,10 +4289,6 @@ def build_imported_mesh(
             reflection.setdefault("by", "wg-mesh-reflection")
         state["reflection"] = reflection
         state["symmetry_verification"] = verification
-        bounds_min = np.min(points_mm, axis=0) * 1.0e-3
-        bounds_max = np.max(points_mm, axis=0) * 1.0e-3
-        unique_tags, counts = np.unique(tags, return_counts=True)
-        tag_counts = {str(int(tag)): int(count) for tag, count in zip(unique_tags, counts, strict=True)}
         # estimate_mesh_cost is an area/h^2 model whose 2.33 constant was
         # validated on the parametric point-grid path, which meshes with
         # curvature sizing OFF. This path runs Mesh.MeshSizeFromCurvature, so
@@ -4237,39 +4305,7 @@ def build_imported_mesh(
         state.update(
             {
                 "msh_text": msh_text,
-                "stats": {
-                    "vertex_count": int(len(points_mm)),
-                    "triangle_count": int(len(triangles)),
-                    "tag_counts": tag_counts,
-                    "units": "m",
-                    "source": "hornlab_waveguide_mesher_step_import",
-                    "generated_by": "hornlab-waveguide-mesher",
-                    "bounds_m": {"min_x": float(bounds_min[0]), "min_y": float(bounds_min[1]), "min_z": float(bounds_min[2]), "max_x": float(bounds_max[0]), "max_y": float(bounds_max[1]), "max_z": float(bounds_max[2])},
-                    "domain_multiplier": float(dense["domain_multiplier"]),
-                    "artifact_actual_domain_triangle_limit": MAX_SOLVER_MESH_ARTIFACT_TRIANGLES,
-                    **_dense_solver_memory_limit_stats(dense["limit"]),
-                    "dense_solver_memory_estimate_bytes": dense["estimated_bytes"],
-                    "dense_solver_used_vertex_count": dense["used_vertex_count"],
-                    "dense_solver_metal_dof_count": dense["metal_dof_count"],
-                    "dense_solver_metal_estimate_bytes": dense["metal_bytes"],
-                    "dense_solver_bempp_estimate_bytes": dense["bempp_bytes"],
-                    "dense_solver_domain_multiplier": dense["domain_multiplier"],
-                    "dense_solver_metal_bytes_per_dof_squared": dense[
-                        "metal_bytes_per_dof_squared"
-                    ],
-                    "dense_solver_bempp_bytes_per_vertex_squared": dense[
-                        "bempp_bytes_per_vertex_squared"
-                    ],
-                    "dense_solver_aperture_triangle_count": dense[
-                        "aperture_triangle_count"
-                    ],
-                    "warnings": [
-                        *list(frequency.get("warnings") or []),
-                        *_self_intersection_warnings(integrity["self_intersection"]),
-                        *_orientation_warnings(repair),
-                    ],
-                    "integrity": integrity,
-                },
+                "stats": described["stats"],
                 "integrity": integrity,
                 "metadata": {
                     "surface_deviation": state["surface_deviation"],
