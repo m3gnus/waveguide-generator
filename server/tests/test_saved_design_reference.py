@@ -45,6 +45,10 @@ WALL_TOLERANCE_MM = 1e-9
 #: is compared exactly everywhere.
 WALL_TOLERANCES_MM = {"icw-enclosure-baffle": 0.1}
 FROZEN_ON = "Darwin-arm64"
+#: The default ICW curve is fitted too, and its fit stops at a point: Linux and
+#: Windows were at most 1.3e-7 mm from this reference in CI. Elsewhere than on
+#: the platform that froze it, that wall is held to 1e-6 mm.
+FITTED_WALL_TOLERANCES_MM = {"icw-default": 1e-6}
 
 
 def saved_design(case: dict[str, Any]) -> DesignConfig:
@@ -78,6 +82,10 @@ def test_a_saved_design_keeps_its_configuration_and_wall(case: dict[str, Any]) -
     if name in WALL_TOLERANCES_MM and off_frozen_platform(FROZEN_ON):
         return
 
+    tolerance = WALL_TOLERANCES_MM.get(name, WALL_TOLERANCE_MM)
+    if off_frozen_platform(FROZEN_ON):
+        tolerance = FITTED_WALL_TOLERANCES_MM.get(name, tolerance)
+
     with np.load(DATA / "walls.npz") as walls:
         expected = {key.removeprefix(f"{name}:"): walls[key]
                     for key in walls if key.startswith(f"{name}:")}
@@ -91,7 +99,7 @@ def test_a_saved_design_keeps_its_configuration_and_wall(case: dict[str, Any]) -
             assert actual[wall].shape == points.shape, f"{name}: {wall}"
             np.testing.assert_allclose(
                 actual[wall], points, rtol=0, err_msg=f"{name}: {wall}",
-                atol=WALL_TOLERANCES_MM.get(name, WALL_TOLERANCE_MM),
+                atol=tolerance,
             )
 
 
