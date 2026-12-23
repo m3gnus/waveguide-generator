@@ -38,6 +38,7 @@ from server.solver.imported import (
     mesh_text_sha256,
 )
 from server.solver.result_mapping import REFERENCE_RHO_C
+from server.tests.test_driver_lem import piston_air_mass_kg
 
 
 MANIFEST_SHA = "sha256:" + "1" * 64
@@ -2920,11 +2921,12 @@ def test_cardioid_campaign_degradation_does_not_swallow_cancellation(
         )
 
 
-@pytest.mark.parametrize("mass_fraction", [None, 0.2, 0.3, 0.3 + 1e-6, 0.49])
+@pytest.mark.parametrize("mass_fraction,count", [(None, 1), (None, 2), (0.2, 1), (0.3, 1), (0.3 + 1e-6, 1), (0.49, 1)])
 def test_coupled_cardioid_adds_derived_channel_and_defers_mf_driver_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mass_fraction: float | None
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mass_fraction: float | None, count: int
 ) -> None:
     driver = {
+        "count": count,
         "sd_cm2": 210.0,
         "bl_t_m": 10.5,
         "re_ohm": 5.3,
@@ -2943,18 +2945,21 @@ def test_coupled_cardioid_adds_derived_channel_and_defers_mf_driver_once(
         )
         driver.pop("mmd_g")
         driver["mms_g"] = correction * 1000 / mass_fraction
-    if mass_fraction == metal.driver_coupling.MMD_CORRECTION_WARN:
-        from dataclasses import replace
+    solve = metal.driver_coupling.coupled_cardioid_response
+    cone_loads = []
 
-        solve = metal.driver_coupling.coupled_cardioid_response
+    def respond(*args, **kwargs):
+        cone_loads.append(kwargs["z_mm"])
+        result = solve(*args, **kwargs)
+        if mass_fraction == metal.driver_coupling.MMD_CORRECTION_WARN:
+            from dataclasses import replace
 
-        def at_boundary(*args, **kwargs):
-            result = solve(*args, **kwargs)
-            return replace(result, diagnostics={
+            result = replace(result, diagnostics={
                 **result.diagnostics, "mmd_correction_fraction": mass_fraction,
             })
+        return result
 
-        monkeypatch.setattr(metal.driver_coupling, "coupled_cardioid_response", at_boundary)
+    monkeypatch.setattr(metal.driver_coupling, "coupled_cardioid_response", respond)
     request = _request(
         "wgi_" + "0" * 26,
         drive_channels=[
@@ -3061,6 +3066,10 @@ def test_coupled_cardioid_adds_derived_channel_and_defers_mf_driver_once(
     )
     assert derived["metadata"]["passive_cardioid"]["port_area_source"] == "user"
     assert derived["metadata"]["driver"]["spec"]["xmax_mm"] == 5.0
+    # The cone carries its solved front load and the air behind it.
+    hz = np.array([100.0, 500.0, 1000.0])
+    rear = 2j * np.pi * hz * piston_air_mass_kg(0.021, hz) / (count * 0.021 ** 2)
+    np.testing.assert_allclose(cone_loads[0], 120.0 - 25.0j + rear, rtol=1e-12)
     mass_warnings = [
         warning for warning in derived["metadata"]["warnings"]
         if "radiation mass" in warning

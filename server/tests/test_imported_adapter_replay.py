@@ -18,12 +18,12 @@ import pytest
 
 from server.jobs.imported_setup import setup_of_request, solve_request_for, validate_setup
 from server.jobs.models import ChannelCombineSpec
-from server.solver import beat, bempp, bempp_process, metal, official_beat
+from server.solver import beat, bempp, bempp_process, driver_lem, metal, official_beat
 from server.solver.beat_adapter.transducers import TransducerSweep, parse_transducer_frequency
 from server.solver.recombine import recombine_stored_results
 from server.tests import test_imported_bempp as cad
 from server.tests.beat_adapter.test_assembly_native_solve import DRIVER, distinct
-from server.tests.test_driver_lem import _spec
+from server.tests.test_driver_lem import _spec, piston_air_mass_kg
 
 FIXTURE = Path(__file__).parent / "fixtures/imported_adapter_replay.json"
 # The oracle was captured on macOS, where every replay reproduces it bit for bit.
@@ -190,6 +190,10 @@ def assert_replays(actual, expected, path="$"):
 def test_frozen_legacy_adapter_replay(monkeypatch, origin, engine, mode):
     case = f"{origin}/{engine}/{mode}"
     expected = json.loads(FIXTURE.read_text())[case]
+    if mode == "lem":
+        # The oracle predates the air behind the cone. Without it every byte still matches, so nothing else
+        # in the driver solve changed; the next test checks the results with it.
+        monkeypatch.setattr(driver_lem, "rear_air_load", lambda frequencies, spec: 0.0)
     actual, bases = characterization(monkeypatch, origin, engine, mode)
     if EXACT_PLATFORM:
         assert actual == expected
@@ -204,6 +208,37 @@ def test_frozen_legacy_adapter_replay(monkeypatch, origin, engine, mode):
             assert bases[name].dtype == frozen[name].dtype
             np.testing.assert_allclose(bases[name], frozen[name], rtol=REPLAY_RTOL, atol=0, err_msg=name)
     assert_replays(actual, expected)
+
+
+@pytest.mark.parametrize("origin,engine", [case[:2] for case in CASES if case[2] == "lem"])
+def test_driver_channel_carries_the_air_behind_its_cone(monkeypatch, origin, engine):
+    """The oracle's own numbers plus that air, worked out from the driver equation alone."""
+    before = json.loads(FIXTURE.read_text())[f"{origin}/{engine}/lem"]["channels"]
+    actual, bases = characterization(monkeypatch, origin, engine, "lem")
+    after = actual["channels"]
+    assert after["left"] == before["left"]
+    before, after, spec = before["right"], after["right"], _spec()
+    hz = np.asarray(before["impedance"]["frequencies"])
+    jw = 2j * np.pi * hz
+
+    def electrical(channel):
+        return np.asarray(channel["impedance"]["real"]) + 1j * np.asarray(channel["impedance"]["imaginary"])
+
+    # Z = Re + jw Le + Bl^2 / Zm, so the oracle's impedance gives the mechanical impedance it was solved with.
+    blocked = spec.re_ohm + jw * spec.le_mh * 1e-3
+    mechanical = spec.bl_t_m ** 2 / (electrical(before) - blocked)
+    heavier = mechanical + jw * piston_air_mass_kg(spec.sd_cm2 * 1e-4, hz)
+    np.testing.assert_allclose(electrical(after), blocked + spec.bl_t_m ** 2 / heavier, rtol=1e-10)
+    # Same voltage and front field: u = V Bl / (blocked Zm + Bl^2).
+    motion = (blocked * mechanical + spec.bl_t_m ** 2) / (blocked * heavier + spec.bl_t_m ** 2)
+    assert np.all(np.abs(motion - 1) > 0.01)
+    np.testing.assert_allclose(after["driver"]["cone_excursion_mm"]["values"],
+                               np.asarray(before["driver"]["cone_excursion_mm"]["values"]) * np.abs(motion), rtol=1e-10)
+    was, now = before["spl_on_axis"], after["spl_on_axis"]
+    np.testing.assert_allclose(now["spl"], np.asarray(was["spl"]) + 20 * np.log10(np.abs(motion)), atol=1e-9)
+    # The solver's phase convention is the conjugate of the engineering one above.
+    turned = np.asarray(now["phase_degrees"]) - np.asarray(was["phase_degrees"]) + np.degrees(np.angle(motion))
+    np.testing.assert_allclose((turned + 180) % 360 - 180, 0, atol=1e-9)
 
 
 def test_frozen_arrays_are_the_oracle_bytes():

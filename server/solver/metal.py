@@ -38,6 +38,7 @@ from .driver_lem import (
     hornlab_driver,
     one_way_peak_excursion_mm,
     radiation_mass_warning,
+    rear_air_load,
 )
 from .base import (
     CHANNEL_BASES_KEY,
@@ -1432,7 +1433,7 @@ def _coupled_cardioid_result(
     coupled = driver_coupling.coupled_cardioid_response(
         frequencies,
         driver=hornlab_driver(mf_channel.driver),
-        z_mm=z_mm,
+        z_mm=z_mm + rear_air_load(frequencies, mf_channel.driver),
         z_mf_from_port=z_mf_from_port,
         z_port_from_mf=z_port_from_mf,
         termination_load=termination_load,

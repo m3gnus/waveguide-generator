@@ -15,6 +15,8 @@ from server.solver.driver_lem import (
     source_area_warning,
     hornlab_driver,
     one_way_peak_excursion_mm,
+    rear_air_load,
+    rear_air_mass_kg,
     self_impedance_from_surface_average,
     validate_driver_mass,
 )
@@ -319,7 +321,7 @@ def test_scaling_is_the_conjugated_engineering_acceleration() -> None:
     coupled = driver_coupling.coupled_direct_radiator_response(
         freqs,
         driver=hornlab_driver(spec),
-        z_self=self_impedance_from_surface_average(freqs, p_avg, area),
+        z_self=self_impedance_from_surface_average(freqs, p_avg, area) + rear_air_load(freqs, spec),
         drive_voltage_v=2.83,
         rg_ohm=0.0,
     )
@@ -357,3 +359,51 @@ def test_driver_sheet_air_constants_are_the_driver_solves(monkeypatch) -> None:
     )
 
     assert seen == {"rho": pytest.approx(1.2041, rel=1e-12), "c": pytest.approx(343.0, rel=1e-12)}
+
+
+def piston_air_mass_kg(area_m2, frequencies_hz):
+    """One side of a baffled piston, from the defining integral (Rayleigh) instead of production's Struve function."""
+    x, weight = np.polynomial.legendre.leggauss(80)
+    x, weight = (x + 1) * np.pi / 4, weight * np.pi / 4
+    k2a = 4 * np.pi * np.asarray(frequencies_hz) / 343.0 * np.sqrt(area_m2 / np.pi)
+    integral = (np.sin(k2a[:, None] * np.cos(x)) * np.sin(x) ** 2) @ weight / k2a
+    return 8.0 * 1.2041 * (area_m2 / np.pi) ** 1.5 * integral
+
+
+def _resonance_hz(spec):
+    """Impedance peak of a driver whose front carries a baffled piston's low-frequency air mass."""
+    freqs = np.linspace(20.0, 90.0, 7001)
+    sd = spec.sd_cm2 * 1.0e-4
+    area = sd * spec.count
+    front_kg = 8.0 / 3.0 * 1.2041 * (sd / np.pi) ** 1.5
+    # Raw solver pressure of an acoustic mass M: z_eng = j w M, and z_eng = conj(-j w p) / S.
+    p_avg = np.full(freqs.size, front_kg / (spec.count * sd ** 2) * area, dtype=complex)
+    _, payload = channel_drive_scaling(freqs, p_avg, area, spec, drive_voltage_v=2.83, rg_ohm=0.0)
+    z = payload["electrical_impedance_ohm"]
+    return freqs[np.argmax(np.hypot(z["real"], z["imaginary"]))]
+
+
+@pytest.mark.parametrize("count", [1, 2])
+@pytest.mark.parametrize("sd_cm2,mms_g,fs", [(530.0, 60.0, 45.0), (210.0, 20.0, 40.0)])
+def test_driver_on_a_baffle_resonates_at_its_datasheet_frequency(count, sd_cm2, mms_g, fs) -> None:
+    sheet = dict(sd_cm2=sd_cm2, le_mh=0.0, cms_m_per_n=None, rms_kg_per_s=None, fs_hz=fs, qms=5.0, count=count)
+    assert _resonance_hz(_spec(**sheet, mmd_g=None, mms_g=mms_g)) == pytest.approx(fs, abs=0.02)
+
+
+def test_the_air_behind_the_cone_is_there_in_a_sealed_box_too() -> None:
+    sd, mms, fs, volume = 0.053, 0.060, 45.0, 0.040
+    spec = _spec(sd_cm2=530.0, le_mh=0.0, cms_m_per_n=None, rms_kg_per_s=None, fs_hz=fs, qms=5.0,
+                 mmd_g=None, mms_g=60.0, rear_volume_l=40.0)
+    stiffness = (2 * np.pi * fs) ** 2 * mms + 1.2041 * 343.0 ** 2 * sd ** 2 / volume
+    assert _resonance_hz(spec) == pytest.approx(np.sqrt(stiffness / mms) / (2 * np.pi), rel=1e-3)
+
+
+def test_the_air_behind_the_cone_fades_above_ka_1() -> None:
+    spec = _spec()
+    radius = np.sqrt(0.021 / np.pi)
+    ka = np.array([0.01, 2.0, 20.0])
+    mass = rear_air_mass_kg(ka * 343.0 / (2 * np.pi * radius), spec)
+    assert mass[0] == pytest.approx(8.0 / 3.0 * 1.2041 * radius ** 3, rel=1e-4)
+    # Tabulated Struve value H1(4) = 1.0697; X1(4) = 2 H1(4) / 4 against its low-frequency line 8 ka / 3 pi.
+    assert mass[1] / mass[0] == pytest.approx(1.0697 / 2 / (16 / (3 * np.pi)), rel=1e-3)
+    assert mass[2] < 0.01 * mass[0]

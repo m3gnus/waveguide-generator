@@ -8,6 +8,8 @@ pinned ``hornlab-sim`` for the lumped physics:
   ``_solver_surface_avg_to_self_impedance``). ``S`` is the source's full
   physical area — symmetry images move with the source, and ⟨p⟩ from a
   symmetry-reduced solve equals the full-domain average.
+- The solve loads the front of the cone only. ``rear_air_load`` adds the air
+  that moves along behind it, which the Mms -> Mmd rule took off both faces.
 - Basis scaling in the result's declared excitation basis (legacy acceleration):
   ``p_V = (jω·U/S)·p_basis`` (using velocity here was the historical
   −6 dB/oct + −90° bug recorded in the add-in's July 2026 implementation
@@ -26,6 +28,7 @@ import math
 from typing import Any
 
 import numpy as np
+from scipy.special import struve
 
 from hornlab_sim.methods import driver, driver_coupling, radiation_impedance
 from hornlab_sim.methods.driver_coupling import MMD_CORRECTION_WARN
@@ -73,6 +76,30 @@ def self_impedance_from_surface_average(
     raw = np.asarray(surface_pressure_avg_raw, dtype=np.complex128).reshape(-1)
     scale = pressure_per_velocity_scale(frequencies_hz, excitation_normalization)
     return solver_to_engineering(scale * raw) / float(area_m2)
+
+
+def rear_air_mass_kg(frequencies_hz: np.ndarray, spec: DriverSpec) -> np.ndarray:
+    """Air moving with the back of one cone, per frequency.
+
+    The reactance of a baffled piston, ``rho c Sd X1(2ka)`` with ``X1(z) = 2 H1(z)/z`` (Beranek). At low
+    frequencies it is one face of the free-air radiation mass; above ka = 1 it fades.
+    """
+
+    area = spec.sd_cm2 * 1.0e-4
+    rho, c = radiation_impedance.RHO_AIR, radiation_impedance.C_AIR
+    omega = 2.0 * np.pi * np.asarray(frequencies_hz, dtype=np.float64)
+    z = 2.0 * omega / c * math.sqrt(area / math.pi)
+    return rho * c * area * 2.0 * struve(1, z) / (z * omega)
+
+
+def rear_air_load(frequencies_hz: np.ndarray, spec: DriverSpec) -> np.ndarray:
+    """Engineering acoustic impedance of that air, for all of the channel's cones together.
+
+    It is there in the open and in a sealed box, whose compliance is separate.
+    """
+
+    omega = 2.0 * np.pi * np.asarray(frequencies_hz, dtype=np.float64)
+    return 1j * omega * rear_air_mass_kg(frequencies_hz, spec) / (spec.count * (spec.sd_cm2 * 1.0e-4) ** 2)
 
 
 def validate_driver_mass(spec: DriverSpec) -> None:
@@ -201,7 +228,7 @@ def channel_drive_scaling(
     coupled = driver_coupling.coupled_direct_radiator_response(
         frequencies,
         driver=driver,
-        z_self=z_self,
+        z_self=z_self + rear_air_load(frequencies, spec),
         rear_chamber_volume_m3=(
             spec.rear_volume_l * 1.0e-3 if spec.rear_volume_l is not None else None
         ),
