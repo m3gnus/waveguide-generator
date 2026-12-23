@@ -1,0 +1,451 @@
+"""A CAD replay whose model this build triangulates differently opens on its saved mesh.
+
+``cad-half-68bdc4662.wgreplay`` holds a gmsh 4.15.2 mesh of 470 triangles; gmsh 5
+makes 472 of the same model. Its refusals here are packages that are consistent in
+themselves (every digest and the solve identity recomputed), so only the check named
+stands between them and a solve.
+"""
+
+import asyncio
+import base64
+from copy import deepcopy
+from dataclasses import replace
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from server.cadlink.intake.ingest import build_deferred_viewport, ingest_bundle
+from server.cadlink.interpretation.domain_decision import _sha256, decision_problem, decision_sha256
+from server.jobs import mesh_replay
+from server.jobs.mesh_replay import _digest, _other_surface, _saved_mesh_build
+from server.mesh.artifact import read_verified_import_mesh
+from server.mesh.file_import import FileMesh, mesh_text, parse_file_mesh
+from server.mesh.imported import SYMMETRY_RULES
+from server.mesh.prepared_record import solve_model_sha256
+from server.tests._frozen_bytes import off_frozen_platform
+from test_file_mesh_roles_symmetry import box_mesh
+from test_mesh_replay import CAD_HALF_68BDC4662_PLATFORM, app_for, call, package_solve_identity, rehash
+
+FIXTURE = Path(__file__).parent / "fixtures/mesh_replay/cad-half-68bdc4662.wgreplay"
+
+
+def reseal(package):
+    """Every digest a package holds, recomputed from what it now holds."""
+
+    interpretation = package["interpretation"]
+    package["solver_sha256"] = _digest(package["solver_msh_text"])
+    decision = interpretation["domain_decision"]
+    decision["identity"]["mesh_content_sha256"] = package["solver_sha256"]
+    decision["identity"]["observations_sha256"] = _sha256(interpretation["domain_interpretation"]["observations"])
+    decision["identity"]["decision_sha256"] = decision_sha256(decision)
+    package["solve_model_sha256"] = package_solve_identity(package)
+    rehash(package)
+    return package
+
+
+async def solve(app, runtime, opened, press):
+    accepted = await call(app, "POST", "/api/solve", {**opened["request"], "client_request_id": press})
+    await runtime.wait_idle()
+    assert runtime.store.get_job_row(accepted["job_id"])["status"] == "complete"
+    return accepted["job_id"]
+
+
+@pytest.fixture(scope="module")
+def packages(tmp_path_factory):
+    """The saved package as its build sealed it, and as this build exports the opened run."""
+
+    pytest.importorskip("gmsh")
+    elsewhere = off_frozen_platform(CAD_HALF_68BDC4662_PLATFORM)
+    if elsewhere:
+        pytest.skip(elsewhere)
+    other = json.loads(FIXTURE.read_bytes())
+
+    async def export():
+        app, store, runtime, _ = app_for(tmp_path_factory.mktemp("exporting"))
+        try:
+            opened = await call(app, "POST", "/api/mesh-replay", other)
+            job_id = await solve(app, runtime, opened, "export-press")
+            return await call(app, "GET", f"/api/jobs/{job_id}/mesh-replay")
+        finally:
+            await runtime.shutdown()
+            store.close()
+
+    own = asyncio.run(export())
+    assert own["interpretation"]["symmetry"]["symmetry_rules"] == SYMMETRY_RULES
+    assert "symmetry_rules" not in other["interpretation"]["symmetry"]
+    assert own["solver_msh_text"] == other["solver_msh_text"]
+    # The helper changes nothing about a package that is already consistent.
+    for package in (own, other):
+        assert reseal(deepcopy(package)) == package
+    return {"own-rules": own, "other-rules": other}
+
+
+@pytest.mark.parametrize("rules", ["own-rules", "other-rules"])
+def test_the_saved_mesh_is_opened_solved_and_exported_again(tmp_path, packages, rules):
+    package = packages[rules]
+    saved = package["solver_msh_text"]
+
+    async def scenario():
+        app, store, runtime, engine = app_for(tmp_path / "opened")
+        try:
+            opened = await call(app, "POST", "/api/mesh-replay", package)
+            record = opened["record"]
+            # Every statement about the mesh is about the saved one.
+            assert record["msh_text"] == read_verified_import_mesh(record) == saved
+            assert record["mesh_content_sha256"] == package["solver_sha256"]
+            assert record["mesh"]["stats"]["triangle_count"] == 470
+            assert record["mesh"]["stats"]["tag_counts"] == {"1": 462, "101": 8}
+            assert record["sizing_estimate"]["measured"]["n_triangles"] == 470
+            assert record["mesh"]["integrity"]["off_plane_open_edge_count"] == 0
+            assert "surface_deviation" not in record["mesh"]["metadata"]
+            assert record["domain_interpretation"] == package["interpretation"]["domain_interpretation"]
+            assert decision_problem(record) is None
+            assert record["solve_model_sha256"] == solve_model_sha256(record)
+            if rules == "own-rules":
+                assert record["solve_model_sha256"] == package["solve_model_sha256"]
+            assert "mesh_lookup_key" not in record
+            # Repeated and simultaneous opens, and a restart, reuse the one record.
+            assert await asyncio.gather(*(call(app, "POST", "/api/mesh-replay", package) for _ in range(2))) \
+                == [opened, opened]
+            store.close()
+            store.initialize()
+            assert await call(app, "POST", "/api/mesh-replay", package) == opened
+            assert len(store.ingest_records()) == 1
+            job_id = await solve(app, runtime, opened, "press")
+            assert [run[1] for run in engine.calls] == [saved]
+            assert runtime.store.get_mesh_artifact(job_id) == saved
+            exported = await call(app, "GET", f"/api/jobs/{job_id}/mesh-replay")
+            assert exported["solver_msh_text"] == saved
+            assert exported["solve_model_sha256"] == record["solve_model_sha256"]
+        finally:
+            await runtime.shutdown()
+            store.close()
+        app, store, runtime, _ = app_for(tmp_path / "again")
+        try:
+            again = await call(app, "POST", "/api/mesh-replay", exported)
+            assert again["record"]["msh_text"] == saved
+            assert again["record"]["solve_model_sha256"] == record["solve_model_sha256"]
+        finally:
+            await runtime.shutdown()
+            store.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("delivered_first", [False, True])
+def test_a_cad_delivery_of_the_same_model_never_gets_the_saved_mesh(tmp_path, packages, delivered_first):
+    package = packages["own-rules"]
+    saved = package["solver_msh_text"]
+
+    async def scenario():
+        app, store, runtime, _ = app_for(tmp_path)
+
+        bundle = tmp_path / "sent.wgreturn"
+        bundle.mkdir()
+        (bundle / "wgreturn.json").write_bytes(package["manifest_text"].encode())
+        for name, encoded in package["members_base64"].items():
+            (bundle / name).write_bytes(base64.b64decode(encoded))
+
+        async def deliver():
+            return await asyncio.to_thread(
+                ingest_bundle, bundle, package["request"]["geometry"]["mesh"], [], store, tmp_path,
+                prep_options=package["preparation"], defer_viewport=True)
+
+        try:
+            if delivered_first:
+                assert (await deliver())["mesh_cache_hit"] is False
+            opened = (await call(app, "POST", "/api/mesh-replay", package))["record"]
+            assert opened["msh_text"] == read_verified_import_mesh(opened) == saved
+            delivered = await deliver()
+            # Served from the cache (the replay's own rebuild fills it too), and not the saved mesh.
+            assert delivered["mesh_cache_hit"] is True
+            assert delivered["mesh"]["stats"]["triangle_count"] == 472
+            assert read_verified_import_mesh(delivered) != saved
+            assert delivered["mesh_store_path"] != opened["mesh_store_path"]
+            assert delivered["solve_model_sha256"] != opened["solve_model_sha256"]
+            index = [path.read_text().strip() for path in (tmp_path / "imports/meshes/index").iterdir()]
+            assert delivered["mesh_cache_key"] in index and opened["mesh_cache_key"] not in index
+            # ... and no delivery disturbed the opened run, whose display mesh can still be made.
+            assert read_verified_import_mesh(opened) == saved
+            assert (await call(app, "POST", "/api/mesh-replay", package))["record"]["ingest_id"] == opened["ingest_id"]
+            display = await asyncio.to_thread(build_deferred_viewport, opened, tmp_path)
+            assert display["transformed_geometry_hash"] == opened["transformed_geometry_hash"]
+        finally:
+            await runtime.shutdown()
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def _moved(mesh):
+    # A thousandth of a millimetre along the axis: far less than any area shows.
+    mesh.points[:, 2] += 1e-6
+    return mesh
+
+
+def _scaled(mesh):
+    mesh.points[:] *= 1 + 2e-5
+    return mesh
+
+
+def _holed(mesh):
+    keep = np.arange(len(mesh.triangles)) != int(np.argmin(_areas(mesh)))
+    return FileMesh(mesh.points, mesh.triangles[keep], mesh.tags[keep], mesh.names)
+
+
+def _retagged(mesh):
+    mesh.tags[int(np.flatnonzero(mesh.tags == 101)[0])] = 1
+    return mesh
+
+
+def _renamed(mesh):
+    return FileMesh(mesh.points, mesh.triangles, mesh.tags,
+                    {tag: name.replace("role=HF", "role=MF") for tag, name in mesh.names.items()})
+
+
+def _flipped(mesh):
+    return FileMesh(mesh.points, mesh.triangles[:, [0, 2, 1]], mesh.tags, mesh.names)
+
+
+def _off_the_mirror(mesh):
+    # One rim corner a thousandth of a millimetre off the x = 0 mirror plane.
+    corner = int(np.flatnonzero((mesh.points[:, 0] == 0) & (mesh.points[:, 1] > 1e-3))[0])
+    mesh.points[corner, 0] = 1e-6
+    return mesh
+
+
+def _areas(mesh):
+    a, b, c = (mesh.points[mesh.triangles[:, corner]] for corner in range(3))
+    return np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2
+
+
+@pytest.mark.parametrize("rules", ["own-rules", "other-rules"])
+@pytest.mark.parametrize("change,problem", [
+    (_moved, "its outer dimensions differ"),
+    (_scaled, "its outer dimensions differ"),
+    (_holed, "a surface has another shape, place, facing or opening"),
+    (_retagged, "a surface has another shape, place, facing or opening"),
+    (_flipped, "a surface has another shape, place, facing or opening"),
+    (_renamed, "its surface groups are named or tagged differently"),
+    (_off_the_mirror, "its symmetry cut does not verify"),
+])
+def test_a_package_with_another_mesh_is_refused(tmp_path, monkeypatch, packages, rules, change, problem):
+    package = deepcopy(packages[rules])
+    package["solver_msh_text"] = mesh_text(change(parse_file_mesh(package["solver_msh_text"])))
+    refuse(tmp_path, monkeypatch, reseal(package), rules, "solver_mesh", problem)
+
+
+def test_the_same_mesh_written_another_way_is_accepted(tmp_path, packages):
+    """The control for the refusals above: their rewriting and resealing alone refuse nothing."""
+
+    package = deepcopy(packages["other-rules"])
+    package["solver_msh_text"] = mesh_text(parse_file_mesh(package["solver_msh_text"]))
+    assert package["solver_msh_text"] != packages["other-rules"]["solver_msh_text"]
+    reseal(package)
+
+    async def scenario():
+        app, store, runtime, _ = app_for(tmp_path)
+        try:
+            opened = await call(app, "POST", "/api/mesh-replay", package)
+            assert opened["record"]["msh_text"] == package["solver_msh_text"]
+        finally:
+            await runtime.shutdown()
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def refuse(tmp_path, monkeypatch, package, rules, failed, problem=None):
+    diagnostics = []
+    monkeypatch.setattr(mesh_replay, "record_preparation_diagnostic",
+                        lambda stage, evidence, **_kwargs: diagnostics.append(evidence))
+
+    async def scenario():
+        app, store, runtime, _ = app_for(tmp_path)
+        try:
+            answer = await call(app, "POST", "/api/mesh-replay", package, expected=422)
+            assert store.ingest_records() == []
+            return answer["detail"]
+        finally:
+            await runtime.shutdown()
+            store.close()
+
+    detail = asyncio.run(scenario())
+    assert detail == (mesh_replay.CAD_REPLAY_MISMATCH if rules == "own-rules" else mesh_replay.CAD_REPLAY_OTHER_RULES)
+    assert failed in diagnostics[0]["failed"]
+    if problem is None:
+        # The solve identity covers most of these fields, so it may fail with them.
+        assert [name for name in diagnostics[0]["failed"] if name == failed or name != "solve_model_sha256"] == [failed]
+        assert diagnostics[0]["saved_mesh_problem"] is None
+    else:
+        assert diagnostics[0]["saved_mesh_problem"].startswith(problem)
+
+
+def _set(*path, value):
+    def change(package):
+        target = package
+        for key in path[:-1]:
+            target = target[key]
+        assert target[path[-1]] != value
+        target[path[-1]] = value
+    return change
+
+
+@pytest.mark.parametrize("rules", ["own-rules", "other-rules"])
+@pytest.mark.parametrize("change,failed,sealed", [
+    # What decides the physics is compared exactly, however the mesh was made.
+    (_set("interpretation", "symmetry", "reflected_planes", value=["x0"]), "interpretation.symmetry", True),
+    (_set("interpretation", "domain_interpretation", "conclusions", "y0", "status", value="straddles"),
+     "interpretation.domain_interpretation", True),
+    # A count may differ; an opening that is not there may not.
+    (_set("interpretation", "domain_interpretation", "observations", "other_open_edges", value=3),
+     "interpretation.domain_interpretation", True),
+    (_set("interpretation", "domain_decision", "confidence", value="refused"), "interpretation.domain_decision", True),
+    (_set("interpretation", "sources", 0, "role", value="MF"), "interpretation.sources", True),
+    (_set("interpretation", "anchor", "design_id", value="other"), "interpretation.anchor", True),
+    (_set("interpretation", "polar_grid_derivation", "axes", "horizontal", "minimum_deg", value=-180.0),
+     "interpretation.polar_grid_derivation", True),
+    (_set("interpretation", "post_cut_source_areas", "source-hf", "retained_child_area_mm2", value=1.0),
+     "interpretation.post_cut_source_areas", True),
+    # The package's own statements must hold together.
+    (_set("interpretation", "domain_decision", "identity", "observations_sha256", value="sha256:" + "0" * 64),
+     "package_domain_decision", False),
+    (_set("solve_model_sha256", value="sha256:" + "0" * 64), "solve_model_sha256", False),
+])
+def test_a_saved_mesh_does_not_excuse_other_differences(tmp_path, monkeypatch, packages, rules, change, failed, sealed):
+    package = deepcopy(packages[rules])
+    change(package)
+    (reseal if sealed else rehash)(package)
+    refuse(tmp_path, monkeypatch, package, rules, failed)
+
+
+# -- the comparison itself, on every platform -------------------------------------------
+
+
+def _other_diagonals(mesh):
+    """The same flat faces, two triangles in each cut along the other diagonal."""
+
+    triangles = mesh.triangles.copy()
+    changed = 0
+    for first in range(len(triangles)):
+        for second in range(first + 1, len(triangles)):
+            shared = sorted(set(triangles[first]) & set(triangles[second]))
+            if len(shared) != 2 or mesh.tags[first] != mesh.tags[second]:
+                continue
+            a, b = shared
+            while triangles[first][0] in shared:
+                triangles[first] = np.roll(triangles[first], 1)
+            apex, a, b = triangles[first]
+            other = next(int(node) for node in triangles[second] if node not in shared)
+            replacement = np.array([[apex, a, other], [other, b, apex]])
+            corners = mesh.points[replacement]
+            normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+            before = mesh.points[triangles[first]]
+            normal = np.cross(before[1] - before[0], before[2] - before[0])
+            if np.allclose(normals, normal, atol=1e-12):
+                triangles[[first, second]] = replacement
+                changed += 1
+                break
+        if changed == 4:
+            return FileMesh(mesh.points, triangles, mesh.tags, mesh.names)
+    raise AssertionError("the box has flat quadrilaterals")
+
+
+def _refined(mesh):
+    points, triangles, tags = mesh.points.tolist(), [], []
+    for (a, b, c), tag in zip(mesh.triangles, mesh.tags, strict=True):
+        points.append(mesh.points[[a, b, c]].mean(axis=0).tolist())
+        centre = len(points) - 1
+        triangles += [[a, b, centre], [b, c, centre], [c, a, centre]]
+        tags += [tag] * 3
+    return FileMesh(np.asarray(points), np.asarray(triangles), np.asarray(tags), mesh.names)
+
+
+def _built(mesh, planes=()):
+    return {
+        "msh_text": mesh_text(mesh), "symmetry": {"domain_planes": list(planes)},
+        "stats": {"units": "m", "domain_multiplier": 1.0}, "sizing_estimate": {}, "reflection": None,
+    }
+
+
+@pytest.mark.parametrize("planes", [(), ("x0",), ("x0", "y0")])
+def test_another_triangulation_of_the_same_surface_is_adopted(planes):
+    mesh = box_mesh(planes=planes)
+    other = _other_diagonals(mesh)
+    assert mesh_text(other) != mesh_text(mesh)
+    adopted, problem = _saved_mesh_build(_built(mesh, planes), mesh_text(other))
+    assert problem is None
+    assert adopted["msh_text"] == mesh_text(other)
+    # The same bytes adopt nothing: the ordinary record stands.
+    assert _saved_mesh_build(_built(mesh, planes), mesh_text(mesh)) == (None, None)
+
+
+def _with_shell(mesh, *, flipped=False, dx=0.0):
+    """The box with a small closed shell inside it, which its outer dimensions do not show."""
+
+    small = box_mesh()
+    points = small.points * 0.1 + np.array([0.08 + dx, 0.08, 0.1])
+    faces = small.triangles[:, [0, 2, 1]] if flipped else small.triangles
+    return FileMesh(np.concatenate((mesh.points, points)), np.concatenate((mesh.triangles, faces + len(mesh.points))),
+                    np.concatenate((mesh.tags, np.ones(len(faces), dtype=int))), mesh.names)
+
+
+def _unused_corner(mesh):
+    return FileMesh(np.concatenate((mesh.points, [[0.1, 0.1, 0.1]])), mesh.triangles, mesh.tags, mesh.names)
+
+
+def _degenerate(mesh):
+    first = mesh.triangles[0]
+    return FileMesh(mesh.points, np.concatenate((mesh.triangles, [[first[0], first[0], first[1]]])),
+                    np.concatenate((mesh.tags, [mesh.tags[0]])), mesh.names)
+
+
+def _pinhole(mesh, *, open_=False):
+    """One triangle with a tiny one inside it; ``open_`` leaves that one out. No area shows it."""
+
+    corners = mesh.triangles[0]
+    centre = mesh.points[corners].mean(axis=0)
+    a, b, c = corners
+    d, e, f = range(len(mesh.points), len(mesh.points) + 3)
+    ring = [[a, b, d], [b, e, d], [b, c, e], [c, f, e], [c, a, f], [a, d, f]] + ([] if open_ else [[d, e, f]])
+    return FileMesh(
+        np.concatenate((mesh.points, centre + (mesh.points[corners] - centre) * 1e-3)),
+        np.concatenate((mesh.triangles[1:], ring)),
+        np.concatenate((mesh.tags[1:], np.full(len(ring), mesh.tags[0]))), mesh.names)
+
+
+@pytest.mark.parametrize("base,change,problem", [
+    (box_mesh, _flipped, "a surface has another shape"),
+    (box_mesh, _holed, "a surface has another shape"),
+    (lambda: _pinhole(box_mesh()), lambda _mesh: _pinhole(box_mesh(), open_=True), "a surface has another shape"),
+    (lambda: _with_shell(box_mesh()), lambda _mesh: _with_shell(box_mesh(), flipped=True), "a surface has another shape"),
+    (lambda: _with_shell(box_mesh()), lambda _mesh: _with_shell(box_mesh(), dx=1e-3), "a surface has another shape"),
+    (box_mesh, _refined, "it has 144 triangles where this model gives 48"),
+    (box_mesh, _unused_corner, "it has corners no triangle uses"),
+    (box_mesh, _degenerate, "its triangles do not form a valid surface"),
+])
+def test_what_no_triangulation_changes_must_agree(base, change, problem):
+    mesh = base()
+    adopted, found = _saved_mesh_build(_built(mesh), mesh_text(change(base())))
+    assert adopted is None
+    assert found.startswith(problem)
+
+
+def test_the_saved_mesh_is_held_to_the_size_limits(monkeypatch):
+    from server.mesh import builder
+
+    mesh = box_mesh()
+    other = mesh_text(_other_diagonals(mesh))
+    with monkeypatch.context() as limited:
+        limited.setattr(builder, "MAX_SOLVER_MESH_ARTIFACT_TRIANGLES", 10)
+        adopted, problem = _saved_mesh_build(_built(mesh), other)
+        assert adopted is None and "triangles" in problem
+    with monkeypatch.context() as limited:
+        limit = replace(builder.dense_solver_memory_limit(), bytes=1)
+        limited.setattr(builder, "dense_solver_memory_limit", lambda: limit)
+        adopted, problem = _saved_mesh_build(_built(mesh), other)
+        assert adopted is None and "memory" in problem
+    assert _saved_mesh_build(_built(mesh), "not a mesh")[0] is None
+    assert _other_surface(mesh, mesh) is None

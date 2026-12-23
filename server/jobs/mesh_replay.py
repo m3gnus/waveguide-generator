@@ -13,9 +13,10 @@ import json
 from pathlib import Path
 import threading
 import tempfile
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Mapping
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
+import numpy as np
 from pydantic import Field, JsonValue
 
 from server.jobs.design_reader import read_request
@@ -27,10 +28,14 @@ from server.cadlink.intake.ingest import ingest_bundle, read_snapshot
 from server.cadlink.intake.readings import ensure_frame_suggestion, decide_record_frame, store_frame_decision, record_frame_decision, record_preparation_diagnostic
 from server.cadlink.wgreturn import _parse_manifest, _portable_member_name, validate_manifest
 from server.cadlink.intake.isolation import ChildRefusal
+from server.cadlink.interpretation.domain_decision import decision_problem
 from server.jobs.models import ImportedGeometrySource, SolveRequest
 from server.jobs.runtime.core import _solved_under_legacy_axial
 from server.jobs.runtime.cad_lane import _imported_symmetry_metadata
+from server.contracts.geometry import SYMMETRY_PLANE_AXIS
 from server.mesh.artifact import ImportedMeshArtifactError, read_verified_import_mesh
+from server.mesh.builder import _enforce_artifact_triangle_ceiling, _enforce_dense_solver_memory_ceiling
+from server.mesh.errors import MeshTooLarge, SolverMemoryTooLarge
 from server.mesh.file_import import FileMesh, MAX_MESH_BYTES, mesh_text, parse_file_mesh, prepare_file_mesh
 from server.jobs.request_cancellation import ClientDisconnected, RequestCancellation
 from server.jobs.operation_progress import request_operation
@@ -38,7 +43,9 @@ from server.mesh.preparation_fence import PreparationSuperseded
 from server.mesh.child import MesherChildError, MesherCrashError
 from server.mesh.prepared_gc import prepared_mesh_use
 from server.mesh.records import get_prepared_mesh
-from server.solver.imported import AXIAL_CONTRACT_VERSION
+from server.mesh.imported import SYMMETRY_SNAP_TOLERANCE_MM, _tag_areas, verify_imported_reduced_mesh
+from server.mesh.integrity import mesh_element_quality_report, mesh_integrity_report
+from server.solver.imported import AXIAL_CONTRACT_VERSION, imported_domain_planes, imported_symmetry_from_cut_planes
 from server.platform.temp_session import temporary_directory_root
 
 MAX_REPLAY_BYTES = 64 * 1024 * 1024
@@ -82,11 +89,32 @@ SYMMETRY_DECISION_FIELDS = (
 )
 
 
-#: A package this build's symmetry rules exported that this build no longer
-#: reconstructs exactly.
+#: What an interpretation measures on a mesh: it moves with the triangulation
+#: while the surface stays the same. What was concluded from it does not.
+MESH_MEASUREMENTS = frozenset({
+    "negative_vertices", "positive_vertices", "on_plane_vertices", "rim_edges", "rigid_cut_rim_edges",
+    "cap_triangles", "cap_area_mm2", "other_open_edges", "free_edges",
+    "meshed_area_before_mm2", "meshed_area_after_mm2",
+})
+#: The digests a domain decision holds of the mesh and of what was measured on it.
+MESH_DIGESTS = frozenset({"decision_sha256", "mesh_content_sha256", "observations_sha256"})
+
+#: How far a saved mesh's surface may be from the rebuilt one, relative to each
+#: surface's area. Two mesher versions put the corners inside a curved surface
+#: in slightly different places; the most that moved any surface's area was 6.4e-5
+#: between gmsh 4.15.2 and 5.0.0, and 5.1e-4 between macOS arm64 and Linux x86-64.
+#: The outer dimensions did not move at all.
+SAVED_MESH_REL_TOLERANCE = 1.0e-3
+#: The most the triangle count may differ: a coarser or finer mesh of the same
+#: surface was not made with this file's mesh sizes. Measured: 1.3 %.
+SAVED_MESH_COUNT_REL_TOLERANCE = 0.1
+
+#: A package this build's symmetry rules exported whose mesh or settings are
+#: not what its CAD model gives here.
 CAD_REPLAY_MISMATCH = (
-    "This WG version cannot reconstruct the CAD run's exact mesh and interpretation. "
-    "Open it with the exporting version, or send the model again and start a new solve."
+    "The mesh or settings saved in this file do not match its CAD model as this WG version "
+    "prepares it, so the run cannot be reopened. "
+    "Open it with the version that saved it, or send the model again from CAD and start a new solve."
 )
 #: A package exported under other rules (an earlier build's, or a newer
 #: one's) whose mesh or decision this build's preparation does not reproduce.
@@ -110,7 +138,8 @@ class CadReplayMismatch(ValueError):
 
 class CadReplayInterpretation(JobModel):
     # Only solve interpretation, never storage, provenance approvals or a row.
-    # Every field is re-derived by ingestion and compared, not adopted.
+    # Every field is re-derived by ingestion and compared, never adopted; only
+    # the package's mesh can be (``_saved_mesh_build``).
     normalisation: dict[str, JsonValue]
     symmetry: dict[str, JsonValue]
     domain_interpretation: dict[str, JsonValue]
@@ -130,7 +159,7 @@ class CadReplayInterpretation(JobModel):
             raise ValueError("This CAD run has no complete retained interpretation. Prepare and solve it again before exporting replay.")
         return cls.model_validate({key: record[key] for key in cls.model_fields})
 
-    def solve_form(self, *, other_rules: bool = False) -> CadReplayInterpretation:
+    def solve_form(self, *, other_rules: bool = False, other_mesh: bool = False) -> CadReplayInterpretation:
         """This interpretation as a replay compares it: only what the solve uses.
 
         The domain decision is compared as its v1 fields (``v1_projection``):
@@ -144,6 +173,11 @@ class CadReplayInterpretation(JobModel):
         symmetry report is compared as its decision
         (:data:`SYMMETRY_DECISION_FIELDS`), not as the evidence those rules
         gathered.
+
+        ``other_mesh``: this build triangulated the model differently, so what
+        was counted on a mesh (:data:`MESH_MEASUREMENTS`) is compared as
+        whether there was any. The conclusions drawn from it, the planes,
+        sources, areas and frame are compared as they are.
         """
 
         from server.cadlink.interpretation.domain_decision import v1_projection
@@ -151,7 +185,18 @@ class CadReplayInterpretation(JobModel):
         update: dict[str, Any] = {"domain_decision": v1_projection(self.domain_decision)}
         if other_rules:
             update["symmetry"] = {key: self.symmetry.get(key) for key in SYMMETRY_DECISION_FIELDS}
+        if other_mesh:
+            decision = _without_measurements(update["domain_decision"])
+            decision["identity"] = {key: value for key, value in decision["identity"].items() if key not in MESH_DIGESTS}
+            update.update(domain_decision=decision, domain_interpretation=_without_measurements(self.domain_interpretation))
         return self.model_copy(update=update)
+
+
+def _without_measurements(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: bool(item) if key in MESH_MEASUREMENTS else _without_measurements(item)
+                for key, item in value.items()}
+    return [_without_measurements(item) for item in value] if isinstance(value, list) else value
 
 
 class CadMeshReplayPackage(JobModel):
@@ -468,25 +513,149 @@ def restore_mesh_replay(
         }
 
 
+def _surface_parts(mesh: FileMesh) -> np.ndarray:
+    """One row per connected piece of each tagged surface: what its triangulation does not change.
+
+    The tag and the Euler characteristic (a hole, a handle or a tear changes
+    it), then the surface's area, area vector, first moment and enclosed-volume
+    integral, which move with its size, facing, place and winding.
+    """
+
+    from hornlab_mesher.symmetry import edge_connected_components
+
+    shells = edge_connected_components(mesh.triangles)
+    rows = []
+    for shell, tag in np.unique(np.column_stack((shells, mesh.tags)), axis=0):
+        faces = mesh.triangles[(shells == shell) & (mesh.tags == tag)]
+        edges = np.unique(np.sort(faces[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1), axis=0)
+        a, b, c = (mesh.points[faces[:, corner]] for corner in range(3))
+        vectors = np.cross(b - a, c - a) / 2
+        areas = np.linalg.norm(vectors, axis=1)
+        rows.append([
+            tag, len(np.unique(faces)) - len(edges) + len(faces),
+            areas.sum(), *vectors.sum(axis=0), *(areas[:, None] * (a + b + c) / 3).sum(axis=0),
+            (vectors * a).sum() / 3,
+        ])
+    return np.asarray(rows, dtype=float)
+
+
+def _other_surface(saved: FileMesh, rebuilt: FileMesh) -> str | None:
+    """Why ``saved`` is not another triangulation of ``rebuilt``'s tagged surface, or None."""
+
+    if saved.names != rebuilt.names:
+        return "its surface groups are named or tagged differently"
+    counts = len(saved.triangles), len(rebuilt.triangles)
+    if abs(counts[0] - counts[1]) > SAVED_MESH_COUNT_REL_TOLERANCE * counts[1]:
+        return f"it has {counts[0]} triangles where this model gives {counts[1]}"
+    if len(np.unique(saved.triangles)) != len(saved.points):
+        return "it has corners no triangle uses"
+    corners = [np.stack((mesh.points.min(axis=0), mesh.points.max(axis=0))) for mesh in (saved, rebuilt)]
+    if np.abs(corners[0] - corners[1]).max() > SYMMETRY_SNAP_TOLERANCE_MM * 1e-3:
+        return "its outer dimensions differ"
+    ours, theirs = _surface_parts(rebuilt), _surface_parts(saved)
+    size = float(np.linalg.norm(corners[1][1] - corners[1][0]))
+    allowed = SAVED_MESH_REL_TOLERANCE * ours[:, 2:3] * np.array([1.0] * 4 + [size] * 4)
+    off = np.abs(theirs[None] - ours[:, None])
+    same = (off[:, :, :2] == 0).all(axis=2) & (off[:, :, 2:] <= allowed[:, None]).all(axis=2)
+    if len(ours) != len(theirs) or not same.any(axis=0).all() or not same.any(axis=1).all():
+        return "a surface has another shape, place, facing or opening"
+    return None
+
+
+def _saved_mesh_build(built: Mapping[str, Any], saved_text: str) -> tuple[dict[str, Any] | None, str | None]:
+    """``built`` with the replay file's mesh in place of its own, or why that mesh is not used.
+
+    ``(None, None)`` when both are the same bytes: the ordinary build stands.
+    The saved mesh is held to what every prepared CAD mesh is held to
+    (``build_imported_mesh``: the size limits, the topology check, the shared
+    reduced-mesh check) and must be the surface this build just meshed. What
+    the record then says was measured on a mesh is measured on this one; what
+    could only be measured while meshing the CAD model is left out.
+    """
+
+    from hornlab_mesher import estimate_solve_cost
+
+    if saved_text == built["msh_text"]:
+        return None, None
+    planes = imported_domain_planes(built)
+    try:
+        saved = parse_file_mesh(saved_text)
+        problem = _other_surface(saved, parse_file_mesh(str(built["msh_text"])))
+        _enforce_artifact_triangle_ceiling(len(saved.triangles))
+        _enforce_dense_solver_memory_ceiling(
+            saved.triangles, imported_symmetry_from_cut_planes(planes).quadrants, tags=saved.tags)
+    except (ValueError, MeshTooLarge, SolverMemoryTooLarge) as exc:
+        return None, str(exc)
+    integrity = mesh_integrity_report(
+        saved.points, saved.triangles, symmetry_plane_axes=tuple(SYMMETRY_PLANE_AXIS[plane] for plane in planes))
+    verification = verify_imported_reduced_mesh(saved.points * 1000.0, saved.triangles, cut_planes=planes)
+    if not integrity["valid"]:
+        problem = problem or "its triangles do not form a valid surface"
+    if planes and not verification["verified"]:
+        problem = problem or f"its symmetry cut does not verify: {verification['reason']}"
+    if problem is not None:
+        return None, problem
+    tags, counts = np.unique(saved.tags, return_counts=True)
+    adopted = {
+        **built,
+        "msh_text": saved_text,
+        "stats": {
+            **{key: built["stats"][key] for key in ("units", "domain_multiplier")},
+            "vertex_count": len(saved.points), "triangle_count": len(saved.triangles),
+            "tag_counts": {str(tag): int(count) for tag, count in zip(tags, counts, strict=True)},
+            "integrity": integrity,
+        },
+        "integrity": integrity,
+        "metadata": {
+            "element_shape": mesh_element_quality_report(saved.points, saved.triangles),
+            # Marks the record's mesh as the replay file's own.
+            "adopted_from_replay": {"rebuilt_mesh_sha256": _digest(str(built["msh_text"]))},
+        },
+        "symmetry_verification": {
+            **(built.get("symmetry_verification") or {}), **verification,
+            "integrity_off_plane_open_edge_count": integrity["off_plane_open_edge_count"],
+        },
+        "sizing_estimate": {
+            **built["sizing_estimate"], "measured": estimate_solve_cost(len(saved.triangles)).to_dict(),
+        },
+    }
+    if built.get("reflection"):
+        adopted["reflection"] = {**built["reflection"], "final_tag_areas": {
+            str(tag): area for tag, area in _tag_areas(saved.points * 1000.0, saved.triangles, saved.tags).items()}}
+    return adopted, None
+
+
 def _restore_cad_mesh(runtime: Any, store: Any, data_dir: Path, package: CadMeshReplayPackage,
                             lock: Any, *, commit_guard: Any = None) -> dict[str, Any]:
     from server.mesh.imported import SYMMETRY_RULES
     from server.mesh.prepared_record import solve_model_sha256
 
     manifest = _cad_manifest(package.manifest_text)
-    # The originals are always prepared by this build. A package this build's
-    # symmetry rules exported must come back whole: the same mesh, the same
-    # interpretation, the same solve identity. One exported under any other
-    # rules (none recorded, ``-v1``..``-v4``, or a newer build's) is checked
-    # against the mesh it embeds instead of being rebuilt under the rules that
-    # made it: this build's preparation must give exactly that mesh, the same
-    # interpretation and the same symmetry decision, and the package's own
-    # solve identity must be the one its symmetry report gives that record.
+    # The originals are always prepared by this build. When that gives the
+    # package's mesh byte for byte, a package this build's symmetry rules
+    # exported must come back whole: the same interpretation, the same solve
+    # identity. One exported under any other rules (none recorded, ``-v1``..
+    # ``-v4``, or a newer build's) must give the same interpretation and the
+    # same symmetry decision, and the package's own solve identity must be the
+    # one its symmetry report gives that record.
+    #
+    # When only the triangulation differs (another gmsh, another platform),
+    # the record adopts the package's mesh (``_saved_mesh_build``). The
+    # interpretation is then compared without what was counted on a mesh, and
+    # the package's own decision and solve identity must be the ones its mesh
+    # and interpretation give that record. Anything else keeps the rebuilt
+    # mesh, and the comparison below refuses it.
     package_rules = package.interpretation.symmetry.get("symmetry_rules")
     other_rules = package_rules != SYMMETRY_RULES
-    expected_form = package.interpretation.solve_form(other_rules=other_rules)
+    saved_mesh_problem: str | None = None
+
+    def adopt_mesh(built: Mapping[str, Any]) -> dict[str, Any] | None:
+        nonlocal saved_mesh_problem
+        adopted, saved_mesh_problem = _saved_mesh_build(built, package.solver_msh_text)
+        return adopted
 
     def validate_record(record: dict[str, Any]) -> None:
+        other_mesh = "adopted_from_replay" in ((record.get("mesh") or {}).get("metadata") or {})
         try:
             _validate_cad_request(package.request, record)
         except ValueError as exc:
@@ -496,14 +665,21 @@ def _restore_cad_mesh(runtime: Any, store: Any, data_dir: Path, package: CadMesh
         except ValueError as exc:
             raise CadReplayMismatch(str(exc), ["imported_model_setup"]) from exc
         try:
-            form = CadReplayInterpretation.from_record(record).solve_form(other_rules=other_rules)
+            form = CadReplayInterpretation.from_record(record).solve_form(other_rules=other_rules, other_mesh=other_mesh)
+            expected_form = package.interpretation.solve_form(other_rules=other_rules, other_mesh=other_mesh)
         except ValueError as exc:
             raise CadReplayMismatch(str(exc), ["retained_interpretation"]) from exc
         try:
             preparation = _cad_preparation(record)
         except ValueError as exc:
             raise CadReplayMismatch(str(exc), ["cad_preparation"]) from exc
-        sealed = {**record, "symmetry": package.interpretation.symmetry} if other_rules else record
+        # The record as the package states it, where the two may differ.
+        sealed = dict(record)
+        if other_rules:
+            sealed["symmetry"] = package.interpretation.symmetry
+        if other_mesh:
+            sealed["domain_interpretation"] = package.interpretation.domain_interpretation
+            sealed["domain_decision"] = package.interpretation.domain_decision
         failed = [name for name, differs in (
             ("manifest_sha256", record["manifest_sha256"] != package.request.geometry.manifest_sha256),
             ("artifact_sha256", record["artifact_sha256"] != package.request.geometry.artifact_sha256),
@@ -511,6 +687,8 @@ def _restore_cad_mesh(runtime: Any, store: Any, data_dir: Path, package: CadMesh
         ) if differs]
         failed += [f"interpretation.{field}" for field in CadReplayInterpretation.model_fields
                    if getattr(form, field) != getattr(expected_form, field)]
+        if other_mesh and decision_problem(sealed) is not None:
+            failed.append("package_domain_decision")
         if solve_model_sha256(sealed) != package.solve_model_sha256:
             failed.append("solve_model_sha256")
         try:
@@ -524,7 +702,8 @@ def _restore_cad_mesh(runtime: Any, store: Any, data_dir: Path, package: CadMesh
             raise CadReplayMismatch(CAD_REPLAY_OTHER_RULES if other_rules else CAD_REPLAY_MISMATCH, failed)
 
     # Use the same strict bundle reader and ingest writer as a CAD delivery.
-    # No packaged record, cache sidecar, matrix or approval is adopted.
+    # No packaged record, cache sidecar, matrix or approval is adopted; its
+    # solver mesh is only as ``adopt_mesh`` allows.
     with lock, prepared_mesh_use(), tempfile.TemporaryDirectory(prefix="wg-replay-", dir=temporary_directory_root()) as temporary:
         root = Path(temporary) / "replay.wgreturn"
         root.mkdir()
@@ -544,7 +723,7 @@ def _restore_cad_mesh(runtime: Any, store: Any, data_dir: Path, package: CadMesh
         try:
             record = ingest_bundle(root, package.request.geometry.mesh.model_dump(mode="json"), [], store, data_dir,
                 prep_options=prep_options, retained_copy=True, defer_viewport=True,
-                validate_record=validate_record, reuse_existing=True, commit_guard=commit_guard,
+                validate_record=validate_record, reuse_existing=True, adopt_mesh=adopt_mesh, commit_guard=commit_guard,
                 # A replay tests every plane itself and leaves the store alone.
                 symmetry_verdict_store=False)
         except CadReplayMismatch as exc:
@@ -555,7 +734,7 @@ def _restore_cad_mesh(runtime: Any, store: Any, data_dir: Path, package: CadMesh
                 "cad-replay-mismatch",
                 {"manifest_sha256": package.request.geometry.manifest_sha256,
                  "package_symmetry_rules": package_rules, "symmetry_rules": SYMMETRY_RULES,
-                 "failed": list(exc.failed)},
+                 "failed": list(exc.failed), "saved_mesh_problem": saved_mesh_problem},
                 phase="mesh-replay", names=[str((manifest.get("document") or {}).get("name") or "")],
             )
             raise

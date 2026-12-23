@@ -21,7 +21,7 @@ from test_jobs_api import _request
 from test_jobs_api import _solve_body
 from test_mesh_import import RecordingEngine, register_mesh, registration, request
 from test_file_mesh_roles_symmetry import box_mesh
-from server.mesh.file_import import mesh_text
+from server.mesh.file_import import mesh_text, parse_file_mesh
 
 
 def test_parametric_replay_export_checks_geometry_before_reading_file_fields():
@@ -534,8 +534,11 @@ def test_cad_reduced_replay_rebuilds_originals_offline_and_solves_exactly(tmp_pa
                 (as_exported_under(package, None, reflected_planes=['y0']), decision_only),
                 (as_exported_under(package, None, cut_planes=[*symmetry['cut_planes'], 'z0']), decision_only),
             ]
+            # 1 mm along the axis: the same triangles, another place.
             moved = deepcopy(package)
-            moved['solver_msh_text'] = mesh.replace('$EndNodes', '$EndNodes\n', 1)
+            shifted = parse_file_mesh(mesh)
+            shifted.points[:, 2] += 1e-3
+            moved['solver_msh_text'] = mesh_text(shifted)
             moved['solver_sha256'] = _digest(moved['solver_msh_text'])
             refused.append((as_exported_under(moved, None), ['solve_model_sha256', 'solver_mesh']))
             unsealed = as_exported_under(package, None)
@@ -689,12 +692,14 @@ def test_a_cad_replay_exported_before_the_shared_reduced_mesh_check_opens_on_its
     Its declared y0 half had WG cut x0 under the earlier symmetry rules. It
     carries no ``symmetry_rules``, so it is checked against the mesh it
     embeds: this build prepares the originals under its own rules, which must
-    give that mesh and make the same symmetry decision, and the package's own
-    solve identity must be the one its symmetry report gives that record.
+    give another triangulation of the same surface (gmsh 4.15.2 made the saved
+    one: 470 triangles, gmsh 5 makes 472) and make the same symmetry decision,
+    and the package's own solve identity must be the one its symmetry report
+    gives that record. The record then holds the saved mesh.
 
-    The symmetry decision is portable and checked everywhere. The mesh bytes
-    are OpenCASCADE's and Gmsh's, so they compare equal only on the platform
-    that exported the package (``server/tests/_frozen_bytes.py``).
+    The symmetry decision is portable and checked everywhere. How far another
+    platform's triangulation is from the saved one is only known on the
+    platform that exported the package (``server/tests/_frozen_bytes.py``).
     """
 
     pytest.importorskip('gmsh')
