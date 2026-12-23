@@ -145,9 +145,20 @@ def test_the_listen_backlog_holds_every_connection_the_host_triages(launch):
         os.kill(record.pid, signal.SIGCONT)
         for peer in pending:
             peer.close()
-    with authenticated(record) as client:
-        ipc.send_frame(client, {'op': 'ping'})
-        assert ipc.receive_frame(client)['type'] == 'pong'
+    # The burst filled the queue, and until the thawed host has drained it one
+    # more connection is over the budget: macOS resets it. Every connection
+    # within the budget was already required above to succeed at once.
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            with authenticated(record) as client:
+                ipc.send_frame(client, {'op': 'ping'})
+                assert ipc.receive_frame(client)['type'] == 'pong'
+            break
+        except (ConnectionError, TimeoutError):
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
 
 
 def test_authenticated_capacity_is_enforced_at_admission(launch, monkeypatch):
