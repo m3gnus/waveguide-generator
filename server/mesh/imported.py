@@ -59,11 +59,64 @@ from server.platform.temp_session import temporary_directory_root
 logger = logging.getLogger(__name__)
 
 
-def _sagitta_background_view(gmsh: Any, **kwargs: Any) -> int:
+def _unsewn_edges(gmsh: Any) -> dict[int, list[int]]:
+    """For each surface, the edges of other surfaces that run along its own.
+
+    A sewn model's faces share their edges. An unsewn one's faces each have
+    their own, in the same place: a source disc in a horn's throat, for one.
+    Two such edges run along each other when points inside one lie on the other.
+    """
+
+    owners = {curve: list(gmsh.model.getAdjacencies(1, curve)[0]) for _dim, curve in gmsh.model.getEntities(1)}
+    boxes = {curve: np.asarray(gmsh.model.getBoundingBox(1, curve)) for curve in owners}
+    # An edge shrunk to a point (a sphere's pole) has no curve to measure from.
+    free = [curve for curve, surfaces in owners.items() if len(surfaces) == 1
+            and (boxes[curve][3:] - boxes[curve][:3]).max() > UNSEWN_EDGE_TOLERANCE_MM]
+    inside = {}
+    for curve in free:
+        lower, upper = gmsh.model.getParametrizationBounds(1, curve)
+        inside[curve] = gmsh.model.getValue(
+            1, curve, (lower[0] + (upper[0] - lower[0]) * np.linspace(0.1, 0.9, 5)).tolist())
+
+    def lies_on(curve: int, other: int) -> bool:
+        points = np.asarray(inside[curve]).reshape(-1, 3)
+        nearest = np.asarray(gmsh.model.getClosestPoint(1, other, inside[curve])[0]).reshape(-1, 3)
+        return int((np.linalg.norm(points - nearest, axis=1) <= UNSEWN_EDGE_TOLERANCE_MM).sum()) >= 2
+
+    beside: dict[int, list[int]] = {}
+    for index, curve in enumerate(free):
+        for other in free[index + 1:]:
+            apart = np.maximum(boxes[curve][:3] - boxes[other][3:], boxes[other][:3] - boxes[curve][3:])
+            if owners[curve] == owners[other] or apart.max() > UNSEWN_EDGE_TOLERANCE_MM:
+                continue
+            if lies_on(curve, other) or lies_on(other, curve):
+                beside.setdefault(int(owners[curve][0]), []).append(other)
+                beside.setdefault(int(owners[other][0]), []).append(curve)
+    return beside
+
+
+def _sagitta_sizing_fields(gmsh: Any, **kwargs: Any) -> list[int]:
+    """One curvature size field per surface, for the ``Min`` field to join.
+
+    Two surfaces of different curvature meet in an edge both of them size. In
+    one shared view gmsh finds either one's value there, and which one depends
+    on its version: a fillet whose long edges got the flat wall's size was
+    meshed as a chamfer. As separate fields, each kept on its surface and the
+    edges along it, an edge gets the finer of the two.
+    """
+
     # Keep import-only intake paths free of the mesher package's heavy imports.
     from hornlab_mesher.tessellation import sagitta_background_view
 
-    return sagitta_background_view(gmsh, **kwargs)
+    views: dict[int, int] = {}
+    sagitta_background_view(gmsh, surface_views=views, **kwargs)
+    beside = _unsewn_edges(gmsh)
+    fields = []
+    for surface, view in views.items():
+        field = gmsh.model.mesh.field.add("PostView")
+        gmsh.model.mesh.field.setNumber(field, "ViewTag", view)
+        fields.append(_restrict_sizing_field(gmsh, field, [surface], curves=beside.get(surface, ())))
+    return fields
 
 
 def measure_surface_deviation(gmsh: Any, **kwargs: Any) -> dict[str, Any]:
@@ -137,6 +190,8 @@ NORMAL_ANGLE_DEG = 0.1
 # (``symmetry_snap_tolerance`` below), so the free-edge detector only needs a
 # band wide enough to absorb float noise.
 SYMMETRY_SNAP_TOLERANCE_MM = 1.0e-4
+#: How close two unsewn faces' edges run to count as the same edge for sizing.
+UNSEWN_EDGE_TOLERANCE_MM = 1.0e-2
 # A linked return is recentred by where its throat came back, and only where a
 # mirror plane through that throat is at least the model's own y midpoint. The
 # band matches the auto-cutter's own mirror tolerance so a recentring can never
@@ -1764,12 +1819,15 @@ def _face_components(gmsh: Any, faces: Iterable[int]) -> int:
 
 
 def _restrict_sizing_field(
-    gmsh: Any, field: int, surfaces: Sequence[int], *, volumes: Sequence[int] | None = None,
+    gmsh: Any, field: int, surfaces: Sequence[int], *, curves: Sequence[int] = (),
+    volumes: Sequence[int] | None = None,
 ) -> int:
     """Keep a sizing field on its declared mesh entities."""
     restricted = gmsh.model.mesh.field.add("Restrict")
     gmsh.model.mesh.field.setNumber(restricted, "InField", field)
     gmsh.model.mesh.field.setNumbers(restricted, "SurfacesList", surfaces)
+    if curves:
+        gmsh.model.mesh.field.setNumbers(restricted, "CurvesList", curves)
     if volumes is not None:
         gmsh.model.mesh.field.setNumbers(restricted, "VolumesList", volumes)
     return restricted
@@ -4048,7 +4106,7 @@ def build_imported_mesh(
         # The sagitta view samples each surface's own parameter grid and never
         # meshes anything -- the throwaway-coarse-mesh route was tried and
         # rejected for making the field depend on absolute position, as
-        # ``_sagitta_background_view`` explains. It is built here only because
+        # ``sagitta_background_view`` explains. It is built here only because
         # the ``PostView`` field has to exist before it can join the Min field
         # below.
         # MEASUREMENT SCAFFOLD, candidate branch only. The two rules have to be
@@ -4064,7 +4122,7 @@ def build_imported_mesh(
             from hornlab_mesher.tessellation import _SAGITTA_GRID_SAMPLES, TessellationError
 
             try:
-                sagitta_view = _sagitta_background_view(
+                fields += _sagitta_sizing_fields(
                     gmsh,
                     deviation_mm=float(tessellation["surface_deviation_mm"]),
                     size_min_mm=float(tessellation["mesh_size_min_mm"]),
@@ -4073,9 +4131,6 @@ def build_imported_mesh(
                 )
             except TessellationError as exc:
                 raise ImportedMeshError(str(exc)) from exc
-            sagitta_field = gmsh.model.mesh.field.add("PostView")
-            gmsh.model.mesh.field.setNumber(sagitta_field, "ViewTag", sagitta_view)
-            fields.append(sagitta_field)
         minimum = gmsh.model.mesh.field.add("Min")
         gmsh.model.mesh.field.setNumbers(minimum, "FieldsList", fields)
         gmsh.model.mesh.field.setAsBackgroundMesh(minimum)

@@ -168,7 +168,7 @@ def test_a_cad_delivery_of_the_same_model_never_gets_the_saved_mesh(tmp_path, pa
             delivered = await deliver()
             # Served from the cache (the replay's own rebuild fills it too), and not the saved mesh.
             assert delivered["mesh_cache_hit"] is True
-            assert delivered["mesh"]["stats"]["triangle_count"] == 472
+            assert delivered["mesh"]["stats"]["triangle_count"] == 468
             assert read_verified_import_mesh(delivered) != saved
             assert delivered["mesh_store_path"] != opened["mesh_store_path"]
             assert delivered["solve_model_sha256"] != opened["solve_model_sha256"]
@@ -187,13 +187,13 @@ def test_a_cad_delivery_of_the_same_model_never_gets_the_saved_mesh(tmp_path, pa
 
 
 def _moved(mesh):
-    # A thousandth of a millimetre along the axis: far less than any area shows.
-    mesh.points[:, 2] += 1e-6
+    # Along the axis, by more than the triangles are off the CAD surface.
+    mesh.points[:, 2] += 2e-3
     return mesh
 
 
 def _scaled(mesh):
-    mesh.points[:] *= 1 + 2e-5
+    mesh.points[:] *= 1.05
     return mesh
 
 
@@ -224,12 +224,12 @@ def _off_the_mirror(mesh):
 
 
 def _dented(mesh):
-    # One wall corner a millimetre in, away from every opening and source: too little for any area to show.
+    # One wall corner three millimetres in, away from every opening and source: too little for any area to show.
     rim = np.unique(mesh.triangles[mesh.tags == 101])
     depth = mesh.points[:, 2]
     free = (mesh.points[:, 0] > 5e-3) & (mesh.points[:, 1] > 5e-3) & (depth > depth.min() + 5e-3) & (depth < depth.max() - 5e-3)
     corner = int(np.setdiff1d(np.flatnonzero(free), rim)[0])
-    mesh.points[corner] *= 1 - 1e-3 / np.linalg.norm(mesh.points[corner])
+    mesh.points[corner] *= 1 - 3e-3 / np.linalg.norm(mesh.points[corner])
     return mesh
 
 
@@ -454,7 +454,7 @@ def test_pieces_are_matched_one_by_one():
     assert _other_surface(_with_patches(0.05, 0.05, 0.14), _with_patches(0.05, 0.14, 0.14), 1e3) is not None
 
 
-def test_a_corner_may_be_as_far_off_as_the_rebuilt_triangles_are():
+def test_a_saved_corner_may_be_as_far_off_as_the_rebuilt_triangles_are():
     mesh = box_mesh()
     dented = FileMesh(mesh.points.copy(), mesh.triangles, mesh.tags, mesh.names)
     wall = np.isclose(mesh.points, [0.2, 0.1, 0.15]).all(axis=1)
@@ -462,6 +462,34 @@ def test_a_corner_may_be_as_far_off_as_the_rebuilt_triangles_are():
     dented.points[wall, 0] -= 1e-4
     assert _other_surface(dented, mesh, 0.1 / SAVED_MESH_DEVIATION_FACTOR) is None
     assert "a corner is 0.1 mm off" in _other_surface(dented, mesh, 0.09 / SAVED_MESH_DEVIATION_FACTOR)
+
+
+def test_a_round_outline_may_end_between_corners():
+    mesh = box_mesh()
+    longer = FileMesh(mesh.points * [1, 1, 1 + 5e-5 / np.ptp(mesh.points[:, 2])], mesh.triangles, mesh.tags, mesh.names)
+    off_mm = np.abs(longer.points - mesh.points).max() * 1000
+    assert _other_surface(longer, mesh, off_mm) is None
+    assert _other_surface(longer, mesh, off_mm - 0.001) == "its outer dimensions differ"
+
+
+def _tube(sides):
+    """An open half tube of 12 mm radius and 40 mm length with ``sides`` flat sides."""
+
+    angles = np.linspace(0, np.pi, sides + 1)
+    ring = np.column_stack((0.012 * np.cos(angles), 0.012 * np.sin(angles)))
+    points = np.concatenate([np.column_stack((ring, np.full(len(ring), z))) for z in (0.0, 0.04)])
+    low = np.arange(sides)
+    faces = np.concatenate((np.column_stack((low, low + 1, low + sides + 2)),
+                            np.column_stack((low, low + sides + 2, low + sides + 1))))
+    return FileMesh(points, faces, np.ones(len(faces), dtype=int), {1: "wg-import-v1|rigid"})
+
+
+def test_a_coarser_saved_mesh_is_accepted_only_within_the_file_sizes():
+    fine = _tube(24)
+    off_mm = 12 * (1 - np.cos(np.pi / 48))
+    # Its corners lie on the fine tube's own, the fine tube's off its flat sides.
+    assert _other_surface(_tube(16), fine, off_mm) is None
+    assert _other_surface(_tube(8), fine, off_mm) == "it has 16 triangles where this model gives 48"
 
 
 def test_a_recovered_reflected_cut_is_described_from_the_saved_mesh(tmp_path):
@@ -525,7 +553,7 @@ def _pinhole(mesh, *, open_=False):
     (box_mesh, _holed, "a surface has another shape"),
     (lambda: _pinhole(box_mesh()), lambda _mesh: _pinhole(box_mesh(), open_=True), "a surface has another shape"),
     (lambda: _with_shell(box_mesh()), lambda _mesh: _with_shell(box_mesh(), flipped=True), "a surface has another shape"),
-    (lambda: _with_shell(box_mesh()), lambda _mesh: _with_shell(box_mesh(), dx=1e-3), "a surface has another shape"),
+    (lambda: _with_shell(box_mesh()), lambda _mesh: _with_shell(box_mesh(), dx=1e-3), "a corner is 1 mm off"),
     (box_mesh, _refined, "it has 144 triangles where this model gives 48"),
     (box_mesh, _unused_corner, "it has corners no triangle uses"),
     (box_mesh, _degenerate, "meshing: postprocessed imported mesh failed topology"),

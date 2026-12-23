@@ -207,7 +207,7 @@ def test_group_fields_keep_grading_and_choose_smaller_shared_point_size(cabinet,
     set_size = gmsh.model.mesh.setSize
     set_number = gmsh.model.mesh.field.setNumber
     set_option = gmsh.option.setNumber
-    sagitta = imported._sagitta_background_view
+    sagitta = imported._sagitta_sizing_fields
 
     def record_size(dimtags, size):
         points.extend((gmsh.model.getValue(dim, tag, []), float(size)) for dim, tag in dimtags)
@@ -230,7 +230,7 @@ def test_group_fields_keep_grading_and_choose_smaller_shared_point_size(cabinet,
     monkeypatch.setattr(gmsh.model.mesh, "setSize", record_size)
     monkeypatch.setattr(gmsh.model.mesh.field, "setNumber", record_field)
     monkeypatch.setattr(gmsh.option, "setNumber", record_option)
-    monkeypatch.setattr(imported, "_sagitta_background_view", record_sagitta)
+    monkeypatch.setattr(imported, "_sagitta_sizing_fields", record_sagitta)
     sizes = _sizes(manifest)
     sizes["source_size_mm"]["hf"] = source_size
     _build(path, manifest, sizes, surface_groups=[back])
