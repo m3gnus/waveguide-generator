@@ -50,12 +50,73 @@ recovery. Automatic settings hydration cannot replace it. Actual setup edits
 end exact replay, and the recorded-setup summary goes; until then the panel shows
 both the recorded setup and controls for a new ordinary mesh setup.
 
+## CAD runs
+
+A run of a model sent from CAD exports `kind: "wg-cad-mesh-replay"`: the CAD
+manifest and originals, the preparation settings, the interpretation the solve
+used (frame, symmetry, domain decision, sources, tags, polar grid), the solver
+mesh, the run's solve identity and its request. Opening it prepares the
+originals again through ordinary CAD ingestion and compares the result with the
+package. The manifest and artifact hashes, preparation, normalisation, symmetry,
+domain reading and decision, sources, source tags, tag map, identity, anchor,
+polar grid, roles and source areas must match, and the package's solve identity
+must be the one its own contents give. A package exported under other symmetry
+rules is compared on its symmetry decision, not on the evidence those rules
+gathered.
+
+### When only the mesh differs
+
+Another gmsh version or platform can divide the same surface into slightly
+different triangles. The run then opens on **the mesh saved in the file**:
+
+- The new import record holds the saved mesh. Its mesh digest, triangle counts,
+  integrity and symmetry checks, size estimate, domain decision and solve
+  identity are computed from that mesh. How far the mesh lies from the CAD
+  surface can only be measured while meshing, so the record leaves it out. The
+  viewport, Solve, a new export and later opens read this record.
+- The file is stored under its own key in `imports/meshes`. No lookup index
+  names it and no preparation computes that key, and the record carries no
+  `mesh_lookup_key`. A CAD delivery of the same model gets the rebuilt mesh.
+- Counts taken on a mesh (vertices on each side of a plane, rim edges and so
+  on) are compared only as present or absent. What was concluded from them is
+  compared exactly, and the package's own domain decision must be intact and
+  about its own mesh. For a cut that WG read from the geometry or from CAD
+  history, those counts come from an intermediate mesh the package does not
+  hold; the record then keeps this build's counts, and its solve identity
+  differs from the package's.
+
+The saved mesh is accepted only when it is another triangulation of the surface
+this build just meshed. It must have:
+
+- the same surface group names and tags, and no unused corners;
+- a triangle count within 10 % (a coarser or finer mesh was not made with the
+  file's mesh sizes);
+- the same outer dimensions within 0.0001 mm, the tolerance for a corner lying
+  on a mirror plane;
+- for each connected piece of each tagged surface, the same Euler
+  characteristic (a hole changes it), and the same area, area vector, first
+  moment and enclosed-volume integral within 0.02 % of its area, scaled by the
+  model's size for the last two (they change with place, facing and winding);
+- a valid result from the topology check, the reduced-mesh check and the size
+  limits that every prepared CAD mesh must pass.
+
+Between gmsh 4.15.2 and 5.0.0 the largest area change of any surface over more
+than 50 model pairs was 0.0064 %, the largest triangle-count change 1.3 %, and the outer
+dimensions did not change. The comparison cannot see a change smaller than
+these tolerances, such as one corner pushed in very slightly.
+
+Anything else is refused with what to do. The developer diagnostic
+`cad-replay-mismatch` names the comparisons that failed and, in
+`saved_mesh_problem`, why the saved mesh was not used. When the rebuilt mesh has
+the same bytes as the saved one, nothing is adopted and every field is compared
+exactly.
+
 ## Limits and existing archives
 
 The request/package limit is 64 MiB; original meshes retain the ordinary
-16 MiB import limit. V1 supports full-domain standalone ASCII Gmsh 2.2 linear
-surface meshes without a mesh ladder. CAD bundles, reduced domains, FEM volumes
-and native source identities need a typed CAD replay extension. Existing CAD
+16 MiB import limit. V1 file packages support full-domain standalone ASCII Gmsh 2.2 linear
+surface meshes without a mesh ladder. CAD packages carry no FEM volumes, linked
+WG designs, native source identities, approvals or overrides. Existing CAD
 reruns, preparation, native downloads and archives remain available.
 
 Missing or changed replay inputs produce an explicit reason. Permanent result

@@ -1858,6 +1858,7 @@ def _ingest_bundle(
     resolve_confirmed_frame: bool = False,
     validate_record: Callable[[dict[str, Any]], None] | None = None,
     reuse_existing: bool = False,
+    adopt_mesh: Callable[[Mapping[str, Any]], dict[str, Any] | None] | None = None,
     verified_bundle: WgReturnBundle | None = None,
     symmetry_verdict_store: bool = True,
 ) -> dict[str, Any]:
@@ -1876,6 +1877,10 @@ def _ingest_bundle(
     (``retain_snapshot``), which carries no captured CAD document. Replay's
     ``validate_record`` checks the reconstructed interpretation before publication;
     with ``reuse_existing`` it also judges any retained candidate before reuse.
+    ``adopt_mesh`` is replay's too: handed the finished build, it returns that
+    build carrying the replay file's own solve mesh, or None to keep the one
+    built here. Everything the record says about its mesh is then said about
+    the adopted one.
 
     ``defer_viewport`` publishes the record as soon as the solver mesh exists,
     leaving the display tessellation to :func:`build_deferred_viewport`. That
@@ -2295,6 +2300,20 @@ def _ingest_bundle(
                 observations = observe_record_mesh(built)
         else:
             break
+    adopted = adopt_mesh(built) if adopt_mesh is not None else None
+    if adopted is not None:
+        # Kept under a key of its own that no lookup index names and no
+        # preparation computes, so a CAD delivery of the same model never
+        # gets it; the rebuilt mesh stays the one its cache address serves.
+        built, cache_hit = adopted, False
+        cache_key = hashlib.sha256(_canonical({
+            "adopted_in_place_of": cache_key,
+            "content_sha256": mesh_text_sha256(str(built["msh_text"])),
+        })).hexdigest()
+        mesh_path = imports_root / "meshes" / f"{cache_key}.msh"
+        _write_cache(mesh_path, mesh_path.with_suffix(".json"), built)
+        if not applied_planes:
+            observations = observe_record_mesh(built)
     # Now that the solve mesh is known, a cached tessellation is served only
     # when it was cut from the same normalised model.
     (
@@ -2729,8 +2748,9 @@ def _ingest_bundle(
             "mesh_sizes": effective_mesh,
             # The mesh cache address of the preparation this record was asked
             # for (``mesh_preparation``), before WG's own domain decisions: a
-            # press asking for the same preparation computes the same key.
-            "mesh_lookup_key": prepared.lookup_key,
+            # press asking for the same preparation computes the same key. An
+            # adopted mesh is at no such address, so it names none.
+            **({"mesh_lookup_key": prepared.lookup_key} if adopted is None else {}),
             # The setup preparation options it was asked for, so a screen
             # restoring another setup knows this mesh is not that one's.
             "preparation_options": requested_preparation,
