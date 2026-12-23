@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 import hashlib
 import json
 import logging
@@ -62,37 +63,52 @@ logger = logging.getLogger(__name__)
 def _unsewn_edges(gmsh: Any) -> dict[int, list[int]]:
     """For each surface, the edges of other surfaces that run along its own.
 
-    A sewn model's faces share their edges. An unsewn one's faces each have
-    their own, in the same place: a source disc in a horn's throat, for one.
-    Two such edges run along each other when points inside one lie on the other.
+    A sewn model's faces share their edges. An unsewn face has edges of its
+    own in the same place as its neighbours': a source disc in a horn's throat,
+    for one, whether the horn's own faces share that rim or not. Two edges run
+    along each other when points inside one lie on the other.
     """
 
-    owners = {curve: list(gmsh.model.getAdjacencies(1, curve)[0]) for _dim, curve in gmsh.model.getEntities(1)}
-    boxes = {curve: np.asarray(gmsh.model.getBoundingBox(1, curve)) for curve in owners}
+    owners = {}
+    for _dim, curve in gmsh.model.getEntities(1):
+        surfaces = gmsh.model.getAdjacencies(1, curve)[0]
+        if len(surfaces):
+            owners[curve] = {int(surface) for surface in surfaces}
+    if all(len(surfaces) > 1 for surfaces in owners.values()):
+        return {}
+    curves = np.array(list(owners))
+    boxes = np.array([gmsh.model.getBoundingBox(1, curve) for curve in owners])
     # An edge shrunk to a point (a sphere's pole) has no curve to measure from.
-    free = [curve for curve, surfaces in owners.items() if len(surfaces) == 1
-            and (boxes[curve][3:] - boxes[curve][:3]).max() > UNSEWN_EDGE_TOLERANCE_MM]
-    inside = {}
-    for curve in free:
+    real = (boxes[:, 3:] - boxes[:, :3]).max(axis=1) > UNSEWN_EDGE_TOLERANCE_MM
+    curves, boxes = curves[real], boxes[real]
+    loose = np.array([len(owners[curve]) == 1 for curve in curves], dtype=bool)
+
+    @lru_cache(maxsize=None)
+    def inside(curve: int) -> list[float]:
         lower, upper = gmsh.model.getParametrizationBounds(1, curve)
-        inside[curve] = gmsh.model.getValue(
-            1, curve, (lower[0] + (upper[0] - lower[0]) * np.linspace(0.1, 0.9, 5)).tolist())
+        return gmsh.model.getValue(
+            1, curve, (lower[0] + (upper[0] - lower[0]) * np.linspace(0.05, 0.95, 10)).tolist()).tolist()
 
     def lies_on(curve: int, other: int) -> bool:
-        points = np.asarray(inside[curve]).reshape(-1, 3)
-        nearest = np.asarray(gmsh.model.getClosestPoint(1, other, inside[curve])[0]).reshape(-1, 3)
-        return int((np.linalg.norm(points - nearest, axis=1) <= UNSEWN_EDGE_TOLERANCE_MM).sum()) >= 2
+        nearest = np.asarray(gmsh.model.getClosestPoint(1, other, inside(curve))[0])
+        apart = np.linalg.norm((nearest - inside(curve)).reshape(-1, 3), axis=1)
+        return int((apart <= UNSEWN_EDGE_TOLERANCE_MM).sum()) >= 2
 
-    beside: dict[int, list[int]] = {}
-    for index, curve in enumerate(free):
-        for other in free[index + 1:]:
-            apart = np.maximum(boxes[curve][:3] - boxes[other][3:], boxes[other][:3] - boxes[curve][3:])
-            if owners[curve] == owners[other] or apart.max() > UNSEWN_EDGE_TOLERANCE_MM:
+    beside: dict[int, set[int]] = {}
+    for index in np.flatnonzero(loose):
+        curve = int(curves[index])
+        apart = np.maximum(boxes[index, :3] - boxes[:, 3:], boxes[:, :3] - boxes[index, 3:]).max(axis=1)
+        near = apart <= UNSEWN_EDGE_TOLERANCE_MM
+        # Two loose edges meet once: at the earlier one.
+        near[:index + 1] &= ~loose[:index + 1]
+        for other in map(int, curves[near]):
+            if owners[curve] & owners[other] or not (lies_on(curve, other) or lies_on(other, curve)):
                 continue
-            if lies_on(curve, other) or lies_on(other, curve):
-                beside.setdefault(int(owners[curve][0]), []).append(other)
-                beside.setdefault(int(owners[other][0]), []).append(curve)
-    return beside
+            for surface in owners[curve]:
+                beside.setdefault(surface, set()).add(other)
+            for surface in owners[other]:
+                beside.setdefault(surface, set()).add(curve)
+    return {surface: sorted(edges) for surface, edges in beside.items()}
 
 
 def _sagitta_sizing_fields(gmsh: Any, **kwargs: Any) -> list[int]:
@@ -110,6 +126,11 @@ def _sagitta_sizing_fields(gmsh: Any, **kwargs: Any) -> list[int]:
 
     views: dict[int, int] = {}
     sagitta_background_view(gmsh, surface_views=views, **kwargs)
+    if any(surface not in views for _dim, surface in gmsh.model.getEntities(2)):
+        # A face so narrow that no whole cell of its sample grid fits inside it.
+        covered: dict[int, int] = {}
+        sagitta_background_view(gmsh, surface_views=covered, cover_trim_boundary=True, **kwargs)
+        views = {**covered, **views}
     beside = _unsewn_edges(gmsh)
     fields = []
     for surface, view in views.items():

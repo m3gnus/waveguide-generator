@@ -95,6 +95,43 @@ def test_an_unsewn_source_rim_follows_the_wall_around_it(model, arcs):
     assert area == pytest.approx(math.pi * 100, rel=0.03)
 
 
+def test_a_loose_source_follows_a_rim_two_sewn_faces_share(model):
+    """A solid with a conical hole through it: the hole's rim belongs to the cone and the back."""
+
+    box = model.occ.addBox(-40, -40, 0, 80, 80, 60)
+    model.occ.cut([(3, box)], [(3, model.occ.addCone(0, 0, 0, 0, 0, 60, 10, 30))])
+    disc = model.occ.addDisk(0, 0, 0, 10, 10)
+    model.occ.synchronize()
+    (rim,) = (curve for _dim, curve in model.getBoundary([(2, disc)], oriented=False))
+    beside = imported._unsewn_edges(gmsh)
+    around = [surface for surface, edges in beside.items() if edges == [rim]]
+    assert sorted(model.getType(2, surface) for surface in around) == ["Cone", "Plane"]
+    (shared,) = beside[disc]
+    assert len(model.getAdjacencies(1, shared)[0]) == 2
+    mesh()
+    # The same number of edges on both, so the two rims' corners coincide.
+    assert edge_size(rim) == pytest.approx(edge_size(shared))
+    assert edge_size(rim) <= fillet_size(10) * 1.2
+
+
+def test_a_face_too_narrow_for_the_sample_grid_still_gets_its_size(model):
+    """A half millimetre strip running askew over a cylinder."""
+
+    tube = model.occ.addCylinder(0, 0, 0, 0, 0, 200, 10)
+    slab = model.occ.addBox(-30, -0.25, -100, 60, 0.5, 300)
+    model.occ.rotate([(3, slab)], 0, 0, 100, 1, 0, 0, 0.4)
+    model.occ.intersect([(3, tube)], [(3, slab)])
+    model.occ.synchronize()
+    plain = {}
+    from hornlab_mesher.tessellation import sagitta_background_view
+    sagitta_background_view(gmsh, deviation_mm=DEVIATION_MM, size_min_mm=1.0, size_max_mm=WALL_MM, surface_views=plain)
+    surfaces = {surface for _dim, surface in model.getEntities(2)}
+    assert surfaces - set(plain), "the model no longer has a face the plain sampling misses"
+    mesh()
+    # Without its own size the strip is 0.33 mm off the cylinder.
+    assert imported.measure_surface_deviation(gmsh)["peak_mm"] < 1.3 * DEVIATION_MM
+
+
 def test_a_sewn_model_pairs_nothing_and_a_pole_is_no_edge(model):
     model.occ.addSphere(0, 0, 0, 20)
     model.occ.addSphere(40, 0, 0, 20)
