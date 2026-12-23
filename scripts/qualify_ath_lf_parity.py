@@ -442,7 +442,7 @@ def read_reference(phase1: Path, name: str) -> dict[str, Any]:
     return {"cfg": cfg, "boundary": boundary, "raw_triangles": len(raw.triangles), "drives": drives,
             "boundary_integrity": file_mesh_integrity(transformed, solving["domain_planes"]),
             "arcs": arcs, "solving": solving, "measurement": measured_data,
-            "provenance": {str(p.relative_to(phase1)): _sha(p) for p in inputs},
+            "provenance": {p.relative_to(phase1).as_posix(): _sha(p) for p in inputs},
             "interface_triangles_omitted": int((~keep).sum())}
 
 
