@@ -91,29 +91,34 @@ The saved mesh is accepted only when it is another triangulation of the surface
 this build just meshed. It must have:
 
 - the same surface group names and tags, and no unused corners;
-- a triangle count within 50 % (a much coarser or finer mesh was not made with
-  the file's mesh sizes);
-- the same outer dimensions within the rebuilt mesh's own measured distance from
-  the CAD surface (the farthest point of a round outline need not be a corner);
+- between a quarter and 1.1 times the rebuilt mesh's triangles (older builds
+  meshed some fillets with far fewer, none with many more);
+- the same outer dimensions within the deviation: the rebuilt mesh's own measured
+  distance from the CAD surface, or what was asked for if that is larger or the
+  measurement is one no triangle of that size can have;
 - for each connected piece of each tagged surface, the same Euler
   characteristic (a hole changes it), and the same area, area vector, first
   moment and enclosed-volume integral within 1 % of its area, scaled by the
   model's size for the last two (they change with place, facing and winding);
-- every corner within 2.5 times that measured distance of the rebuilt mesh (the
-  measurement samples some triangles only, and can read low), and every corner of
-  the rebuilt mesh within 0.21 times the longest saved edge of the saved mesh (a
-  flat triangle across a quarter turn);
+- every corner of either mesh within 0.27 times the longest edge of the other's
+  nearest triangle (a flat triangle across a quarter turn is 0.207 of its edge
+  from the arc), and every saved corner also within 2.5 times the deviation (the
+  measurement samples some triangles only, and can read low);
 - a valid result from the topology check, the reduced-mesh check and the size
   limits that every prepared CAD mesh must pass.
 
 Meshes prepared before the move to gmsh 5 gave some fillets the size of the flat
-walls beside them. Against today's meshes, over 12 real CAD models and 7 filleted
-test cabinets, they have up to 24 % fewer triangles, areas up to 0.6 % different,
-outer dimensions up to 0.06 mm different, and corners up to 1.45 times the
-measured distance away. Between macOS arm64 and Linux x86-64 the largest area
-change was 0.051 %. The comparison cannot see a change smaller than these
-tolerances, such as one corner moved by a millimetre where the triangles are
-themselves about that far from the CAD surface.
+walls beside them. Over 12 real CAD models and 37 test bodies they had down to 46 %
+of today's triangles, areas up to 0.6 % different, outer dimensions up to 0.11 mm
+different, and saved corners up to 2.2 times the measured deviation away. All 49
+are accepted. Between macOS arm64 and Linux x86-64 the largest area change was
+0.051 %.
+
+The comparison cannot see a change smaller than these tolerances: a wall or the
+whole horn moved by up to 2.5 times the deviation (about 1 mm on most models, 2.5 mm
+on the coarsest measured), or a detail the saved mesh lacks that is shallower than
+0.27 times the edges around it (about 2 mm on a cabinet front beside a horn, 5 mm
+between the largest triangles).
 
 Everything else the interpretation states is compared exactly. A file from
 another operating system is therefore refused if a figure in its symmetry

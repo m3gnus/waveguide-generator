@@ -20,7 +20,7 @@ import pytest
 from server.cadlink.intake.ingest import build_deferred_viewport, ingest_bundle
 from server.cadlink.interpretation.domain_decision import _sha256, decision_problem, decision_sha256
 from server.jobs import mesh_replay
-from server.jobs.mesh_replay import SAVED_MESH_DEVIATION_FACTOR, _digest, _other_surface, _saved_mesh_build
+from server.jobs.mesh_replay import _digest, _other_surface, _saved_mesh_build
 from server.mesh.artifact import read_verified_import_mesh
 from server.mesh.file_import import FileMesh, mesh_text, parse_file_mesh
 from server.mesh.imported import SYMMETRY_RULES
@@ -460,8 +460,8 @@ def test_a_saved_corner_may_be_as_far_off_as_the_rebuilt_triangles_are():
     wall = np.isclose(mesh.points, [0.2, 0.1, 0.15]).all(axis=1)
     assert wall.sum() == 1
     dented.points[wall, 0] -= 1e-4
-    assert _other_surface(dented, mesh, 0.1 / SAVED_MESH_DEVIATION_FACTOR) is None
-    assert "a corner is 0.1 mm off" in _other_surface(dented, mesh, 0.09 / SAVED_MESH_DEVIATION_FACTOR)
+    assert _other_surface(dented, mesh, 0.1 / 2.5) is None
+    assert "a corner is 0.1 mm off" in _other_surface(dented, mesh, 0.09 / 2.5)
 
 
 def test_a_round_outline_may_end_between_corners():
@@ -484,12 +484,69 @@ def _tube(sides):
     return FileMesh(points, faces, np.ones(len(faces), dtype=int), {1: "wg-import-v1|rigid"})
 
 
-def test_a_coarser_saved_mesh_is_accepted_only_within_the_file_sizes():
-    fine = _tube(24)
-    off_mm = 12 * (1 - np.cos(np.pi / 48))
+def test_a_coarser_saved_mesh_is_accepted_and_a_much_finer_one_is_not():
+    fine, off_mm = _tube(24), 12 * (1 - np.cos(np.pi / 48))
     # Its corners lie on the fine tube's own, the fine tube's off its flat sides.
-    assert _other_surface(_tube(16), fine, off_mm) is None
-    assert _other_surface(_tube(8), fine, off_mm) == "it has 16 triangles where this model gives 48"
+    assert _other_surface(_tube(8), fine, off_mm) is None
+    assert _other_surface(_tube(5), fine, off_mm) == "it has 10 triangles where this model gives 48"
+    assert _other_surface(_tube(24), _tube(16), 12 * (1 - np.cos(np.pi / 32))) == (
+        "it has 48 triangles where this model gives 32")
+
+
+def _plate(pit_mm=None):
+    """A 400 mm plate of 40 mm squares with a flange; one square may have a pit in its middle."""
+
+    side = np.arange(11) * 0.04
+    points = np.array([[x, y, -0.03 if y == 0 else 0.0] for y in side for x in side])
+    faces = [face for row in range(10) for low in range(row * 11, row * 11 + 10)
+             for face in ((low, low + 1, low + 12), (low, low + 12, low + 11))]
+    if pit_mm is not None:
+        low = 5 * 11 + 5
+        faces = [face for face in faces if face not in ((low, low + 1, low + 12), (low, low + 12, low + 11))]
+        faces += [(a, b, len(points)) for a, b in ((low, low + 1), (low + 1, low + 12), (low + 12, low + 11), (low + 11, low))]
+        points = np.concatenate((points, [[0.22, 0.22, -pit_mm * 1e-3]]))
+    return FileMesh(points, np.array(faces), np.ones(len(faces), dtype=int), {1: "wg-import-v1|rigid"})
+
+
+def test_a_detail_the_saved_mesh_lacks_is_refused():
+    """Every saved corner is on the rebuilt mesh; only the rebuilt corner in the pit is off the saved one."""
+
+    allowed_mm = 0.27 * np.hypot(40, 40)
+    assert _other_surface(_plate(), _plate(pit_mm=allowed_mm - 0.1), 0.15) is None
+    assert _other_surface(_plate(), _plate(pit_mm=allowed_mm + 0.1), 0.15).startswith("a corner is 15.4 mm off")
+
+
+def test_the_nearest_triangle_sets_the_limit_not_the_largest():
+    """The same missing pit beside one long triangle elsewhere on the model."""
+
+    def with_long(mesh):
+        extra = np.array([[2.0, 0, 0], [4.0, 0, 0], [4.0, 0.4, 0]])
+        return FileMesh(np.concatenate((mesh.points, extra)),
+                        np.concatenate((mesh.triangles, [np.arange(3) + len(mesh.points)])),
+                        np.append(mesh.tags, 1), mesh.names)
+
+    assert _other_surface(with_long(_plate()), with_long(_plate(pit_mm=18)), 0.15).startswith("a corner is ")
+
+
+@pytest.mark.parametrize("measured,accepted_mm", [
+    ({"peak_mm": 0.0, "peak_facet_longest_edge_mm": 0.0}, 0.375),
+    ({"peak_mm": 0.4, "peak_facet_longest_edge_mm": 10.0}, 1.0),
+    # The far side of a ball, not how far any triangle is off it.
+    ({"peak_mm": 199.9, "peak_facet_longest_edge_mm": 11.0}, 0.375),
+    (None, 0.375),
+])
+def test_the_measured_deviation_is_used_only_where_a_triangle_can_be_that_far_off(measured, accepted_mm):
+    mesh = box_mesh()
+    built = _built(mesh)
+    built["metadata"]["surface_deviation"] = measured
+
+    def problem(dent_mm):
+        dented = FileMesh(mesh.points.copy(), mesh.triangles, mesh.tags, mesh.names)
+        dented.points[np.isclose(mesh.points, [0.2, 0.1, 0.15]).all(axis=1), 0] -= dent_mm * 1e-3
+        return _saved_mesh_build(built, mesh_text(dented), 30.0)[1]
+
+    assert problem(accepted_mm - 0.02) is None
+    assert problem(accepted_mm + 0.02).startswith("a corner is ")
 
 
 def test_a_recovered_reflected_cut_is_described_from_the_saved_mesh(tmp_path):

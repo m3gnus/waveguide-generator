@@ -97,22 +97,24 @@ MESH_MEASUREMENTS = frozenset({
 #: The digests a domain decision holds of the mesh and of what was measured on it.
 MESH_DIGESTS = frozenset({"decision_sha256", "mesh_content_sha256", "observations_sha256"})
 
-#: How far a corner of the saved mesh may lie from the rebuilt mesh, as a multiple
-#: of how far the rebuilt triangles were measured from the CAD surface. The corners
-#: are on that surface, so the true ratio is at most 1; but the measurement samples
-#: some triangles only and has read a third of the full figure. Between gmsh 4.15.2
-#: and 5.0.0 the largest ratio over a dozen real models was 1.45.
+#: How far a corner of either mesh may lie from the other, as a multiple of the
+#: longest edge of the triangle nearest to it. A flat triangle across a quarter
+#: turn is 0.207 of its edge from the arc. Over 49 models meshed before and after
+#: the move to gmsh 5 the largest was 0.235; a missing 5 mm fin or groove is 0.29
+#: or more.
+SAVED_MESH_CHORD_FACTOR = 0.27
+#: How far a corner of the saved mesh may lie from the rebuilt one, as a multiple of
+#: how far the rebuilt triangles were measured from the CAD surface. That samples
+#: some triangles only and can read low: the largest ratio over those models was 2.22.
 SAVED_MESH_DEVIATION_FACTOR = 2.5
-#: How far the rebuilt mesh's corners may lie from the saved triangles, as a multiple
-#: of the longest saved edge: a flat triangle across a quarter turn is 0.207 of its
-#: edge from the arc.
-SAVED_MESH_CHORD_FACTOR = 0.21
+#: No triangle is farther off its surface than this multiple of its longest edge (a
+#: ball's octant is 0.299); a measurement that says so found the wrong side of a ball.
+BELIEVABLE_DEVIATION_FACTOR = 0.3
 #: What a coarser or finer triangulation of a curved surface changes: each piece's
 #: area, and the triangle count. An older build meshed the sides of some fillets with
-#: the flat walls' size: its meshes hold up to a quarter fewer triangles, and areas
-#: up to 0.6 % different.
+#: the flat walls' size: its meshes hold as few as half the triangles, never many more.
 SAVED_MESH_REL_TOLERANCE = 1.0e-2
-SAVED_MESH_COUNT_REL_TOLERANCE = 0.5
+SAVED_MESH_COUNT_RATIO = (0.25, 1.1)
 
 #: A package this build's symmetry rules exported whose mesh or settings are
 #: not what its CAD model gives here.
@@ -546,23 +548,22 @@ def _surface_parts(mesh: FileMesh) -> np.ndarray:
     return np.asarray(rows, dtype=float)
 
 
-def _corner_distance_mm(mesh: FileMesh, other: FileMesh) -> float:
-    """The farthest any corner of ``mesh`` lies from ``other``'s surface of the same tag."""
+def _corner_distances_mm(mesh: FileMesh, other: FileMesh) -> np.ndarray:
+    """How far each corner of ``mesh`` lies from ``other``'s surface of its tag, and the longest edge there."""
 
-    return max(
-        float(SkinDistanceIndex(other.points[other.triangles[other.tags == tag]] * 1000.0).query(
-            mesh.points[np.unique(mesh.triangles[mesh.tags == tag])] * 1000.0).max())
+    return np.hstack([
+        SkinDistanceIndex(other.points[other.triangles[other.tags == tag]] * 1000.0).query(
+            mesh.points[np.unique(mesh.triangles[mesh.tags == tag])] * 1000.0, return_sizes=True)
         for tag in np.unique(other.tags)
-    )
+    ])
 
 
 def _other_surface(saved: FileMesh, rebuilt: FileMesh, deviation_mm: float) -> str | None:
     """Why ``saved`` is not another triangulation of ``rebuilt``'s tagged surface, or None.
 
-    ``deviation_mm`` is how far ``rebuilt``'s triangles were measured from the
-    CAD surface. Both meshes have their corners on that surface, so no saved
-    corner is farther than that from ``rebuilt``. The saved triangles may be
-    coarser; the other way round only a gap or a missing part is refused.
+    ``deviation_mm`` is how far ``rebuilt``'s triangles may be from the CAD
+    surface. Both meshes have their corners on that surface, so a corner of one
+    is off the other only by how far the triangle there cuts the curve short.
     """
 
     from scipy.optimize import linear_sum_assignment
@@ -570,7 +571,7 @@ def _other_surface(saved: FileMesh, rebuilt: FileMesh, deviation_mm: float) -> s
     if saved.names != rebuilt.names or set(saved.tags) != set(rebuilt.tags):
         return "its surface groups are named or tagged differently"
     counts = len(saved.triangles), len(rebuilt.triangles)
-    if abs(counts[0] - counts[1]) > SAVED_MESH_COUNT_REL_TOLERANCE * counts[1]:
+    if not SAVED_MESH_COUNT_RATIO[0] <= counts[0] / counts[1] <= SAVED_MESH_COUNT_RATIO[1]:
         return f"it has {counts[0]} triangles where this model gives {counts[1]}"
     if len(np.unique(saved.triangles)) != len(saved.points):
         return "it has corners no triangle uses"
@@ -587,15 +588,12 @@ def _other_surface(saved: FileMesh, rebuilt: FileMesh, deviation_mm: float) -> s
     same = (off[:, :, :2] == 0).all(axis=2) & (off[:, :, 2:] <= allowed[:, None]).all(axis=2)
     if not same[linear_sum_assignment(~same)].all():
         return "a surface has another shape, place, facing or opening"
-    edges = saved.points[saved.triangles] - saved.points[np.roll(saved.triangles, 1, axis=1)]
-    longest_mm = float(np.linalg.norm(edges, axis=2).max()) * 1000.0
-    for mesh, other, limit in (
-        (saved, rebuilt, SAVED_MESH_DEVIATION_FACTOR * deviation_mm),
-        (rebuilt, saved, SAVED_MESH_CHORD_FACTOR * longest_mm),
-    ):
-        apart = _corner_distance_mm(mesh, other)
-        if apart > limit + SYMMETRY_SNAP_TOLERANCE_MM:
-            return f"a corner is {apart:.3g} mm off the other mesh, where {limit:.3g} mm is allowed"
+    for mesh, other, limit_mm in ((saved, rebuilt, SAVED_MESH_DEVIATION_FACTOR * deviation_mm), (rebuilt, saved, np.inf)):
+        apart, longest = _corner_distances_mm(mesh, other)
+        allowed = np.minimum(limit_mm, SAVED_MESH_CHORD_FACTOR * longest) + SYMMETRY_SNAP_TOLERANCE_MM
+        worst = int((apart - allowed).argmax())
+        if apart[worst] > allowed[worst]:
+            return f"a corner is {apart[worst]:.3g} mm off the other mesh, where {allowed[worst]:.3g} mm is allowed"
     return None
 
 
@@ -618,13 +616,15 @@ def _saved_mesh_build(
         return None, None
     planes = imported_domain_planes(built)
     measured = built["metadata"]
-    deviation_mm = (measured.get("surface_deviation") or {}).get("peak_mm")
-    if deviation_mm is None:
-        # The build could not measure itself: hold the mesh to what was asked.
-        deviation_mm = measured["surface_deviation_mm"]
+    deviation = measured.get("surface_deviation") or {}
+    # At least what was asked, which is all that is known where the build could not measure itself.
+    deviation_mm = float(measured["surface_deviation_mm"])
+    peak_mm = float(deviation.get("peak_mm") or 0.0)
+    if peak_mm <= BELIEVABLE_DEVIATION_FACTOR * float(deviation.get("peak_facet_longest_edge_mm") or 0.0):
+        deviation_mm = max(deviation_mm, peak_mm)
     try:
         saved = parse_file_mesh(saved_text)
-        problem = _other_surface(saved, parse_file_mesh(str(built["msh_text"])), float(deviation_mm))
+        problem = _other_surface(saved, parse_file_mesh(str(built["msh_text"])), deviation_mm)
         if problem is not None:
             return None, problem
         points_mm = saved.points * 1000.0
