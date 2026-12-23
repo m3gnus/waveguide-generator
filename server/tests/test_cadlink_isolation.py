@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from contextlib import nullcontext
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -186,6 +187,54 @@ def test_the_shipped_mesher_child_never_enables_parallel_occ(
 
     assert child_main._open_gmsh_session() is fake_gmsh
     assert not any(name == "Geometry.OCCParallel" for name, _ in calls)
+
+
+@pytest.mark.parametrize("refused", [False, True])
+@pytest.mark.parametrize("close_fails", [False, True])
+def test_the_child_closes_gmsh_after_its_answer_is_written(
+    monkeypatch, step_file: Path, tmp_path: Path, refused: bool, close_fails: bool
+) -> None:
+    """Gmsh 5 on Windows never lets a process end that leaves OCC's session open."""
+
+    from server.cadlink.intake import child_main
+
+    result_path = tmp_path / "result.json"
+    session = {"open": False, "closed": 0}
+
+    def finalize() -> None:
+        assert json.loads(result_path.read_text())["ok"] is not refused
+        session["closed"] += 1
+        if close_fails:
+            raise RuntimeError("gmsh could not close")
+        session["open"] = False
+
+    def task(_envelope, _source, _out_dir):
+        assert session["open"]
+        if refused:
+            raise child_main.ChildTaskError("no")
+        return {"built": {}}, {}
+
+    fake_gmsh = type("FakeGmsh", (), {
+        "option": type("Option", (), {"setNumber": staticmethod(lambda *_: None)})(),
+        "isInitialized": staticmethod(lambda: session["open"]),
+        "initialize": staticmethod(lambda **_: session.update(open=True)),
+        "finalize": staticmethod(finalize),
+    })()
+    monkeypatch.setitem(sys.modules, "gmsh", fake_gmsh)
+    monkeypatch.setattr("server.mesh.gmsh_worker._preserve_native_windows_path", nullcontext)
+    monkeypatch.setattr(child_main, "_watch_parent", lambda: None)
+    monkeypatch.setitem(child_main._TASKS, "mesh", task)
+    data = step_file.read_bytes()
+    envelope = json.dumps({
+        "protocol": child_main.PROTOCOL_VERSION, "task": "mesh",
+        "result_path": str(result_path), "out_dir": str(tmp_path),
+        "source": {"path": str(step_file), "size_bytes": len(data),
+                   "sha256": "sha256:" + hashlib.sha256(data).hexdigest()},
+    }).encode()
+    monkeypatch.setattr(sys, "stdin", type("Stdin", (), {"buffer": io.BytesIO(envelope)})())
+
+    assert child_main.main() == (1 if refused else 0)
+    assert session["closed"] == 1
 
 
 def test_occ_parallel_preserves_small_fixture_mesh_arrays() -> None:

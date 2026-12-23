@@ -497,6 +497,27 @@ def _open_gmsh_session() -> Any:
     return gmsh
 
 
+def _close_gmsh_session() -> None:
+    """Close the session this child opened, or say why it could not.
+
+    Left open, Gmsh 5 hangs the exit on Windows: OCC's thread pool waits, while
+    its library unloads, for threads the system has already ended. The answer is
+    written, but the parent waits out the whole deadline and refuses.
+    """
+
+    gmsh = sys.modules.get("gmsh")
+    if gmsh is None:
+        return
+    try:
+        if gmsh.isInitialized():
+            from server.mesh.gmsh_worker import _preserve_native_windows_path
+
+            with _preserve_native_windows_path():
+                gmsh.finalize()
+    except Exception:  # noqa: BLE001 - the answer is already written
+        traceback.print_exc()
+
+
 # -- entry point -----------------------------------------------------------
 
 
@@ -525,6 +546,13 @@ def _write_result(path: Path, envelope: dict[str, Any]) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     _watch_parent()
+    try:
+        return _answer_one_task()
+    finally:
+        _close_gmsh_session()
+
+
+def _answer_one_task() -> int:
     result_path: Path | None = None
     task_name = ""
     try:

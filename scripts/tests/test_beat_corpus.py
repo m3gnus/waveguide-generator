@@ -1,5 +1,7 @@
 """Frozen production corpus construction for official-engine conformance."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -42,7 +44,7 @@ def test_corpus_mesh_budget_refuses_before_solves(tmp_path):
 
 
 @pytest.mark.parametrize("case", corpus.CASES.values(), ids=lambda c: c.name)
-def test_corpus_fast_production_meshing_is_deterministic(case, tmp_path):
+def test_corpus_fast_production_meshing_is_deterministic(case, tmp_path, monkeypatch):
     # All nine builders were measured < 2 s here. The separate tiny-fixture tests
     # retain catalogue/runner coverage on machines without the optional mesher.
     pytest.importorskip("gmsh")
@@ -50,6 +52,10 @@ def test_corpus_fast_production_meshing_is_deterministic(case, tmp_path):
     import time
     from pathlib import Path
     from tempfile import TemporaryDirectory
+    from server.cadlink.intake import isolated
+    # The tilted case starts OCC's thread pool, which on Windows can keep a CAD
+    # child from ever ending. Have it refused here, not at the suite's own limit.
+    monkeypatch.setattr(isolated, "MESH_BUDGET", replace(isolated.MESH_BUDGET, wall_time_s=60.0))
     with TemporaryDirectory(prefix="beat-corpus-mesh-") as mesh_directory:
         first_dir, second_dir = Path(mesh_directory) / "first", Path(mesh_directory) / "second"
         first_dir.mkdir()
