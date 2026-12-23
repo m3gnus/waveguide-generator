@@ -95,14 +95,15 @@ this build just meshed. It must have:
   on a mirror plane;
 - for each connected piece of each tagged surface, the same Euler
   characteristic (a hole changes it), and the same area, area vector, first
-  moment and enclosed-volume integral within 0.02 % of its area, scaled by the
+  moment and enclosed-volume integral within 0.1 % of its area, scaled by the
   model's size for the last two (they change with place, facing and winding);
 - a valid result from the topology check, the reduced-mesh check and the size
   limits that every prepared CAD mesh must pass.
 
 Between gmsh 4.15.2 and 5.0.0 the largest area change of any surface over more
 than 50 model pairs was 0.0064 %, the largest triangle-count change 1.3 %, and the outer
-dimensions did not change. The comparison cannot see a change smaller than
+dimensions did not change. Between macOS arm64 and Linux x86-64 the largest area
+change was 0.051 %. The comparison cannot see a change smaller than
 these tolerances, such as one corner pushed in very slightly.
 
 Anything else is refused with what to do. The developer diagnostic

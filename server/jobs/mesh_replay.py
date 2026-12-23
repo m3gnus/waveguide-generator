@@ -101,9 +101,10 @@ MESH_DIGESTS = frozenset({"decision_sha256", "mesh_content_sha256", "observation
 
 #: How far a saved mesh's surface may be from the rebuilt one, relative to each
 #: surface's area. Two mesher versions put the corners inside a curved surface
-#: in slightly different places; the most that moved any surface's area across
-#: gmsh 4.15.2 and 5.0.0 was 6.4e-5. The outer dimensions did not move at all.
-SAVED_MESH_REL_TOLERANCE = 2.0e-4
+#: in slightly different places; the most that moved any surface's area was 6.4e-5
+#: between gmsh 4.15.2 and 5.0.0, and 5.1e-4 between macOS arm64 and Linux x86-64.
+#: The outer dimensions did not move at all.
+SAVED_MESH_REL_TOLERANCE = 1.0e-3
 #: The most the triangle count may differ: a coarser or finer mesh of the same
 #: surface was not made with this file's mesh sizes. Measured: 1.3 %.
 SAVED_MESH_COUNT_REL_TOLERANCE = 0.1
