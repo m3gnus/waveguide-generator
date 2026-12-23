@@ -9,7 +9,7 @@ import sys
 import pytest
 
 from server.tests import freeform_oldconfig_support as support
-from server.tests._frozen_bytes import off_frozen_platform
+from server.tests._frozen_bytes import assert_same_shape, off_frozen_platform
 from server.design.textcfg import parse, serialize
 from server.tests.freeform_oldconfig_support import (
     CASES,
@@ -77,6 +77,19 @@ def test_resolved_config_and_no_silent_migration(case, stamped_corpus):
         )
 
 
+def assert_frozen_artifact(case, kind):
+    frozen = expected(case, kind)
+    actual = asyncio.run(observe_artifact(case, kind))
+    label = f"{case['name']}: {kind}"
+    # Refusals are platform-independent; produced bytes are not.
+    if "error" in frozen or "error" in actual:
+        assert actual == frozen, f"{label} differs: {actual}"
+    elif off_frozen_platform(MANIFEST["reference"]["platform"]):
+        assert_same_shape(frozen["shape"], actual["shape"], kind, case["name"])
+    else:
+        assert actual["sha256"] == frozen["sha256"], f"{label} bytes differ"
+
+
 @pytest.mark.parametrize(
     "case",
     [
@@ -85,27 +98,13 @@ def test_resolved_config_and_no_silent_migration(case, stamped_corpus):
     ],
 )
 def test_solve_mesh_bytes(case, stamped_corpus):
-    frozen = expected(case, "mesh")
-    actual = asyncio.run(observe_artifact(case, "mesh"))
-    # Refusals are platform-independent; produced bytes are not.
-    elsewhere = None if "error" in frozen else off_frozen_platform(MANIFEST["reference"]["platform"])
-    if elsewhere:
-        assert "error" not in actual, f"{case['name']}: mesh is now refused: {actual}"
-        pytest.skip(elsewhere)
-    assert actual == frozen, f"{case['name']}: mesh differs: {actual}"
+    assert_frozen_artifact(case, "mesh")
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case["name"])
 def test_step_bytes(case, stamped_corpus):
-    frozen = expected(case, "step")
-    actual = asyncio.run(observe_artifact(case, "step"))
-    # Refusals are platform-independent; produced bytes are not.
-    elsewhere = None if "error" in frozen else off_frozen_platform(MANIFEST["reference"]["platform"])
-    if elsewhere:
-        assert "error" not in actual, f"{case['name']}: STEP is now refused: {actual}"
-        pytest.skip(elsewhere)
-    assert actual == frozen, f"{case['name']}: STEP differs: {actual}"
+    assert_frozen_artifact(case, "step")
 
 
 def test_step_normalization_keeps_geometry_version_and_product_suffixes():

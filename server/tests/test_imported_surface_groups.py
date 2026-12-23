@@ -15,7 +15,7 @@ import pytest
 
 from server.mesh.gmsh_worker import _run_in_gmsh_session
 from server.mesh.imported import ImportedMeshError, RoleResolutionError, build_imported_mesh
-from server.tests._frozen_bytes import off_frozen_platform
+from server.tests._frozen_bytes import assert_same_shape, measured_shape, off_frozen_platform
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -265,6 +265,7 @@ def test_legacy_mesh_bytes_equal_base_commit(case, group_option, tmp_path, monke
             assert case["sizes"] == SIZES
             bundle, manifest, region = _coupling_bundle(root / "returns")
             built = _coupled(bundle, manifest, region, options={**case["options"], **option})
+            texts.append(built["exterior"]["msh_text"])
             return {"msh": sha(built["exterior"]["msh_text"]),
                     "triangles": built["exterior"]["stats"]["triangles"],
                     "regions": {key: sha(value["msh_text"]) for key, value in built["regions"].items()}}
@@ -279,17 +280,21 @@ def test_legacy_mesh_bytes_equal_base_commit(case, group_option, tmp_path, monke
         if "rigid_face_sizes_mm" in options:
             options["rigid_face_sizes_mm"] = {int(key): value for key, value in options["rigid_face_sizes_mm"].items()}
         result = _build(path, manifest, case["sizes"], **options, **option)
+        texts.append(result["msh_text"])
         return {"msh": sha(result["msh_text"]), "triangles": result["stats"]["triangle_count"]}
 
+    texts = []
     root = tmp_path / "option"
     root.mkdir()
     actual = observe(group_option, root)
     elsewhere = off_frozen_platform(IDENTITY["platform"])
     if elsewhere:
-        # Off the freezing platform, the portable half of the contract: no,
-        # None and an empty list of surface groups build the same mesh bytes.
+        # Off the freezing platform, the portable half of the contract: the
+        # same shape, and no, None and an empty list of surface groups build
+        # the same mesh bytes.
+        assert_same_shape(case["shape"], measured_shape(texts[0], "mesh"), "mesh", case["name"])
         if not group_option:
-            pytest.skip(elsewhere)
+            return
         legacy = tmp_path / "legacy"
         legacy.mkdir()
         assert actual == observe({}, legacy)

@@ -30,6 +30,8 @@ solver's domain/placement configuration, plus the loaded FREEFORM state.
 `mesh.json` hashes the exact UTF-8 solve `msh_text`; `step.json` hashes the
 manufacturable STEP returned by the public solid export builder. SHA-256 comparisons
 are exact, with no numeric tolerance, sorting of entities or mesh reordering.
+Both files also hold the measured shape: bounds, and the area, centre and spread
+of every tagged surface or STEP face (`hornlab_mesher.shape_summary`).
 
 Mesh and STEP bytes are frozen on, and compared only on, the reference
 platform that `manifest.json` names (`Darwin-arm64`). Gmsh, OpenCASCADE and
@@ -37,8 +39,8 @@ NumPy are not bit-reproducible across operating systems and CPUs, and Gmsh's
 meshing follows the last bits: with identical package versions FF01 meshes to
 1116 nodes on macOS arm64 and to 1110 on one Linux x86-64 host, and GitHub's
 Linux and Windows runners produce different bytes again. On any other platform
-the byte checks still require every successful case to build and every frozen
-refusal to repeat exactly, then skip the byte identity with the platform named.
+every case is still built: a frozen refusal must repeat exactly, and a mesh or
+STEP must have the frozen shape within the tolerances `shape_summary` states.
 Resolved configs and round trips are compared on every platform.
 The STEP export includes saved wall and enclosure geometry. The app falls back
 to a surface body for a bare design with no material to enclose.
@@ -106,10 +108,10 @@ Regeneration rebuilds twice in one native worker and refuses differing hashes.
 The test compares each artifact again in a fresh parent/worker process, adding
 cross-process evidence. No mesh cache hit can stand in for a repeat build.
 
-The recorded reference environment is macOS arm64, Python 3.13.1, Gmsh 4.15.2,
-NumPy 2.4.6, SciPy 1.17.1, meshio 5.3.5 and Pydantic 2.13.4. Exact native-byte
-compatibility on another platform or native-library version is evidence still
-to collect; this gate does not silently replace byte comparison with tolerance.
+The recorded reference environment is macOS arm64, Python 3.13.1, Gmsh 5.0.0,
+NumPy 2.4.6, SciPy 1.17.1, meshio 5.3.5 and Pydantic 2.13.4. On this platform
+the gate stays exact, so a new native library shows up as a failure and its
+references are replaced only after comparing the shapes.
 
 ## Inventory and deduplication
 

@@ -19,6 +19,7 @@ from server.design.textcfg import parse, serialize
 from server.exports.core import build_step_solid
 from server.mesh.builder import _solver_mesher_config, build_solver_mesh
 from server.preview.translate import design_to_mesher_config
+from server.tests._frozen_bytes import measured_shape
 
 DATA = Path(__file__).parent / "data" / "freeform_oldconfig_corpus"
 MANIFEST = json.loads((DATA / "manifest.json").read_text())
@@ -97,7 +98,7 @@ def normalize_step(text: str) -> str:
     return text
 
 
-async def artifact(design: DesignConfig, kind: str) -> dict[str, str]:
+async def artifact(design: DesignConfig, kind: str) -> str:
     """Use public builders, bypassing mesh cache so repeats exercise Gmsh."""
     if kind == "mesh":
         result = await build_solver_mesh(design, {}, force_rebuild=True)
@@ -106,7 +107,7 @@ async def artifact(design: DesignConfig, kind: str) -> dict[str, str]:
         content = normalize_step((await build_step_solid(design)).step_text)
     else:
         raise ValueError(kind)
-    return {"sha256": sha256(content.encode("utf-8")).hexdigest()}
+    return content
 
 
 def roundtrip_state(design: DesignConfig) -> dict[str, Any]:
@@ -140,10 +141,15 @@ async def observe_artifact(case: dict[str, Any], kind: str) -> dict[str, Any]:
     from server.mesh.child import MesherCrashError
 
     try:
-        return await artifact(load_case(case), kind)
+        content = await artifact(load_case(case), kind)
     except MesherCrashError:
         # A timeout or native crash is infrastructure evidence to investigate,
         # never a geometry refusal to bless as the expected compatibility result.
         raise
     except Exception as exc:
         return error_record(exc)
+    # Outside the try: a failed measurement is a fault, never a refusal.
+    return {
+        "sha256": sha256(content.encode("utf-8")).hexdigest(),
+        "shape": measured_shape(content, kind),
+    }
