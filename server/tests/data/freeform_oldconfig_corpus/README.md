@@ -20,7 +20,7 @@ has an offset (4 mm at Scale 0.5, so 2 mm); its STEP was re-frozen after proving
 new solid is the old one moved by (0, -2, 0) mm: the same 24/44/21/1 entities, volume
 and face areas within 1e-10, the same bounds, and every one of 2,182 sampled surface
 points within 5e-12 mm of the old surface shifted down 2 mm. On WG `c58ba4217` with mesher
-`6e9862918effe9e4bf4f370a24ede5e8c1ebac3a`, Gmsh 5.0.0 replaces 4.15.2 (Magnus,
+`6e9862918effe9e4bf4f370a24ede5e8c1ebac3a`, Gmsh 5.0.0 replaces 4.15.2 (approved
 22 Dec 2026). All 35 cases were built on both: the same refusals; every STEP surface
 within 2e-12 mm, sampled on both sides; every mesh with the same bounds, at most 22
 triangles more or fewer, and total area within 0.002 %. The bytes were re-frozen
