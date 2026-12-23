@@ -10,6 +10,7 @@ import asyncio
 import base64
 from copy import deepcopy
 from dataclasses import replace
+from functools import partial
 import json
 from pathlib import Path
 
@@ -19,12 +20,16 @@ import pytest
 from server.cadlink.intake.ingest import build_deferred_viewport, ingest_bundle
 from server.cadlink.interpretation.domain_decision import _sha256, decision_problem, decision_sha256
 from server.jobs import mesh_replay
-from server.jobs.mesh_replay import _digest, _other_surface, _saved_mesh_build
+from server.jobs.mesh_replay import SAVED_MESH_DEVIATION_FACTOR, _digest, _other_surface, _saved_mesh_build
 from server.mesh.artifact import read_verified_import_mesh
 from server.mesh.file_import import FileMesh, mesh_text, parse_file_mesh
 from server.mesh.imported import SYMMETRY_RULES
 from server.mesh.prepared_record import solve_model_sha256
+from server.solver.imported_channels import imported_validity_metadata
 from server.tests._frozen_bytes import off_frozen_platform
+import test_cadlink_domain_automatic
+from test_cadlink_cut_reflection import _box_bundle
+from test_cadlink_domain_automatic import _ingest
 from test_file_mesh_roles_symmetry import box_mesh
 from test_mesh_replay import CAD_HALF_68BDC4662_PLATFORM, app_for, call, package_solve_identity, rehash
 
@@ -100,6 +105,8 @@ def test_the_saved_mesh_is_opened_solved_and_exported_again(tmp_path, packages, 
             assert record["sizing_estimate"]["measured"]["n_triangles"] == 470
             assert record["mesh"]["integrity"]["off_plane_open_edge_count"] == 0
             assert "surface_deviation" not in record["mesh"]["metadata"]
+            validity = imported_validity_metadata(record)
+            assert validity["source-hf"]["effective_max_valid_frequency_hz"] == pytest.approx(8433, rel=0.05)
             assert record["domain_interpretation"] == package["interpretation"]["domain_interpretation"]
             assert decision_problem(record) is None
             assert record["solve_model_sha256"] == solve_model_sha256(record)
@@ -216,6 +223,16 @@ def _off_the_mirror(mesh):
     return mesh
 
 
+def _dented(mesh):
+    # One wall corner a millimetre in, away from every opening and source: too little for any area to show.
+    rim = np.unique(mesh.triangles[mesh.tags == 101])
+    depth = mesh.points[:, 2]
+    free = (mesh.points[:, 0] > 5e-3) & (mesh.points[:, 1] > 5e-3) & (depth > depth.min() + 5e-3) & (depth < depth.max() - 5e-3)
+    corner = int(np.setdiff1d(np.flatnonzero(free), rim)[0])
+    mesh.points[corner] *= 1 - 1e-3 / np.linalg.norm(mesh.points[corner])
+    return mesh
+
+
 def _areas(mesh):
     a, b, c = (mesh.points[mesh.triangles[:, corner]] for corner in range(3))
     return np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2
@@ -230,6 +247,7 @@ def _areas(mesh):
     (_flipped, "a surface has another shape, place, facing or opening"),
     (_renamed, "its surface groups are named or tagged differently"),
     (_off_the_mirror, "its symmetry cut does not verify"),
+    (_dented, "a corner is "),
 ])
 def test_a_package_with_another_mesh_is_refused(tmp_path, monkeypatch, packages, rules, change, problem):
     package = deepcopy(packages[rules])
@@ -344,13 +362,16 @@ def _other_diagonals(mesh):
             normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
             before = mesh.points[triangles[first]]
             normal = np.cross(before[1] - before[0], before[2] - before[0])
-            if np.allclose(normals, normal, atol=1e-12):
+            areas = np.linalg.norm(normals, axis=1)
+            # Both new triangles face the same way, so the four corners are flat and convex.
+            if areas.min() > 0.2 * np.linalg.norm(normal) and np.allclose(
+                    normals / areas[:, None], normal / np.linalg.norm(normal), rtol=0, atol=1e-9):
                 triangles[[first, second]] = replacement
                 changed += 1
                 break
         if changed == 4:
             return FileMesh(mesh.points, triangles, mesh.tags, mesh.names)
-    raise AssertionError("the box has flat quadrilaterals")
+    raise AssertionError("the mesh has flat quadrilaterals")
 
 
 def _refined(mesh):
@@ -366,7 +387,13 @@ def _refined(mesh):
 def _built(mesh, planes=()):
     return {
         "msh_text": mesh_text(mesh), "symmetry": {"domain_planes": list(planes)},
-        "stats": {"units": "m", "domain_multiplier": 1.0}, "sizing_estimate": {}, "reflection": None,
+        "sizing_estimate": {}, "reflection": None,
+        "metadata": {
+            "surface_deviation": {"peak_mm": 0.0}, "surface_deviation_mm": 0.15, "tag_namespace": "wg-import-v1",
+            "tag_map": {}, "occ_tessellation": {}, "postprocess": {}, "mesh_frequency_validation": {"per_source": {
+                "hf": {"name": "hf", "tag": 101, "requested_resolution_mm": 8.0},
+                "mf": {"name": "mf", "tag": 102, "requested_resolution_mm": 8.0}}},
+        },
     }
 
 
@@ -375,11 +402,11 @@ def test_another_triangulation_of_the_same_surface_is_adopted(planes):
     mesh = box_mesh(planes=planes)
     other = _other_diagonals(mesh)
     assert mesh_text(other) != mesh_text(mesh)
-    adopted, problem = _saved_mesh_build(_built(mesh, planes), mesh_text(other))
+    adopted, problem = _saved_mesh_build(_built(mesh, planes), mesh_text(other), 30.0)
     assert problem is None
     assert adopted["msh_text"] == mesh_text(other)
     # The same bytes adopt nothing: the ordinary record stands.
-    assert _saved_mesh_build(_built(mesh, planes), mesh_text(mesh)) == (None, None)
+    assert _saved_mesh_build(_built(mesh, planes), mesh_text(mesh), 30.0) == (None, None)
 
 
 def _with_shell(mesh, *, flipped=False, dx=0.0):
@@ -400,6 +427,80 @@ def _degenerate(mesh):
     first = mesh.triangles[0]
     return FileMesh(mesh.points, np.concatenate((mesh.triangles, [[first[0], first[0], first[1]]])),
                     np.concatenate((mesh.tags, [mesh.tags[0]])), mesh.names)
+
+
+def _with_patches(*places):
+    """The box with small square patches of one tag, each its own piece, standing inside it."""
+
+    box = box_mesh()
+    points, triangles, tags = box.points, box.triangles, box.tags
+    for x in places:
+        square = np.array([[0, 0, 0], [0.01, 0, 0], [0.01, 0.01, 0], [0, 0.01, 0]]) + [x, 0.1, 0.1]
+        triangles = np.concatenate((triangles, np.array([[0, 1, 2], [0, 2, 3]]) + len(points)))
+        points, tags = np.concatenate((points, square)), np.concatenate((tags, [1, 1]))
+    return FileMesh(points, triangles, tags, box.names)
+
+
+def test_pieces_are_matched_one_by_one():
+    near, apart = _with_patches(0.08, 0.11), _with_patches(0.05, 0.14)
+    # Together the two patches have the same area, centre and volume in both.
+    assert np.allclose(*(sum(mesh_replay._surface_parts(mesh)[-2:, 2:]) for mesh in (near, apart)), atol=1e-12)
+    assert _other_surface(near, near, 0.0) is None
+    assert _other_surface(apart, near, 1e3) == "a surface has another shape, place, facing or opening"
+    # As many pieces, and each like one of the others: still not the same pieces.
+    assert _other_surface(_with_patches(0.05, 0.05, 0.14), _with_patches(0.05, 0.14, 0.14), 1e3) is not None
+
+
+def test_a_corner_may_be_as_far_off_as_the_rebuilt_triangles_are():
+    mesh = box_mesh()
+    dented = FileMesh(mesh.points.copy(), mesh.triangles, mesh.tags, mesh.names)
+    wall = np.isclose(mesh.points, [0.2, 0.1, 0.15]).all(axis=1)
+    assert wall.sum() == 1
+    dented.points[wall, 0] -= 1e-4
+    assert _other_surface(dented, mesh, 0.1 / SAVED_MESH_DEVIATION_FACTOR) is None
+    assert "a corner is 0.1 mm off" in _other_surface(dented, mesh, 0.09 / SAVED_MESH_DEVIATION_FACTOR)
+
+
+def test_a_recovered_reflected_cut_is_described_from_the_saved_mesh(tmp_path):
+    """Every statement an ordinary record makes about its mesh, made about the saved one."""
+
+    pytest.importorskip("gmsh")
+    saved = {}
+
+    def adopt(built):
+        saved["text"] = mesh_text(_other_diagonals(parse_file_mesh(built["msh_text"])))
+        adopted, problem = _saved_mesh_build(built, saved["text"], 30.0)
+        assert problem is None
+        saved["build"] = adopted
+        return adopted
+
+    bundle = _box_bundle(tmp_path, "neg-box")
+    ordinary = _ingest(bundle, tmp_path / "ordinary")
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(test_cadlink_domain_automatic, "ingest_bundle", partial(ingest_bundle, adopt_mesh=adopt))
+        record = _ingest(bundle, tmp_path / "adopted")
+    assert ordinary["reflection"]["axes"] == ["x"]
+    assert read_verified_import_mesh(record) == saved["text"] != read_verified_import_mesh(ordinary)
+    assert decision_problem(record) is None
+    # The cut was read from the model as it arrived, which this mesh does not change.
+    assert record["domain_interpretation"] == ordinary["domain_interpretation"]
+    only_while_meshing = {"surface_deviation", "postprocess", "topology"}
+    held, usual = record["mesh"], ordinary["mesh"]
+    assert set(held["metadata"]) == set(usual["metadata"]) - only_while_meshing | {"adopted_from_replay"}
+    assert set(held["stats"]) == set(usual["stats"]) and set(held["integrity"]) == set(usual["integrity"])
+    assert set(record["symmetry_verification"]) == set(ordinary["symmetry_verification"])
+    assert set(record["reflection"]) == set(ordinary["reflection"])
+    mesh = parse_file_mesh(saved["text"])
+    areas = {str(tag): _areas(mesh)[mesh.tags == tag].sum() * 1e6 for tag in np.unique(mesh.tags)}
+    assert record["reflection"]["triangle_count"] == held["stats"]["triangle_count"] == len(mesh.triangles)
+    assert record["reflection"]["final_tag_areas"] == pytest.approx(areas)
+    assert {tag: area["before"] for tag, area in record["reflection"]["tag_areas"].items()} == pytest.approx(areas)
+    # The limit is this mesh's own: the other diagonals are longer or shorter edges.
+    ours, theirs = imported_validity_metadata(record), imported_validity_metadata(ordinary)
+    assert set(ours) == set(theirs) and ours
+    for source in ours:
+        assert set(ours[source]) == set(theirs[source])
+        assert ours[source]["effective_max_valid_frequency_hz"] > 0
 
 
 def _pinhole(mesh, *, open_=False):
@@ -424,11 +525,11 @@ def _pinhole(mesh, *, open_=False):
     (lambda: _with_shell(box_mesh()), lambda _mesh: _with_shell(box_mesh(), dx=1e-3), "a surface has another shape"),
     (box_mesh, _refined, "it has 144 triangles where this model gives 48"),
     (box_mesh, _unused_corner, "it has corners no triangle uses"),
-    (box_mesh, _degenerate, "its triangles do not form a valid surface"),
+    (box_mesh, _degenerate, "meshing: postprocessed imported mesh failed topology"),
 ])
 def test_what_no_triangulation_changes_must_agree(base, change, problem):
     mesh = base()
-    adopted, found = _saved_mesh_build(_built(mesh), mesh_text(change(base())))
+    adopted, found = _saved_mesh_build(_built(mesh), mesh_text(change(base())), 30.0)
     assert adopted is None
     assert found.startswith(problem)
 
@@ -440,12 +541,12 @@ def test_the_saved_mesh_is_held_to_the_size_limits(monkeypatch):
     other = mesh_text(_other_diagonals(mesh))
     with monkeypatch.context() as limited:
         limited.setattr(builder, "MAX_SOLVER_MESH_ARTIFACT_TRIANGLES", 10)
-        adopted, problem = _saved_mesh_build(_built(mesh), other)
+        adopted, problem = _saved_mesh_build(_built(mesh), other, 30.0)
         assert adopted is None and "triangles" in problem
     with monkeypatch.context() as limited:
         limit = replace(builder.dense_solver_memory_limit(), bytes=1)
         limited.setattr(builder, "dense_solver_memory_limit", lambda: limit)
-        adopted, problem = _saved_mesh_build(_built(mesh), other)
+        adopted, problem = _saved_mesh_build(_built(mesh), other, 30.0)
         assert adopted is None and "memory" in problem
-    assert _saved_mesh_build(_built(mesh), "not a mesh")[0] is None
-    assert _other_surface(mesh, mesh) is None
+    assert _saved_mesh_build(_built(mesh), "not a mesh", 30.0)[0] is None
+    assert _other_surface(mesh, mesh, 0.0) is None

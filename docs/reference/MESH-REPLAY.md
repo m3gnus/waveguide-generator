@@ -70,9 +70,11 @@ Another gmsh version or platform can divide the same surface into slightly
 different triangles. The run then opens on **the mesh saved in the file**:
 
 - The new import record holds the saved mesh. Its mesh digest, triangle counts,
-  integrity and symmetry checks, size estimate, domain decision and solve
-  identity are computed from that mesh. How far the mesh lies from the CAD
-  surface can only be measured while meshing, so the record leaves it out. The
+  integrity and symmetry checks, frequency limits, size estimate, domain
+  decision and solve identity are computed from that mesh, by the code that
+  describes every prepared CAD mesh. How far the mesh lies from the CAD surface
+  and what was repaired can only be known while meshing, so the record leaves
+  them out. The
   viewport, Solve, a new export and later opens read this record.
 - The file is stored under its own key in `imports/meshes`. No lookup index
   names it and no preparation computes that key, and the record carries no
@@ -97,14 +99,21 @@ this build just meshed. It must have:
   characteristic (a hole changes it), and the same area, area vector, first
   moment and enclosed-volume integral within 0.1 % of its area, scaled by the
   model's size for the last two (they change with place, facing and winding);
+- every corner within 1.5 times the rebuilt mesh's own measured distance from
+  the CAD surface, and the same the other way round;
 - a valid result from the topology check, the reduced-mesh check and the size
   limits that every prepared CAD mesh must pass.
 
 Between gmsh 4.15.2 and 5.0.0 the largest area change of any surface over more
 than 50 model pairs was 0.0064 %, the largest triangle-count change 1.3 %, and the outer
 dimensions did not change. Between macOS arm64 and Linux x86-64 the largest area
-change was 0.051 %. The comparison cannot see a change smaller than
-these tolerances, such as one corner pushed in very slightly.
+change was 0.051 %. The comparison cannot see a
+change smaller than these tolerances, such as one corner moved by a few tenths
+of a millimetre where the triangles are themselves that far from the CAD surface.
+
+Everything else the interpretation states is compared exactly. A file from
+another operating system is therefore refused if a figure in its symmetry
+evidence differs in the last digits.
 
 Anything else is refused with what to do. The developer diagnostic
 `cad-replay-mismatch` names the comparisons that failed and, in
