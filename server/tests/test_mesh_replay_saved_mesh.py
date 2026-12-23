@@ -374,9 +374,12 @@ def _other_diagonals(mesh):
     raise AssertionError("the mesh has flat quadrilaterals")
 
 
-def _refined(mesh):
-    points, triangles, tags = mesh.points.tolist(), [], []
-    for (a, b, c), tag in zip(mesh.triangles, mesh.tags, strict=True):
+def _refined(mesh, count=None):
+    """The first ``count`` triangles (all of them by default) split in three."""
+
+    count = len(mesh.triangles) if count is None else count
+    points, triangles, tags = mesh.points.tolist(), mesh.triangles[count:].tolist(), mesh.tags[count:].tolist()
+    for (a, b, c), tag in zip(mesh.triangles[:count], mesh.tags[:count], strict=True):
         points.append(mesh.points[[a, b, c]].mean(axis=0).tolist())
         centre = len(points) - 1
         triangles += [[a, b, centre], [b, c, centre], [c, a, centre]]
@@ -468,7 +471,7 @@ def test_a_recovered_reflected_cut_is_described_from_the_saved_mesh(tmp_path):
     saved = {}
 
     def adopt(built):
-        saved["text"] = mesh_text(_other_diagonals(parse_file_mesh(built["msh_text"])))
+        saved["text"] = mesh_text(_refined(_other_diagonals(parse_file_mesh(built["msh_text"])), 1))
         adopted, problem = _saved_mesh_build(built, saved["text"], 30.0)
         assert problem is None
         saved["build"] = adopted
