@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { Editor } from './SourceContourEditor';
 import { sourceEditorApi } from '../api/sourceEditor';
-import { hornAssemblyContext, standaloneContext, wooferAssemblyContext } from '../sketch/adapters/sourceContext';
+import { hfThroatContext, standaloneContext, wooferAssemblyContext } from '../sketch/adapters/sourceContext';
 import { INITIAL_ASSEMBLY } from './sourceContextTestSupport';
 import { expandedPreset } from '../sketch/adapters/presetTestSupport';
 import { realSessionReady } from '../sketch/testSupport';
@@ -11,7 +11,7 @@ import { seedPreset } from '../sketch/adapters/sourcePreset';
 import { SketchCanvas } from '../sketch/SketchCanvas';
 import { SketchSession } from '../sketch/session';
 import { emptySketch } from '../sketch/model';
-import type { ContextItem } from '../sketch/context';
+import type { ContextItem, SketchContext } from '../sketch/context';
 import { namespaceStorage } from '../stores/durableSettings';
 
 vi.mock('../api/sourceEditor', () => ({ sourceEditorApi: { validate: vi.fn(), presets: vi.fn() } }));
@@ -19,7 +19,10 @@ let host: HTMLDivElement, root: Root;
 const documentSource = expandedPreset('dome', { radius_mm: 8, height_mm: 1, surround_width_mm: 0, surround_depth_mm: 0, land_width_mm: 0 });
 const d = INITIAL_ASSEMBLY.dimensions;
 const plug = { id: 'core', z0_mm: 2, z1_mm: 6, inner0_mm: 0, outer0_mm: 2, inner1_mm: 0, outer1_mm: 3 };
-const context = (z = 2, throat = 8, present = true) => hornAssemblyContext(d, present ? [{ ...plug, z0_mm: z }] : [], undefined, throat);
+const context = (z = 2, throat = 8, present = true) => hfThroatContext(throat, present ? [{ ...plug, z0_mm: z }] : []);
+/** A horn attachment: the only live context with a wall and a mouth. */
+const cone = (throat = 8, length_mm = 24, mouth_radius_mm = 10, housing_radius_mm = 22, backing_depth_mm = 16) =>
+  standaloneContext({ kind: 'horn', dimensions: { length_mm, mouth_radius_mm, housing_radius_mm, backing_depth_mm } }, throat);
 beforeAll(realSessionReady);
 beforeEach(() => {
   vi.useFakeTimers(); vi.clearAllMocks(); namespaceStorage('sketchView').removeItem('');
@@ -35,6 +38,7 @@ const svg = () => host.querySelector('[aria-label="Sketch drawing"]')!;
 const pointer = async (target: Element, type = 'pointerdown', x = 0, y = 0, shiftKey = false) => act(async () => target.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, buttons: type === 'pointerup' ? 0 : 1, shiftKey })));
 const point = (id: string) => host.querySelector(`.sketch-point[data-id="${id}"]`)!;
 const changed = vi.fn();
+const show = async (c: SketchContext, radius = 8) => { await act(async () => root.render(<Editor onClose={() => {}} initialDocument={documentSource} limit={{ kind: 'throat', radius, hard: true }} context={c}/>)); await settle(); };
 const render = async (z = 2, radius = 8, present = true, stale = false) => { await act(async () => root.render(<Editor onClose={() => {}} initialDocument={documentSource} host={{ commit: record => { if (record.document && record.status === "valid") changed(record.document); } }} limit={{ kind: 'throat', radius, hard: true }} context={context(z, radius, present)} contextStale={stale}/>)); await settle(); };
 
 it('renders exactly one context layer, finite horn datums and a locked throat marker', async () => {
@@ -46,11 +50,13 @@ it('renders exactly one context layer, finite horn datums and a locked throat ma
   expect(host.querySelector('[data-context-id="rim-plane"] > title')?.textContent).not.toMatch(/baffle/i);
   expect(host.querySelector('.sketch-limit text')?.textContent).toContain('Throat r 8.00 🔒');
   expect(host.querySelector('.sketch-limit line')).toBeNull();
-  expect(host.querySelector('[data-context-id="horn.wall"]')?.getAttribute('style')).toContain('pointer-events: none');
-  expect(host.querySelector('[data-context-id="box.side.far"]')?.classList.contains('far')).toBe(true);
   await render(2, 8, true, true);
   expect(host.textContent).toContain('Context out of date');
   expect(host.querySelector('.sketch-context-layer')?.classList.contains('stale')).toBe(true);
+  await show(cone());
+  expect(host.querySelector('[data-context-id="horn.wall"]')?.getAttribute('style')).toContain('pointer-events: none');
+  await show(wooferAssemblyContext(d));
+  expect(host.querySelector('[data-context-id="box.side.far"]')?.classList.contains('far')).toBe(true);
 });
 it('uses host-specific and unhosted rim plane labels', async () => {
   for (const c of [wooferAssemblyContext(d), standaloneContext(undefined, 8)]) {
@@ -93,27 +99,26 @@ it('shows the throat-update notice and holds the contour to the new hard radius'
   expect(changed.mock.calls.at(-1)![0].contour.points.at(-1).r_mm).toBe(13);
 });
 it('fits nearby datums and plugs while excluding a distant box, and includes a nearby box', async () => {
-  const show = async (large: boolean) => {
-    const dimensions = { ...d, width_mm: large ? 4000 : 20, height_mm: large ? 4000 : 20,
-      depth_mm: large ? 4000 : 20, horn_length_mm: large ? 2000 : 10, mouth_radius_mm: large ? 500 : 9,
-      horn_xy_mm: [0, 0] as [number, number] };
-    await act(async () => root.render(<Editor onClose={() => {}} initialDocument={documentSource} limit={{ kind: 'throat', radius: 8, hard: true }} context={hornAssemblyContext(dimensions, [plug], undefined, 8)}/>)); await settle();
+  // No host supplies plugs and a box together; the fit rule must hold for any mix.
+  const showBox = async (large: boolean) => {
+    const box = wooferAssemblyContext({ ...d, width_mm: large ? 4000 : 20, height_mm: large ? 4000 : 20,
+      depth_mm: large ? 4000 : 20, woofer_xy_mm: [0, 0] });
+    await show({ ...box, items: [...box.items, ...context().items.filter(item => item.id.startsWith('plug/'))] });
     await act(async () => button('Fit (F)').click());
   };
   const pathCoordinates = (id: string) => host.querySelector(`[data-context-id="${id}"] > path:not(.sketch-context-hit)`)!.getAttribute('d')!.match(/-?[\d.]+/g)!.map(Number);
-  await show(true);
+  await showBox(true);
   const inlet = pathCoordinates('plug/core/inlet');
   expect(inlet.every((n, i) => n >= 0 && n <= (i % 2 ? 360 : 640))).toBe(true);
   const far = pathCoordinates('box.side.near'); expect(far[0]).toBeGreaterThan(640);
-  await show(false);
+  await showBox(false);
   const near = pathCoordinates('box.side.near');
   expect(near.every((n, i) => n >= 0 && n <= (i % 2 ? 360 : 640))).toBe(true);
 });
 
 it('keeps Names labels within 8 px of their visible geometry, without overlapping dimensions or each other', async () => {
-  const dimensions = { ...d, width_mm: 500, height_mm: 600, depth_mm: 240, horn_length_mm: 140, mouth_radius_mm: 90 };
   const state = seedPreset(documentSource, 'dome', { radius_mm: 8, height_mm: 1, surround_width_mm: 0, surround_depth_mm: 0, land_width_mm: 0 });
-  await act(async () => root.render(<SketchCanvas sketch={state.sketch} references={state.meta.references} problems={[]} context={hornAssemblyContext(dimensions, [], undefined, 12.7)}/>)); await settle();
+  await act(async () => root.render(<SketchCanvas sketch={state.sketch} references={state.meta.references} problems={[]} context={cone(12.7, 140, 90, 250, 240)}/>)); await settle();
   await act(async () => button('Fit all (Shift+F)').click());
   await act(async () => button('Names').click());
   const labels = [...host.querySelectorAll<SVGTextElement>('.sketch-context-item text')];
@@ -148,11 +153,10 @@ it('keeps Names labels within 8 px of their visible geometry, without overlappin
   for (const [i, a] of boxes.entries()) for (const b of boxes.slice(i + 1)) expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true);
   expect(host.querySelector('[data-context-id="horn.mouth"] text')?.textContent).toContain('Mouth r 90.00');
   expect(host.querySelector('[data-context-id="horn.mouth"] > title')?.textContent).toContain('Mouth');
-  expect(host.querySelector('[data-context-id="baffle.front"] > title')?.textContent).toBe('Front baffle (z = 140.00)');
+  expect(host.querySelector('[data-context-id="housing.front"] > title')?.textContent).toBe('Housing front');
 });
 it('fits the mouth and enclosure back with Shift+F and the Fit all button', async () => {
-  const dimensions = { ...d, width_mm: 800, height_mm: 1000, depth_mm: 600, horn_length_mm: 140, mouth_radius_mm: 90 };
-  await act(async () => root.render(<Editor onClose={() => {}} initialDocument={documentSource} limit={{ kind: 'throat', radius: 12.7, hard: true }} context={hornAssemblyContext(dimensions, [], undefined, 12.7)}/>)); await settle();
+  await show(cone(12.7, 140, 90, 400, 460), 12.7);
   for (const action of [() => svg().dispatchEvent(new KeyboardEvent('keydown', { key: 'F', shiftKey: true, bubbles: true })), () => button('Fit all (Shift+F)').click()]) {
     await act(async () => action());
     for (const id of ['horn.mouth', 'box.back']) {
@@ -191,7 +195,7 @@ it('does not solve or notify for a rim-only context revision when only the back 
 });
 
 it('shows the display-only horn wall name at the hover point, then hides it on leave', async () => {
-  await render(2, 12.7);
+  await show(cone(12.7), 12.7);
   await act(async () => button('Fit all (Shift+F)').click());
   const wall = host.querySelector('[data-context-id="horn.wall"]')!;
   expect(wall.querySelector('text')).toBeNull();
@@ -211,11 +215,11 @@ it('shows the display-only horn wall name at the hover point, then hides it on l
 });
 
 it('keeps throat and mouth diamonds exactly on their geometry through Fit, Fit all and Names', async () => {
-  await render(2, 12.7);
   const vertices = (id: string) => [...host.querySelector(`[data-context-id="${id}"] > path:not(.sketch-context-hit)`)!.getAttribute('d')!.matchAll(/[ML](-?[\d.e+]+),(-?[\d.e+]+)/g)].map(m => ({ x: Number(m[1]), y: Number(m[2]) }));
-  for (const fit of ['Fit (F)', 'Fit all (Shift+F)']) {
-    await act(async () => button(fit).click());
-    for (const [id, owner] of [['horn.throat', 'rim-plane'], ['horn.mouth', 'horn.wall']]) {
+  for (const [c, id, owner] of [[context(2, 12.7), 'horn.throat', 'rim-plane'], [cone(12.7), 'horn.mouth', 'horn.wall']] as const) {
+    await show(c, 12.7);
+    for (const fit of ['Fit (F)', 'Fit all (Shift+F)']) {
+      await act(async () => button(fit).click());
       const start = vertices(id)[0], end = vertices(owner).at(-1)!;
       // The diamond starts four pixels above its exact centre.
       expect(start.x).toBeCloseTo(end.x, 10);
@@ -270,7 +274,7 @@ it('keeps dimensions ahead of colliding limit text, while retaining its exact ma
 });
 
 it('shows a selected enclosure name with Names off', async () => {
-  await render();
+  await show(wooferAssemblyContext(d));
   await act(async () => button('Fit all (Shift+F)').click());
   expect(host.querySelector('[data-context-id="box.back"] text')).toBeNull();
   await pointer(host.querySelector('[data-context-id="box.back"] .sketch-context-hit')!); await settle();
@@ -280,8 +284,10 @@ it('shows a selected enclosure name with Names off', async () => {
 
 
 it.each([true, false])('shows the mouth name over the keep-out band on its actual marker (pickable: %s)', async pickable => {
-  const c = hornAssemblyContext({ ...d, mouth_radius_mm: 140 }, [], undefined, 12.7);
-  c.items = c.items.map(item => item.id === 'horn.mouth' ? { ...item, pickable } : item);
+  const c = cone(12.7, 24, 140, 160);
+  // The band of a baffled source, 0.1 mm under the mouth: a housing has no such margin.
+  c.items = c.items.map(item => item.id === 'horn.mouth' ? { ...item, pickable }
+    : item.id === 'keepout.front' ? { ...item, geometry: item.geometry.map((p, i) => i === 2 || i === 3 ? { ...p, y: p.y - .1 } : p) } : item);
   await act(async () => root.render(<SketchCanvas sketch={emptySketch()} references={[]} problems={[]} context={c}/>));
   await act(async () => button('Fit all (Shift+F)').click());
   expect(button('Names').getAttribute('aria-pressed')).toBe('false');
@@ -299,8 +305,8 @@ it.each([true, false])('shows the mouth name over the keep-out band on its actua
 });
 
 it('renders the nearest side-wall hover name from its hit path with Names off', async () => {
-  const c = hornAssemblyContext({ ...d, width_mm: 500, height_mm: 600, depth_mm: 240, horn_length_mm: 140, mouth_radius_mm: 140 }, [], undefined, 12.7);
-  await act(async () => root.render(<Editor onClose={() => {}} initialDocument={documentSource} limit={{ kind: 'throat', radius: 12.7, hard: true }} context={c}/>)); await settle();
+  const c = wooferAssemblyContext({ ...d, width_mm: 500, height_mm: 600, depth_mm: 240 });
+  await show(c);
   await act(async () => button('Fit all (Shift+F)').click());
   expect(button('Names').getAttribute('aria-pressed')).toBe('false');
   const wall = host.querySelector('[data-context-id="box.side.near"]')!;

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from server.tests._symlinks import requires_symlinks
 from server.tools import cad_replay
 
 
@@ -88,6 +89,7 @@ def test_live_dir_protection(tmp_path, monkeypatch, location):
     assert not destination.exists()
 
 
+@requires_symlinks
 def test_symlink_to_live_dir_is_refused(tmp_path):
     live = tmp_path / "live"
     live.mkdir()

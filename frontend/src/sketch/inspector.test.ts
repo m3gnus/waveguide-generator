@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { inspectConstraints } from './inspector';
 import { importedSketch } from './ops';

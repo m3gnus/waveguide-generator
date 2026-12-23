@@ -462,9 +462,13 @@ def test_annotation_recomputes_stale_flags_and_never_mutates_its_input() -> None
 def test_annotation_never_changes_any_level() -> None:
     fixture = json.loads(SPEAKER2.read_text())
 
+    before = copy.deepcopy(fixture)
+
     annotated = annotate_results(fixture)
 
-    for channel_id, channel in fixture["channels"].items():
+    # The annotated copy shares unchanged branches, so compare with a snapshot.
+    assert fixture == before
+    for channel_id, channel in before["channels"].items():
         assert annotated["channels"][channel_id]["spl_on_axis"] == channel["spl_on_axis"]
         assert annotated["channels"][channel_id]["metadata"].get("radiated_power") == channel[
             "metadata"

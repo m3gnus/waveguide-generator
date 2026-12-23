@@ -26,7 +26,7 @@ import zipfile
 
 from server.cadlink.operations import user_hold
 from server.jobs.models import JobStatusName
-from server.platform.incidents import redact_names, summary as incident_summary
+from server.platform.incidents import redact_names, summary as incident_summary, whole_lines
 from server.platform.paths import DataPaths
 from .scrub import ScrubRules, scrub_text, scrub_value
 
@@ -82,6 +82,7 @@ DESIGN_NAMESPACES = ("designDraft",)
 
 _MEMBER_NOTES = {
     "description.txt": "What happened, as entered in the report dialog; home and data paths rewritten.",
+    "missing.txt": "What WG could not read for this report.",
     "manifest.json": "This file: what the report contains and what was rewritten.",
     "summary.json": "Build, platform, solver availability, recent runs.",
     "system.json": "Operating system, Python, WG2_* environment variables.",
@@ -182,10 +183,8 @@ def read_log_text(path: Path, *, limit: int, tail: bool = False) -> str | None:
 def update_log_tails(logs_dir: Path, rules: ScrubRules) -> dict[str, str | None]:
     """The last ``MAX_UPDATE_LOG_BYTES`` of each updater log, scrubbed; ``None`` when absent.
 
-    A tail cut in the middle of a line starts with the end of that line, and
-    the end of a home path -- ``ada/Library/...`` -- is what no scrubbing rule
-    recognises, since a rule needs the whole root. So a log longer than the
-    limit starts at its first whole line in the tail, never part-way through one.
+    A log longer than the limit starts at its first whole line in the tail,
+    never part-way through one (``incidents.whole_lines``).
     """
 
     tails: dict[str, str | None] = {}
@@ -200,8 +199,7 @@ def update_log_tails(logs_dir: Path, rules: ScrubRules) -> dict[str, str | None]
             continue
         raw, start = window
         if start > 0:
-            newline = raw.find(b"\n")
-            raw = raw[newline + 1 :] if newline >= 0 else b""
+            raw = whole_lines(raw)
         tails[name] = scrub_text(raw.decode("utf-8", errors="replace"), rules)
     return tails
 
@@ -442,6 +440,7 @@ def build_bundle(
     frontend_errors: Sequence[Mapping[str, Any]] = (),
     incidents: Sequence[Mapping[str, Any]] = (),
     description: str | None = None,
+    missing: Sequence[str] = (),
 ) -> bytes:
     """Zip every available member, and never fail because one was missing.
 
@@ -449,9 +448,16 @@ def build_bundle(
     Every member is therefore optional: a machine with no job logs, no settings
     file, a solver probe that timed out and a log that was deleted a moment ago
     still gets a report, and the manifest says which of those happened.
+    ``missing`` names what the caller could not read, for the reporter.
     """
 
     members: dict[str, bytes] = {}
+    if missing:
+        members["missing.txt"] = (
+            "WG could not read these parts, so this report does not have them:\n"
+            + "".join(f"- {item}\n" for item in missing)
+            + "If WG was only busy, save the report again to include them. Otherwise send it as it is.\n"
+        ).encode("utf-8")
     if description is not None:
         members["description.txt"] = scrub_text(description, rules).encode("utf-8")
 
@@ -492,11 +498,11 @@ def build_bundle(
             members[f"logs/{name}"] = text.encode("utf-8")
 
     if job_id and job_log is not None:
-        members[f"logs/job-{job_id}.log"] = scrub_text(job_log, rules).encode("utf-8")
+        members[f"logs/job-{_member_safe(job_id)}.log"] = scrub_text(job_log, rules).encode("utf-8")
 
     if include_design:
         if job_id and job_request is not None:
-            add_json(f"design/job-{job_id}.request.json", job_request)
+            add_json(f"design/job-{_member_safe(job_id)}.request.json", job_request)
         if design_draft is not None:
             add_json("design/design-draft.json", _decoded_setting(design_draft))
 
@@ -507,7 +513,7 @@ def build_bundle(
                 "createdAt": _now_iso(),
                 "generator": "Waveguide Generator problem report",
                 "build": dict(summary.get("build") or {}),
-                "includesDesign": bool(include_design),
+                "includesDesign": any(name.startswith("design/") for name in members),
                 "scrubbed": SCRUB_STATEMENT,
                 "members": [
                     {

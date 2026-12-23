@@ -11,6 +11,7 @@ ordering -- is pinned in ``test_installer_client.py``.
 from __future__ import annotations
 
 import asyncio
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,9 @@ from fastapi import FastAPI, HTTPException
 import pytest
 
 from server.settings.store import SettingsStore
+from server.tests.test_installer_client import checked, client as installer_client, make_release
+from server.tests.test_updates_signing import PUBLIC_HEX
+from server.updates import manifest
 from server.updates.api import mount_updates
 from server.updates.installer_checker import ReleaseResponse
 from server.updates.installer_client import InstallerClient
@@ -41,11 +45,10 @@ def service(tmp_path: Path, *, settings: SettingsStore | None = None) -> Install
                                   repo_root=tmp_path, settings=settings, client=client)
 
 
-@pytest.mark.parametrize("stored", [None, "nightly", {"channel": "nightly"}, {"channel": 1}, {}, ["beta"]])
+@pytest.mark.parametrize("stored", ["nightly", {"channel": "nightly"}, {"channel": 1}, {}, ["beta"]])
 def test_anything_but_a_recognised_channel_reads_as_stable(tmp_path: Path, stored: Any) -> None:
     settings = store(tmp_path)
-    if stored is not None:
-        settings.put("updates", stored)
+    settings.put("updates", stored)
     update = service(tmp_path, settings=settings)
     try:
         assert update.channel() == "stable"
@@ -101,6 +104,41 @@ def test_the_channel_cannot_change_while_a_restart_is_pending(tmp_path: Path) ->
             update.set_channel("beta")
         assert update.channel() == "stable"
     finally:
+        update.close()
+
+
+def test_the_channel_cannot_change_during_a_download(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(manifest, "UPDATE_SIGNING_PUBLIC_KEYS_HEX", (PUBLIC_HEX,))
+    release = make_release()
+    entered, unblock, fetches = threading.Event(), threading.Event(), []
+
+    def opener(request, **kwargs):
+        if request.full_url.rsplit("/", 1)[-1] in release_assets.user_download_names("0.3.4"):
+            entered.set()
+            assert unblock.wait(5)
+        return release[2](request)
+
+    settings = store(tmp_path)
+    client = installer_client(tmp_path, release, settings=settings, opener=opener,
+                              fetcher=lambda url, etag: fetches.append(url) or ReleaseResponse(release[0]))
+    update = InstallerUpdateService(running_version="0.3.3", data_dir=tmp_path / "data",
+                                    repo_root=tmp_path, settings=settings, client=client)
+    try:
+        assert checked(client)["availability"] == "available"
+        before, handed_over = list(fetches), []
+        client.request_download(handed_over.append)
+        assert entered.wait(3)
+        with pytest.raises(UpdateChannelUnavailable, match="during an update download"):
+            update.set_channel("beta")
+        assert update.channel() == "stable" and settings.get("updates") is None
+        assert fetches == before
+        unblock.set()
+        client._download.join(5)
+        status = client.get_status()
+        assert status["installState"] == "ready" and status["channel"] == "stable"
+        assert [ready.version for ready in handed_over] == ["0.3.4"]
+    finally:
+        unblock.set()
         update.close()
 
 

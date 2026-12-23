@@ -659,13 +659,6 @@ def _build_frame(design: dict[str, object]) -> dict[str, object]:
     return _frame_header(blob)
 
 
-@pytest.mark.skipif(
-    not hasattr(
-        __import__("hornlab_mesher.preview.api", fromlist=["api"]),
-        "_guiding_curve_warnings",
-    ),
-    reason="pinned mesher predates the guiding-curve saturation guard",
-)
 def test_unreachable_guiding_curve_reaches_the_frontend_as_a_frame_warning() -> None:
     """Server-to-frame forwarding, not just the mesher's own warnings list.
 

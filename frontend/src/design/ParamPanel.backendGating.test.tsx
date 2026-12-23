@@ -171,6 +171,25 @@ describe('solver-backend parameter gating', () => {
     expect(reason).not.toMatch(/beat|axisym/i);
   });
 
+  it('keeps a loaded infinite baffle selected where no engine can solve it, and says so', async () => {
+    useDesignStore.getState().updateValue('simulation.sim_type', 'infinite-baffle');
+    await mount({
+      hostPlatform: 'windows',
+      engines: [engine('bempp', true, ['free-standing'])],
+      engineSelection: { default: 'auto', resolvedDefault: 'bempp', full3dOrder: ['metal', 'beat', 'bempp', 'dryrun'] },
+    });
+    const select = () => host.querySelector<HTMLSelectElement>('[data-parameter-id="simulation.sim_type"] select')!;
+    const baffle = () => [...select().options].find(option => option.textContent === 'Infinite baffle')!;
+    expect(useDesignStore.getState().design.simulation.sim_type).toBe('infinite-baffle');
+    expect(select().selectedOptions[0]).toBe(baffle());
+    expect(baffle().disabled).toBe(false);
+    expect(warningsFor('simulation.sim_type').join(' ')).toContain('infinite-baffle simulation');
+
+    await act(async () => { useDesignStore.getState().updateValue('simulation.sim_type', 'freestanding'); await Promise.resolve(); });
+    expect(select().selectedOptions[0]).not.toBe(baffle());
+    expect(baffle().disabled).toBe(true);
+  });
+
   it('says an unavailable explicit engine is unavailable, not incapable, and offers the capable ones', async () => {
     await mount(capabilities(false));
     await act(async () => {
@@ -195,9 +214,8 @@ describe('solver-backend parameter gating', () => {
     expect(warningsFor('simulation.sim_type')).toEqual([]);
   });
 
-  it.each(['freestanding', 'infinite-baffle'].flatMap((simType) =>
-    (Object.keys(guidance.reasons) as OpenClGuidanceReason[]).map((reason) => ({ simType, reason }))))(
-    'shows one shared guidance block in the IB numba notice ($simType, $reason)', async ({ simType, reason }) => {
+  it.each(['freestanding', 'infinite-baffle'])('shows one shared guidance block in the IB numba notice (%s)', async (simType) => {
+    const reason: OpenClGuidanceReason = 'no_device';
     useDesignStore.getState().updateValue('simulation.sim_type', simType);
     const payload = capabilities(false);
     payload.engines[1].assembly_backend = 'numba';

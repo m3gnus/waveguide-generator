@@ -20,6 +20,8 @@ function operation(jobId: string, state: string, overrides: Partial<CadOperation
 }
 
 const idle = { ingesting: false, ingestError: null };
+/** A count as the reader's locale groups it. */
+const count = (value: number) => new Intl.NumberFormat().format(value);
 const prepared = { ...record, mesh: { stats: { triangle_count: 3035 } } } as typeof record;
 const selected = { selectedBundle: bundle, ingestRecord: null, needsIngest: true, projectLineageId: null };
 const onScreen = { ...selected, ingestRecord: prepared, needsIngest: false };
@@ -53,7 +55,8 @@ describe('the CAD request states shared with Fusion', () => {
     const model = selectCadModelState(row.model === 'prepared' ? onScreen : pointer, idle, request);
     const line = cadModelStatusLine(model, request);
     expect(line.action).toBe(row.wg.action);
-    expect(line.text).toBe(row.wg.text);
+    // Fusion's file groups thousands with a comma; WG uses the reader's locale.
+    expect(line.text).toBe(row.wg.text.replace(/\d{1,3}(?:,\d{3})+/g, digits => count(Number(digits.replaceAll(',', '')))));
     expectNoJargon(`${line.text} ${line.short}`, { forbidden: JARGON });
   });
 });
@@ -72,7 +75,7 @@ describe('the CAD model status line', () => {
   it('prepares, then is ready to solve, with one Solve', () => {
     expect(line(selected, { ...idle, ingesting: true })).toMatchObject({ text: 'Preparing Speaker…', action: 'none', tone: 'busy' });
     const ready = line(onScreen);
-    expect(ready).toMatchObject({ text: 'Ready to solve · 3,035 triangles', short: 'ready · 3,035 triangles', action: 'solve', actionLabel: 'Solve' });
+    expect(ready).toMatchObject({ text: `Ready to solve · ${count(3035)} triangles`, short: `ready · ${count(3035)} triangles`, action: 'solve', actionLabel: 'Solve' });
     expectNoJargon(`${ready.text} ${ready.short}`, { forbidden: JARGON });
   });
 
@@ -131,18 +134,21 @@ describe('the CAD model status line', () => {
     const job = { id: 'held-1', status: 'held', cad_state: { state: 'needs_user_input', reason: 'mesh_too_large', held: true, attention: 'question',
       message: 'This model meshes to 1 triangles', mesh_limit: { triangles: 54_739, limit: 22_000 } } } as unknown as JobItem;
     const held = line(selected, idle, { kind: 'waiting', job });
-    expect(held).toMatchObject({ text: 'Speaker needs your choice: it meshes to 54,739 triangles (limit 22,000).', action: 'choose' });
+    expect(held).toMatchObject({ text: `Speaker needs your choice: it meshes to ${count(54_739)} triangles (limit ${count(22_000)}).`, action: 'choose' });
     expectNoJargon(`${held.text} ${held.short}`, { forbidden: JARGON });
     const ceiling: MeshCeilingChoice = { name: 'Speaker', nextStep: 'x', bundlePath: bundle.bundlePath, deferred: true,
       meshLimit: { triangles: 30_001, limit: 22_000 } };
-    expect(line(selected, idle, null, ceiling).text).toBe('Speaker needs your choice: it meshes to 30,001 triangles (limit 22,000).');
+    expect(line(selected, idle, null, ceiling).text).toBe(`Speaker needs your choice: it meshes to ${count(30_001)} triangles (limit ${count(22_000)}).`);
   });
 
   it('fails calmly, with Try again only where it can work, and never also says not prepared', () => {
     const failed = line(selected, { ...idle, ingestError: 'stage 1 bundle validation: $.sources[x]' });
     expect(failed).toMatchObject({ text: 'Waveguide Generator could not prepare Speaker.', short: 'could not prepare', action: 'try-again' });
     expectNoJargon(`${failed.text} ${failed.short}`, { forbidden: JARGON });
-    expect(line(pointer, { ...idle, ingestError: 'x' })).toMatchObject({ action: 'none' });
+    for (const requestId of ['job-1', null]) {
+      expect(line({ ...pointer, selectedBundle: { ...pointer.selectedBundle, requestId } }, { ...idle, ingestError: 'x' }))
+        .toMatchObject({ text: 'Waveguide Generator could not prepare Speaker.', action: 'none' });
+    }
   });
 
   it('says the server\'s words for a failure the user can act on, with Try again only where it can work', () => {
@@ -232,7 +238,7 @@ describe('file input uses the same status line', () => {
     [{ choice: "Choose the file's units.", prepared: false }, "Choose the file's units.", 'none'],
     [{ choice: 'Choose which surface is a driver.', prepared: false }, 'Choose which surface is a driver.', 'none'],
     [{ failureMessage: 'Close the opening in the meshing tool.' }, 'Close the opening in the meshing tool.', 'try-again'],
-    [{}, 'Ready to solve · 9,730 triangles · quarter model', 'solve'],
+    [{}, `Ready to solve · ${count(9730)} triangles · quarter model`, 'solve'],
   ])('states %j without jargon', (patch, text, action) => {
     const status = cadModelStatusLine({ ...file, ...patch }, null);
     expect(status).toMatchObject({ text, action });
@@ -255,8 +261,8 @@ it('keeps file readiness and import notes as separate facts', () => {
   const status = cadModelStatusLine({ input: 'file', label: 'speaker.msh', reading: false, preparing: false,
     choice: null, failureMessage: null, canPrepare: true, prepared: true, triangles: 9730,
     symmetryLabel: 'Quarter model', notice: 'Using the settings from an earlier import' }, null);
-  expect(status.text).toBe('Ready to solve · 9,730 triangles · quarter model · Using the settings from an earlier import');
-  expect(status).toMatchObject({ tone: 'ready', action: 'solve', short: 'ready · 9,730 triangles · quarter model' });
+  expect(status.text).toBe(`Ready to solve · ${count(9730)} triangles · quarter model · Using the settings from an earlier import`);
+  expect(status).toMatchObject({ tone: 'ready', action: 'solve', short: `ready · ${count(9730)} triangles · quarter model` });
 });
 
 

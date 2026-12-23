@@ -534,8 +534,10 @@ def test_every_reason_a_card_can_show_has_words() -> None:
     source = (Path(__file__).resolve().parents[2] / "frontend/src/shell/solveProgress.tsx").read_text(encoding="utf-8")
     table = source[source.index("export const OPERATION_REASON_WORDS"):]
     table = table[:table.index("};")]
-    worded = set(re.findall(r"^\s+(\w+):", table, flags=re.M))
-    assert set(REASON_CODES) <= worded, sorted(set(REASON_CODES) - worded)
+    words = dict(re.findall(r"^\s+(\w+): '((?:[^'\\]|\\.)*)',$", table, flags=re.M))
+    assert set(REASON_CODES) <= set(words), sorted(set(REASON_CODES) - set(words))
+    # A blank entry would show the generic "it needs your attention" instead.
+    assert not [code for code in REASON_CODES if not words[code].strip()]
 
 
 def test_a_hold_is_a_question_or_an_action_never_a_failure() -> None:

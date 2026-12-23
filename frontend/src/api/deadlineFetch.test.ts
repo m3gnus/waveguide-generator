@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { deadlineFetch, deadlineSignal, scopedAbortSignals } from './deadlineFetch';
 
@@ -78,8 +79,8 @@ describe('REST read deadlines', () => {
   });
 });
 
-describe.each(['any', 'timeout', 'both'] as const)('WebView fallback without %s', (missing) => {
-  function withoutHelpers(run: () => void) {
+describe('WebView fallback', () => {
+  function withoutHelpers(run: () => void, missing: 'any' | 'timeout' | 'both' = 'both') {
     const any = Object.getOwnPropertyDescriptor(AbortSignal, 'any')!;
     const timeout = Object.getOwnPropertyDescriptor(AbortSignal, 'timeout')!;
     if (missing !== 'timeout') Object.defineProperty(AbortSignal, 'any', { value: undefined, configurable: true });
@@ -92,15 +93,16 @@ describe.each(['any', 'timeout', 'both'] as const)('WebView fallback without %s'
     }
   }
 
-  it('reaches fetch with a composed signal on legacy WebViews', () => withoutHelpers(() => {
+  it.each(['any', 'timeout', 'both'] as const)('reaches fetch with a composed signal on a WebView without %s', (missing) => withoutHelpers(() => {
     const lifetime = new AbortController();
     const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response('{}'));
     void deadlineFetch(fetcher, '/api/jobs', { signal: lifetime.signal });
     expect(fetcher).toHaveBeenCalledWith('/api/jobs', { signal: expect.any(AbortSignal) });
+    expect(vi.getTimerCount()).toBe(1);
     lifetime.abort('unmounted');
     expect(fetcher.mock.calls[0][1]?.signal?.reason).toBe('unmounted');
     expect(vi.getTimerCount()).toBe(0);
-  }));
+  }, missing));
 
   it('preserves the lifetime reason and clears the timer and listener', () => withoutHelpers(() => {
     const lifetime = new AbortController();

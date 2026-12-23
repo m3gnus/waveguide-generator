@@ -223,22 +223,25 @@ describe('SketchCanvas with real slvs', () => {
     await key('Escape');
     expect(host.querySelector('[aria-label="Dimension measurement"]')).toBeNull();
   });
-  it('keeps the canvas offset and flow siblings unchanged when dimensioning starts', async () => {
-    const style = document.createElement('style');
-    style.textContent = new TextDecoder().decode(readFileSync('src/sketch/sketchCanvas.css'));
-    document.head.append(style);
-    try {
-      await mount();
-      const surface = host.querySelector<HTMLElement>('.sketch-surface')!;
-      const siblings = [...surface.parentElement!.children];
-      const offset = svg().getBoundingClientRect().top;
-      await act(async () => button('Dimension (D)').click());
-      expect(host.querySelector('.sketch-dimension-context')).toBeNull();
-      expect([...surface.parentElement!.children]).toEqual(siblings);
-      expect(svg().getBoundingClientRect().top).toBe(offset);
-      expect(button('Apply dimension')).toBeUndefined();
-      await key('Escape'); expect(svg().getBoundingClientRect().top).toBe(offset);
-    } finally { style.remove(); }
+  it('adds nothing beside the drawing surface while a dimension is started, previewed and cancelled', async () => {
+    await mount();
+    const surface = host.querySelector<HTMLElement>('.sketch-surface')!;
+    const siblings = [...surface.parentElement!.children];
+    const undisturbed = () => {
+      const now = [...surface.parentElement!.children];
+      expect(now).toHaveLength(siblings.length);
+      expect(now.every((element, index) => element === siblings[index])).toBe(true);
+      expect(button('Apply dimension value')).toBeUndefined();
+    };
+    await act(async () => button('Dimension (D)').click());
+    undisturbed();
+    await pointer(host.querySelector('[data-id="line"]')!, 'pointerdown');
+    await pointer(svg(), 'pointermove', 320, 60);
+    expect(host.querySelector('.sketch-dimension-preview')).not.toBeNull();
+    undisturbed();
+    await key('Escape');
+    expect(host.querySelector('.sketch-dimension-preview')).toBeNull();
+    undisturbed();
   });
   it('previews then places a measured dimension, selects its focused value and keeps it on Esc', async () => {
     await mount(); await act(async () => button('Dimension (D)').click());
@@ -957,21 +960,23 @@ describe('navigation and line legend', () => {
     } finally { style.remove(); }
   });
   it('marquees window and crossing sets, adds with Shift, and draws crossing with a dashed outline', async () => {
+    const style = document.createElement('style'); style.textContent = new TextDecoder().decode(readFileSync('src/sketch/sketchCanvas.css')); document.head.append(style);
+    try {
     const initial = importedSketch([{id:'a',x:0,y:0},{id:'b',x:10,y:0},{id:'c',x:5,y:3},{id:'d',x:5,y:7}],[{id:'long',kind:'line',p1:'a',p2:'b'},{id:'short',kind:'line',p1:'c',p2:'d'}]);
     await mount(initial);
     const a = coordinate('a'), b = coordinate('b'), c = coordinate('c'), d = coordinate('d');
     const x1 = c.x-20, x2 = c.x+20, y1 = Math.min(c.y,d.y)-20, y2 = Math.max(c.y,d.y)+20;
     await pointer(svg(),'pointerdown',x1,y1); await pointer(svg(),'pointermove',x2,y2);
-    expect(host.querySelector('.sketch-marquee.window')).not.toBeNull();
+    expect(getComputedStyle(host.querySelector('.sketch-marquee.window')!).strokeDasharray).not.toBe('5 4');
     await pointer(svg(),'pointerup',x2,y2);
     expect(host.querySelector('.sketch-entity[data-id="short"]')!.classList.contains('selected')).toBe(true);
     expect(host.querySelector('.sketch-entity[data-id="long"]')!.classList.contains('selected')).toBe(false);
     await pointer(svg(),'pointerdown',(a.x+b.x)/2+20,a.y-15,{shiftKey:true});
     await pointer(svg(),'pointermove',(a.x+b.x)/2-20,a.y+15,{shiftKey:true});
-    expect(host.querySelector('.sketch-marquee.crossing')).not.toBeNull();
+    expect(getComputedStyle(host.querySelector('.sketch-marquee.crossing')!).strokeDasharray).toBe('5 4');
     await pointer(svg(),'pointerup',(a.x+b.x)/2-20,a.y+15,{shiftKey:true});
     expect(host.querySelectorAll('.sketch-entity.selected')).toHaveLength(2);
-    expect(new TextDecoder().decode(readFileSync('src/sketch/sketchCanvas.css'))).toContain('.sketch-marquee.crossing { stroke-dasharray: 5 4; }');
+    } finally { style.remove(); }
   });
   it.each([false, true])('click jitter never starts a solve drag; a line body translates and undoes once (Shift=%s)', async shiftKey => {
     const initial = base(); initial.constraints.push({id:'horizontal',kind:'horizontal',line:'line'},{id:'length',kind:'distance',a:'p',b:'q',value:10,driving:true});

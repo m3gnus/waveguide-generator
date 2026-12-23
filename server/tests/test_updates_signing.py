@@ -154,15 +154,21 @@ def test_malformed_manifests_are_refused(text: bytes) -> None:
         manifest.parse_manifest(text)
 
 
-def test_the_embedded_key_is_a_placeholder_until_the_owner_pastes_the_real_one(
-    tmp_path: Path,
-) -> None:
+def test_this_build_embeds_a_real_signing_key_and_accepts_it() -> None:
+    active = manifest.UPDATE_SIGNING_PUBLIC_KEY_HEX
+    assert not manifest.is_placeholder_key(active)
+    assert len(bytes.fromhex(active)) == 32
+    assert active in manifest.UPDATE_SIGNING_PUBLIC_KEYS_HEX
+
+
+@pytest.mark.parametrize("keys", [(), ("0" * 64,), ("0" * 64, "0" * 64)], ids=["none", "placeholder", "placeholders"])
+def test_a_build_without_a_real_key_refuses_every_release(tmp_path: Path, monkeypatch, keys: tuple[str, ...]) -> None:
     data, sig, _ = _release(tmp_path)
-    if manifest.is_placeholder_key(manifest.UPDATE_SIGNING_PUBLIC_KEY_HEX):
-        with pytest.raises(manifest.ManifestError, match="no update signing key"):
-            manifest.verify_manifest(data, sig, TAG)
-    else:
-        assert len(bytes.fromhex(manifest.UPDATE_SIGNING_PUBLIC_KEY_HEX)) == 32
+    monkeypatch.setattr(manifest, "UPDATE_SIGNING_PUBLIC_KEYS_HEX", (PUBLIC_HEX,))
+    assert manifest.verify_manifest(data, sig, TAG)
+    monkeypatch.setattr(manifest, "UPDATE_SIGNING_PUBLIC_KEYS_HEX", keys)
+    with pytest.raises(manifest.ManifestError, match="no update signing key"):
+        manifest.verify_manifest(data, sig, TAG)
 
 
 def _script(*args: object, script: Path = ROOT / "scripts" / "release_manifest.py") -> subprocess.CompletedProcess[str]:

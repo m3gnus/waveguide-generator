@@ -9,7 +9,7 @@ import { requestAssemblyBuild } from '../stores/assemblyBuild';
 import { activityStore } from '../shell/activity';
 import { deferred } from '../shell/cadlink/selection.fixtures';
 import { designForFamily, resetDesignStore, serializeDesign, useDesignStore } from '../stores/design';
-import { FRONT_CONTEXT_DELAY_MS, FrontWorkspace, FrontWorkspaceLauncher, openFrontWorkspace, closeFrontWorkspace } from './FrontWorkspace';
+import { FRONT_CONTEXT_DELAY_MS, FrontWorkspace, FrontWorkspaceDialog, FrontWorkspaceLauncher, openFrontWorkspace, closeFrontWorkspace } from './FrontWorkspace';
 
 const solveControl = vi.hoisted(() => ({ current: null as Pick<NonNullable<ReturnType<typeof import('../shell/JobsCoordinator')['useOptionalSolveControl']>>, 'solve' | 'disabled' | 'title' | 'actionError' | 'solveNotice'> | null }));
 vi.mock('../shell/JobsCoordinator', async importOriginal => ({
@@ -32,6 +32,8 @@ beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   solveControl.current = { solve: vi.fn().mockResolvedValue('submitted'), disabled: false, title: 'Solve the prepared imported mesh', actionError: null };
   frames = new Map(); frameId = 0; requests = [];
+  // Animation frames stay under the manual mock below.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.set(++frameId, callback); return frameId; });
   vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
   resetDesignStore();
@@ -54,6 +56,8 @@ const pointer = (element: Element, type: string, at: { x: number; y: number }) =
 });
 const flush = () => act(async () => { const pending = [...frames.values()]; frames.clear(); pending.forEach(callback => callback(0)); });
 const button = (label: string) => [...document.querySelectorAll('button')].find(item => item.textContent === label)!;
+/** Let the design rest until the front context is asked for and answered. */
+const rest = () => act(() => vi.advanceTimersByTimeAsync(FRONT_CONTEXT_DELAY_MS));
 const addWooferBelow = () => act(async () => { button('Add woofer').click(); });
 const assembly = () => useDesignStore.getState().design.assembly!;
 const steps = () => useDesignStore.temporal.getState().pastStates.length;
@@ -61,7 +65,7 @@ const steps = () => useDesignStore.temporal.getState().pastStates.length;
 async function mount(onClose = vi.fn()) {
   await act(async () => root.render(<FrontWorkspace onClose={onClose} fetcher={fetcher}/>));
   vi.spyOn(svg(), 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 640, height: 360 } as DOMRect);
-  await act(() => new Promise(resolve => setTimeout(resolve, FRONT_CONTEXT_DELAY_MS + 50)));
+  await rest();
   expect(centre(W1)).not.toBeNull();
   return onClose;
 }
@@ -111,10 +115,11 @@ describe('front workspace', () => {
 
   it('shows the shared action error and respects the shared disabled state', async () => {
     const solve = vi.fn().mockResolvedValue('blocked');
-    solveControl.current = { solve, disabled: true, title: 'Choose an engine for this mesh.', actionError: 'Choose an engine for this mesh.' };
+    solveControl.current = { solve, disabled: true, title: 'Choose an engine for this mesh.', actionError: 'The last solve was refused.' };
     await mount();
     expect(button('Solve').disabled).toBe(true);
-    expect(document.body.textContent).toContain('Choose an engine for this mesh.');
+    expect(document.querySelector('.front-footer [role="status"]')!.textContent).toBe('Choose an engine for this mesh.');
+    expect([...document.querySelectorAll('.front-messages [role="alert"]')].map(alert => alert.textContent)).toEqual(['The last solve was refused.']);
     expect(solve).not.toHaveBeenCalled();
   });
 
@@ -241,7 +246,7 @@ describe('leaving an assembly', () => {
     const one = addWoofer(emptyAssembly(), { anchor: 'below' });
     useDesignStore.getState().replaceDocument({ ...enclosed(), assembly: one.assembly });
     await act(async () => root.render(<FrontWorkspace onClose={vi.fn()} fetcher={fetcher}/>));
-    await act(() => new Promise(resolve => setTimeout(resolve, FRONT_CONTEXT_DELAY_MS + 50)));
+    await rest();
     await act(async () => { document.querySelector<HTMLButtonElement>('button.front-source')!.click(); });
     await act(async () => { svg().focus(); svg().dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true })); });
     await act(async () => { await vi.waitFor(() => expect(useDesignStore.getState().design.assembly).toBeUndefined()); });
@@ -266,7 +271,7 @@ describe('looking at a design without an assembly', () => {
   };
   const mountPlain = async () => {
     await act(async () => root.render(<FrontWorkspace onClose={vi.fn()} fetcher={fetcher}/>));
-    await act(() => new Promise(resolve => setTimeout(resolve, FRONT_CONTEXT_DELAY_MS + 50)));
+    await rest();
   };
 
   it('leaves the design untouched by opening and closing', async () => {
@@ -304,7 +309,7 @@ describe('front workspace status', () => {
   const failing = (status: number, body: unknown = {}) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
   const mountWith = async (with_fetcher: typeof fetch) => {
     await act(async () => root.render(<FrontWorkspace onClose={vi.fn()} fetcher={with_fetcher}/>));
-    await act(() => new Promise(resolve => setTimeout(resolve, FRONT_CONTEXT_DELAY_MS + 50)));
+    await rest();
   };
 
   it('never shows a transport failure as the message', async () => {
@@ -314,16 +319,11 @@ describe('front workspace status', () => {
     expect(document.body.textContent).not.toMatch(/502|unavailable \(/);
   });
 
-  it('shows the words of a refusal the server gives', async () => {
-    await mountWith(failing(422, { error: { code: 'assembly_refused', message: 'Set an enclosure depth.' } }));
-    expect(document.body.textContent).toContain('Set an enclosure depth.');
-  });
-
   it('retries the front view from its empty state', async () => {
     let answers = 0;
     await mountWith((async (url: string, init?: RequestInit) => ++answers === 1 ? new Response('', { status: 502 }) : fetcher(url, init)) as typeof fetch);
     await act(async () => { button('Try again').click(); });
-    await act(() => new Promise(resolve => setTimeout(resolve, FRONT_CONTEXT_DELAY_MS + 50)));
+    await rest();
     expect(document.body.textContent).not.toContain('WG could not show the front view');
     expect(centre(W1)).not.toBeNull();
   });
@@ -349,7 +349,7 @@ describe('front workspace status', () => {
     let answer!: (response: Response) => void;
     const pending = (() => new Promise<Response>(resolve => { answer = resolve; })) as unknown as typeof fetch;
     await act(async () => root.render(<FrontWorkspace onClose={vi.fn()} fetcher={pending}/>));
-    await act(() => new Promise(resolve => setTimeout(resolve, FRONT_CONTEXT_DELAY_MS + 50)));
+    await rest();
     expect(status()).toBe(CHECKING);
     expect(button('Build').disabled).toBe(true);
     expect(button('Solve').disabled).toBe(true);
@@ -367,13 +367,14 @@ describe('front workspace status', () => {
     const asked = requests.length;
     act(() => useDesignStore.setState(state => ({ designRevision: state.designRevision + 1 })));
     expect(button('Build').disabled).toBe(true);
-    await act(() => new Promise(resolve => setTimeout(resolve, FRONT_CONTEXT_DELAY_MS + 50)));
+    await act(() => vi.advanceTimersByTimeAsync(FRONT_CONTEXT_DELAY_MS - 1));
+    expect(requests.length).toBe(asked);
+    await act(() => vi.advanceTimersByTimeAsync(1));
     expect(requests.length).toBe(asked + 1);
     expect(button('Build').disabled).toBe(false);
   });
 
   it('holds Build and Solve no longer than the limit when the check never answers', async () => {
-    vi.useFakeTimers();
     const signals: AbortSignal[] = [];
     const silent = ((_url: string, init?: RequestInit) => { signals.push(init!.signal!); return new Promise<Response>(() => {}); }) as typeof fetch;
     await act(async () => root.render(<FrontWorkspace onClose={vi.fn()} fetcher={silent}/>));
@@ -395,7 +396,7 @@ describe('front workspace status', () => {
     await act(async () => { button('Try again').click(); });
     expect(button('Build').disabled).toBe(true);
     expect(status()).toBe(CHECKING);
-    await act(() => new Promise(resolve => setTimeout(resolve, FRONT_CONTEXT_DELAY_MS + 50)));
+    await rest();
     expect(status()).toContain('overlaps the mouth');
     expect(button('Build').disabled).toBe(true);
   });
@@ -406,9 +407,28 @@ describe('front workspace status', () => {
     await mountWith((async () => ++answers === 1 ? new Response(JSON.stringify(context), { status: 200 }) : new Response('', { status: 502 })) as unknown as typeof fetch);
     expect(button('Build').disabled).toBe(true);
     act(() => useDesignStore.getState().updateValue('enclosure.space_b', 40));
-    await act(() => new Promise(resolve => setTimeout(resolve, FRONT_CONTEXT_DELAY_MS + 50)));
+    await rest();
     expect(status()).toBe(UNCHECKED);
     expect(button('Build').disabled).toBe(false);
+  });
+
+  it.each(['before', 'after'] as const)('never holds a new document by the refusal of the one before it (answered %s the switch)', async when => {
+    const answers: Array<(response: Response) => void> = [];
+    const pending = (() => new Promise<Response>(resolve => { answers.push(resolve); })) as unknown as typeof fetch;
+    const open = () => useDesignStore.getState().replaceDocument({ ...enclosed(), assembly: structuredClone(BEFORE) }, { revision: 7 });
+    const refuse = () => act(async () => { answers[0](new Response(JSON.stringify({ error: { code: 'assembly_refused', message: 'Refused for the first design.' } }), { status: 422 })); });
+    open();
+    await mountWith(pending);
+    if (when === 'before') { await refuse(); expect(status()).toBe('Refused for the first design.'); }
+    await act(async () => { open(); });
+    if (when === 'after') await refuse();
+    expect(document.body.textContent).not.toContain('Refused for the first design.');
+    expect(status()).toBe(CHECKING);
+    expect(button('Build').disabled).toBe(true);
+    await rest();
+    await act(async () => { answers[1](new Response(JSON.stringify(fixture.before.context), { status: 200 })); });
+    expect(button('Build').disabled).toBe(false);
+    expect(button('Solve').disabled).toBe(false);
   });
 
   it('keeps Build and Solve held by a refusal, with the reason beside them', async () => {
@@ -452,7 +472,7 @@ describe('front workspace status', () => {
 
   it('survives a Strict Mode remount and keeps editing', async () => {
     await act(async () => root.render(<StrictMode><FrontWorkspace onClose={vi.fn()} fetcher={fetcher}/></StrictMode>));
-    await act(() => new Promise(resolve => setTimeout(resolve, FRONT_CONTEXT_DELAY_MS + 50)));
+    await rest();
     await addWooferBelow();
     await act(async () => { await vi.waitFor(() => expect(assembly().woofers).toHaveLength(5)); });
   });
@@ -478,13 +498,19 @@ describe('front workspace status', () => {
 
 describe('front workspace launch', () => {
   it('launches normally with its experimental badge and explanation', async () => {
-    await act(async () => root.render(<FrontWorkspaceLauncher/>));
+    await act(async () => root.render(<><FrontWorkspaceLauncher/><FrontWorkspaceDialog/></>));
+    const dialog = () => document.body.querySelector('[role="dialog"][aria-label="Sources and baffle"]');
+    expect(dialog()).toBeNull();
     expect(host.textContent).toContain('4 woofers on the front baffle');
     await act(async () => { useDesignStore.getState().replaceDocument(designForFamily('R-OSSE')); });
     expect(host.textContent).toContain('Sources and baffle');
     expect(host.textContent).toContain('Experimental');
     expect(host.textContent).toContain("Woofers on the enclosure's front baffle, solved with the horn.");
     await act(async () => { button('Sources and baffle…').click(); });
+    expect(dialog()).not.toBeNull();
+    // Closed before the design has rested, so no front view is asked for.
+    await act(async () => { button('Close').click(); });
+    expect(dialog()).toBeNull();
     expect(useDesignStore.getState().design.assembly).toBeUndefined();
   });
 

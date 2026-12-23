@@ -682,6 +682,27 @@ def test_job_and_artifact_error_mappings(
     asyncio.run(scenario())
 
 
+def test_a_damaged_trace_is_refused_before_evaluation_and_says_to_solve_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _mock_field_backend(monkeypatch, lambda *_args, **_kwargs: pytest.fail("damaged traces were evaluated"))
+
+    async def scenario() -> None:
+        app = create_app(data_dir=tmp_path)
+        store = app.state.jobs_runtime.store
+        store.initialize()
+        _create_job(store, "damaged")
+        directory = store._field_trace_path(store.get_field_trace_record("damaged")["path"])
+        path = directory / "channel-0000.bin"
+        path.write_bytes(np.full(path.stat().st_size // 4, np.nan, dtype="<f4").tobytes())
+        status, raw, _headers = await _request(app, "/api/results/damaged/field-plane", _body())
+        assert status == 410
+        assert json.loads(raw)["detail"] == "WG could not read this run’s field data. Solve the design again."
+        await app.state.jobs_runtime.shutdown()
+
+    asyncio.run(scenario())
+
+
 def test_unsupported_field_plane_details_distinguish_formulation_and_mounting(
     tmp_path: Path,
 ) -> None:

@@ -7,7 +7,13 @@ from pathlib import Path
 import numpy as np
 
 from server.contracts.conventions import SOLVER_TIME_CONVENTION
-from server.jobs.fem_field import FemFieldCorrupt, FemFieldInvalidSelection, _pressure_slice
+from server.jobs.fem_field import (
+    DAMAGED_SIDECAR,
+    FemFieldCorrupt,
+    FemFieldInvalidSelection,
+    _pressure_slice,
+    retained_frequency_index,
+)
 from server.solver.beat_adapter.mesh import SurfaceMesh
 from server.solver.beat_adapter.trace_retention import MAX_BEM_TRACE_BYTES, check_trace_size as check_trace_size
 
@@ -29,15 +35,15 @@ def load_bem_traces(path: Path, frequency: float, channel: str):
                     or any(not isinstance(c, str) or not c for c in channels)
                     or len(set(channels)) != len(channels)):
                 raise FemFieldCorrupt("Invalid BEM trace axes")
-            matches = np.flatnonzero(np.isclose(frequencies, frequency, rtol=1e-9, atol=0))
-            if not len(matches) or channel not in channels:
+            f = retained_frequency_index(frequencies, frequency)
+            if f is None or channel not in channels:
                 raise FemFieldInvalidSelection("BEM trace frequency or channel is not retained")
             xyz, faces = arrays["points_m"], arrays["triangles"]
             if (xyz.ndim != 2 or xyz.shape[1] != 3 or not len(xyz) or not np.isfinite(xyz).all()
                     or faces.ndim != 2 or faces.shape[1] != 3 or not len(faces)
                     or faces.dtype.kind not in "iu" or (faces < 0).any() or (faces >= len(xyz)).any()):
                 raise FemFieldCorrupt("Invalid BEM trace mesh")
-            f, c = int(matches[0]), channels.index(channel)
+            c = channels.index(channel)
             pressure = _pressure_slice(arrays.zip, f, c, (len(frequencies), len(channels), len(xyz)))
             neumann = _pressure_slice(arrays.zip, f, c, (len(frequencies), len(channels), len(faces)), member="neumann")
             speed, density = (float(arrays[k].item()) for k in ("sound_speed_m_per_s", "density_kg_per_m3"))
@@ -52,5 +58,5 @@ def load_bem_traces(path: Path, frequency: float, channel: str):
             return SurfaceMesh(xyz, faces, np.ones(len(faces), dtype=int), (), ()), pressure, neumann, speed, density, symmetry, rotation
     except (FemFieldCorrupt, FemFieldInvalidSelection, FileNotFoundError):
         raise
-    except (ValueError, KeyError, TypeError, EOFError, zipfile.BadZipFile) as exc:
+    except DAMAGED_SIDECAR as exc:
         raise FemFieldCorrupt("BEM trace sidecar is corrupt") from exc

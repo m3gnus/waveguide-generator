@@ -69,24 +69,37 @@ describe('jobs websocket state machine', () => {
     const manager = new JobsSocketManager(() => socket, vi.fn(), 'ws://test/ws/jobs');
     manager.start();
     socket.message({ v: 1, kind: 'hello', epoch: 4, heartbeatSec: 15 });
+    let cursor = 0;
+    // An event at a cursor already passed is ignored unread, so each one is new.
     const message = (value: unknown) => kind === 'snapshot'
       ? { v: 1, kind, epoch: 4, cursor: 1, jobs: [job({ script_snapshot: { value } })] }
       : kind === 'event'
-        ? { v: 1, kind, epoch: 4, cursor: 1, jobId: 'job-1', type: 'metadata', payload: { changed: { script_snapshot: { value } } } }
+        ? { v: 1, kind, epoch: 4, cursor: ++cursor, jobId: 'job-1', type: 'metadata', payload: { changed: { script_snapshot: { value } } } }
         : { v: 1, kind, epoch: 4, jobId: 'job-1', revision: 1, result: { frequencies: [100], metadata: { value } } };
     try {
       if (kind === 'event') socket.message({ v: 1, kind: 'snapshot', epoch: 4, cursor: 0, jobs: [job()] });
+      const before = manager.getSnapshot().jobs;
+      const untouched = () => {
+        expect(manager.getSnapshot().jobs).toBe(before);
+        if (kind === 'event') expect(manager.getSnapshot().cursor).toBe(cursor);
+      };
       const unsafe = ['__proto__', 'constructor', 'prototype'].map((key) => Object.fromEntries([[key, 1]]));
       for (const value of unsafe) {
         socket.message(message([value]));
         expect(manager.getSnapshot().error).toBe(kind === 'event'
           ? 'Invalid jobs event message; resyncing' : `Invalid jobs ${kind} message`);
+        untouched();
       }
       // JSON.parse accepts an overflowing exponent as Infinity; JSON.stringify would turn Infinity into null.
       socket.raw(JSON.stringify(message('overflow')).replace('"overflow"', '1e999'));
       expect(manager.getSnapshot().error).toBe(kind === 'event'
         ? 'Invalid jobs event message; resyncing' : `Invalid jobs ${kind} message`);
+      untouched();
       expect(provisionalResults.get('job-1')).toBeUndefined();
+      if (kind === 'event') {
+        socket.message(message('safe'));
+        expect(manager.getSnapshot().jobs[0].script_snapshot).toEqual({ value: 'safe' });
+      }
     } finally { manager.stop(); }
   });
 
@@ -156,7 +169,6 @@ describe('jobs websocket state machine', () => {
     const legacy = manager.getSnapshot().jobs[0];
     expect(legacy.id).toBe('job-1');
     expect(legacy.has_fem_field_artifact).toBeUndefined();
-    expect(Boolean(legacy.has_fem_field_artifact)).toBe(false);
     manager.stop();
   });
 
@@ -805,6 +817,26 @@ describe('jobs websocket state machine', () => {
     manager.stop();
   });
 
+  it('ignores an error from a socket that has been replaced', () => {
+    const sockets: MockSocket[] = [];
+    const manager = new JobsSocketManager(() => { const socket = new MockSocket(); sockets.push(socket); return socket; }, vi.fn(), 'ws://test/ws/jobs');
+    const connect = (epoch: number) => {
+      manager.start();
+      const socket = sockets.at(-1)!;
+      socket.message({ v: 1, kind: 'hello', epoch, heartbeatSec: 15 });
+      socket.message({ v: 1, kind: 'snapshot', epoch, cursor: 1, jobs: [] });
+    };
+    try {
+      connect(4);
+      manager.stop();
+      connect(5);
+      sockets[0].onerror?.({});
+      expect(manager.getSnapshot()).toMatchObject({ connection: 'connected', error: null });
+      sockets[1].onerror?.({});
+      expect(manager.getSnapshot().error).toBe('Jobs connection error');
+    } finally { manager.stop(); }
+  });
+
   it('hands CAD operation updates to their listener and asks it to resync after a reconnect', () => {
     const sockets: MockSocket[] = [];
     const manager = new JobsSocketManager(() => { const socket = new MockSocket(); sockets.push(socket); return socket; }, vi.fn(), 'ws://test/ws/jobs');
@@ -1345,10 +1377,12 @@ it('delivers an explicit Fusion history pointer once and unsubscribes it', () =>
   expect(show).toHaveBeenCalledExactlyOnceWith({ operationId: 'request', jobId: 'run', at: expect.any(String) });
   socket.message({ v: 1, kind: 'cadShowRequest', epoch: 1, operationId: '', jobId: 'run' });
   expect(show).toHaveBeenCalledTimes(1);
+  const next = vi.fn(); const stopNext = manager.subscribeCadShowRequest(next);
   stop();
-  socket.message({ v: 1, kind: 'cadShowRequest', epoch: 1, operationId: 'request' });
+  socket.message({ v: 1, kind: 'cadShowRequest', epoch: 1, operationId: 'another' });
+  expect(next).toHaveBeenCalledExactlyOnceWith({ operationId: 'another', at: expect.any(String) });
   expect(show).toHaveBeenCalledTimes(1);
-  manager.stop();
+  stopNext(); manager.stop();
 });
 
 
@@ -1377,7 +1411,17 @@ it('discards an expired cold-launch history pointer', async () => {
   const show = vi.fn(); const stop = manager.subscribeCadShowRequest(show);
   await Promise.resolve();
   expect(show).not.toHaveBeenCalled();
-  stop(); manager.stop();
+  stop();
+  // Fresh on arrival, but nobody was there to show it for two minutes.
+  const received = Date.now();
+  socket.message({ v: 1, kind: 'cadShowRequest', epoch: 1, operationId: 'waited', at: new Date(received).toISOString() });
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(received + 121_000);
+  try {
+    const late = vi.fn(); const stopLate = manager.subscribeCadShowRequest(late);
+    await Promise.resolve();
+    expect(late).not.toHaveBeenCalled();
+    stopLate();
+  } finally { clock.mockRestore(); manager.stop(); }
 });
 
 
@@ -1394,6 +1438,22 @@ it('keeps a pending pointer when the first display listener unmounts before repl
   stop(); manager.stop();
 });
 
+
+it('drops a queued pointer when a newer one arrives before its replay runs', async () => {
+  const socket = new MockSocket(); const manager = new JobsSocketManager(() => socket);
+  manager.start(); socket.message({ v: 1, kind: 'hello', epoch: 1, heartbeatSec: 15 });
+  const at = new Date().toISOString();
+  socket.message({ v: 1, kind: 'cadShowRequest', epoch: 1, operationId: 'older', at });
+  const first = vi.fn(); const stopFirst = manager.subscribeCadShowRequest(first);
+  socket.message({ v: 1, kind: 'cadShowRequest', epoch: 1, operationId: 'newer', at });
+  await Promise.resolve();
+  expect(first).toHaveBeenCalledExactlyOnceWith({ operationId: 'newer', at });
+  stopFirst();
+  const next = vi.fn(); const stopNext = manager.subscribeCadShowRequest(next);
+  await Promise.resolve();
+  expect(next).not.toHaveBeenCalled();
+  stopNext(); manager.stop();
+});
 
 it('deduplicates a show pointer across reconnect while a second window can show it', () => {
   const sockets: MockSocket[] = [];

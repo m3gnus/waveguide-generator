@@ -1572,3 +1572,21 @@ def test_recovery_keeps_folder_created_during_logical_rename_and_releases_writer
     assert (original / "foreign.txt").read_bytes() == b"keep"
     with archive_write(original), archive_write(root / "Renamed"):
         pass
+
+
+@pytest.mark.skipif(os.name == "nt" or getattr(os, "geteuid", lambda: 1)() == 0,
+                    reason="needs a folder this user may not search")
+@pytest.mark.parametrize("name", ["link", "missing"])
+def test_a_path_that_cannot_be_inspected_is_never_taken_as_safe(tmp_path, name):
+    folder = tmp_path / "closed"
+    folder.mkdir()
+    (folder / "link").symlink_to(tmp_path)
+    folder.chmod(0o600)
+    try:
+        with pytest.raises(PermissionError):
+            moves_module._safe(folder / name)
+    finally:
+        folder.chmod(0o700)
+    moves_module._safe(folder / "missing" / "below")
+    with pytest.raises(MoveRefused, match="links"):
+        moves_module._safe(folder / "link" / "below")

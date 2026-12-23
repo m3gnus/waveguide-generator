@@ -37,6 +37,9 @@ describe('OpenClGuidance', () => {
     const links = [...host.querySelectorAll('a')];
     expect(links.map((a) => ({ label: a.textContent, url: a.getAttribute('href') })))
       .toEqual(block.steps.map(({ label, url }) => ({ label, url })));
+    // No other element may carry a link the shared JSON does not name.
+    expect([...host.querySelectorAll('[href]')].map((link) => link.getAttribute('href')))
+      .toEqual(block.steps.map((step) => step.url));
     for (const link of links) {
       expect(link.target).toBe('_blank');
       expect(link.rel.split(' ')).toEqual(expect.arrayContaining(['noopener', 'noreferrer']));
@@ -100,12 +103,6 @@ describe('OpenClGuidance', () => {
     act(() => root.render(<Component platform={otherPlatform} />));
     expect(host.querySelectorAll('p')[1]?.textContent).toBe(data.gpu_alternatives[1].text);
     expect(host.textContent).not.toContain(data.gpu_alternatives[0].text);
-  });
-
-  it.each<OpenClGuidancePlatform>(['windows', 'linux'])('renders exactly the JSON step URLs for %s', (platform) => {
-    act(() => root.render(<OpenClGuidance platform={platform} />));
-    expect([...host.querySelectorAll('[href]')].map((link) => link.getAttribute('href')))
-      .toEqual(guidance.platforms[platform].steps.map((step) => step.url));
   });
 
   it('reads distinct heading and accessibility wording from JSON', async () => {

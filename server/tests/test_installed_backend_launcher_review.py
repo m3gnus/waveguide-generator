@@ -182,7 +182,8 @@ def test_shared_builder_keeps_data_override_optional(explicit):
 
 @pytest.mark.parametrize("marker,image", [(None, b"old stub"), (b"wrong", b"old stub"),
                                           (b"WG_NATIVE_ENSURE_BACKEND_V1", b"old stub"),
-                                          (None, b"WG_NATIVE_ENSURE_BACKEND_V1")])
+                                          (None, b"WG_NATIVE_ENSURE_BACKEND_V1"),
+                                          (b"wrong", b"WG_NATIVE_ENSURE_BACKEND_V1")])
 def test_windows_advertisement_requires_marker_and_current_native_support(tmp_path, marker, image):
     app = tmp_path / "app"
     app.mkdir()
@@ -229,14 +230,12 @@ def test_windows_breakaway_policy_queries_job(tmp_path, monkeypatch, member, fla
         assert process_tree.windows_backend_breakaway_flags() == expected
 
 
-@pytest.mark.parametrize("flags", [0, 0x2000])
-def test_residual_outer_job_is_refused_before_admission(monkeypatch, flags):
+def test_residual_outer_job_is_refused_before_admission(monkeypatch):
     def in_job(process, job, result):
         result._obj.value = True
         return True
-    def query(job, kind, result, size, returned):
-        result._obj.LimitFlags = flags
-        return True
+    def query(*args):
+        pytest.fail("no limit flag can excuse a job the child is still in")
     kernel = SimpleNamespace(IsProcessInJob=in_job, QueryInformationJobObject=query)
     monkeypatch.setattr(ctypes, "WinDLL", lambda *args, **kwargs: kernel, raising=False)
     with pytest.raises(process_tree.BreakawayRefused) as error:

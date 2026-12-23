@@ -115,6 +115,11 @@ JS frame codec (explicit file path — directory mode trips the node runner): `n
 
 Frontend unit tests: `npm --prefix frontend test`
 
+Frontend test files run in jsdom unless their first line is
+`// @vitest-environment node`. Use that line for a test that needs no browser:
+it starts faster. The first run after an install bundles jsdom into
+`frontend/node_modules/.cache/wg-jsdom`; the folder can be deleted at any time.
+
 ### Python static checking
 
 Run `.venv/bin/python -m mypy` from the repository root after installing the

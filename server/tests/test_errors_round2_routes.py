@@ -1,8 +1,5 @@
 """Exercise public refusals through HTTP, persistence and the WGLink projector."""
 import asyncio
-import json
-import os
-from pathlib import Path
 from types import SimpleNamespace
 
 from fastapi import FastAPI
@@ -13,10 +10,7 @@ from server.preview.errors import user_error_message
 
 
 def capture(route, words):
-    assert words and 'recorded' not in words and 'try again' not in words.lower()
-    if path := os.environ.get('REFUSAL_SWEEP_LOG'):
-        with Path(path).open('a') as stream:
-            stream.write(json.dumps({'route': route, 'words': words}) + '\n')
+    assert words and 'recorded' not in words and 'try again' not in words.lower(), route
 
 
 def reason(kind):
@@ -88,12 +82,18 @@ def test_real_file_import_inputs_keep_their_remedies(tmp_path):
         app, runtime = app_for(tmp_path, store)
         try:
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
-                cases = [('/api/models/files/inspect', {'filename': 'bad.msh', 'msh_text': '$MeshFormat\n4.1 0 8\n$EndMeshFormat\n'}),
-                         ('/api/models/files', {'filename': 'half.msh', 'msh_text': mesh_text(box_mesh(planes=('x0',))), 'units': 'm', 'forward': '+z', 'up': '+y', 'roles': {101: 'HF', 102: 'MF'}, 'domain_planes': []})]
-                for path, body in cases:
+                cases = [('/api/models/files/inspect', {'filename': 'bad.msh', 'msh_text': '$MeshFormat\n4.1 0 8\n$EndMeshFormat\n'},
+                          ('Export ASCII Gmsh 2.2 format from your meshing tool',)),
+                         ('/api/models/files', {'filename': 'half.msh', 'msh_text': mesh_text(box_mesh(planes=('x0',))), 'units': 'm', 'forward': '+z', 'up': '+y', 'roles': {101: 'HF', 102: 'MF'}, 'domain_planes': []},
+                          ('open on x = 0', 'Choose half or quarter symmetry', 'close the mesh'))]
+                for path, body, remedies in cases:
                     response = await client.post(path, json=body)
                     assert response.status_code == 422
-                    capture(path, response.json()['detail'])
+                    refusal = response.json()
+                    assert (refusal['error']['code'], refusal['error']['stage']) == ('mesh_refused', 'imported_model')
+                    for remedy in remedies:
+                        assert remedy in refusal['detail']
+                    capture(path, refusal['detail'])
         finally:
             await runtime.shutdown()
             store.close()

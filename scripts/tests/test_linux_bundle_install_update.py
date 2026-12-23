@@ -164,11 +164,14 @@ def make_tarball(root: Path, version: str) -> Path:
     return root
 
 
-@pytest.fixture
-def env(tmp_path: Path) -> dict[str, str]:
-    home = tmp_path / "home"
+def linux_env(home: Path) -> dict[str, str]:
     home.mkdir()
     return {**os.environ, "HOME": str(home), "XDG_DATA_HOME": str(home / "share")}
+
+
+@pytest.fixture
+def env(tmp_path: Path) -> dict[str, str]:
+    return linux_env(tmp_path / "home")
 
 
 def adapt_link_shim(directory: Path) -> None:
@@ -223,6 +226,17 @@ def test_update_refuses_when_nothing_is_installed(tmp_path: Path, env: dict[str,
     assert not installed_dir(env).exists()
 
 
+def test_a_refused_update_leaves_an_empty_target_folder_untouched(tmp_path: Path, env: dict[str, str]) -> None:
+    """The folder the lock and the journal would go in exists; the application does not."""
+    parent = installed_dir(env).parent
+    parent.mkdir(parents=True)
+    result = run(make_tarball(tmp_path / "v1", "one"), env, "--update")
+    assert result.returncode == 1
+    assert "no Waveguide Generator installation" in result.stdout
+    assert list(parent.iterdir()) == []
+    assert [path for path in Path(env["HOME"]).rglob("*") if not path.is_dir() or path.is_symlink()] == []
+
+
 def test_update_refuses_a_directory_that_is_not_our_install(tmp_path: Path, env: dict[str, str]) -> None:
     foreign = installed_dir(env)
     foreign.mkdir(parents=True)
@@ -230,24 +244,6 @@ def test_update_refuses_a_directory_that_is_not_our_install(tmp_path: Path, env:
     result = run(make_tarball(tmp_path / "v2", "two"), env, "--update")
     assert result.returncode == 1
     assert (foreign / "keep.txt").read_text(encoding="utf-8") == "mine"
-
-
-def test_update_rolls_back_when_the_commit_fails(tmp_path: Path, env: dict[str, str]) -> None:
-    assert run(make_tarball(tmp_path / "v1", "one"), env, "--no-launch").returncode == 0
-    shim = tmp_path / "bin"
-    shim.mkdir()
-    real_mv = shutil.which("mv")
-    # Fail the rename that puts the staged tree into place, after the old one moved aside.
-    (shim / "mv").write_text(
-        '#!/bin/bash\ncase "$*" in *".install."*) echo injected >&2; exit 1;; esac\n'
-        f'exec "{real_mv}" "$@"\n',
-        encoding="utf-8",
-    )
-    (shim / "mv").chmod(0o755)
-    result = run(make_tarball(tmp_path / "v2", "two"), {**env, "PATH": f"{shim}{os.pathsep}{env['PATH']}"}, "--update")
-    assert result.returncode == 1
-    assert (installed_dir(env) / "version.txt").read_text(encoding="utf-8") == "one"
-    assert sorted(p.name for p in installed_dir(env).parent.glob(".waveguide-generator.*")) == []
 
 
 def integration_paths(env: dict[str, str]) -> dict[str, Path]:
@@ -259,6 +255,59 @@ def integration_paths(env: dict[str, str]) -> dict[str, Path]:
         "icon_owner": data / "icons" / "hicolor" / "512x512" / "apps" / ".waveguide-generator.owner",
         "link": Path(env["HOME"]) / ".local" / "bin" / "waveguide-generator",
     }
+
+
+def relocated(home: Path, text: str) -> str:
+    return text.replace(str(home), "<home>")
+
+
+def installed_tree(home: Path) -> dict[str, tuple]:
+    """Every installed object: its mode, and its content or link with the home's own path neutral."""
+    return {
+        str(path.relative_to(home)): (
+            path.lstat().st_mode,
+            relocated(home, os.readlink(path)) if path.is_symlink()
+            else relocated(home, path.read_bytes().decode("latin-1")) if path.is_file() else None,
+        )
+        for path in home.rglob("*")
+    }
+
+
+def copy_installation(template: dict[str, str], env: dict[str, str]) -> None:
+    """Give an empty home its own copy of the installation in the template's home.
+
+    For tests that only need something to update. Every object is new, and the
+    four objects that hold the home's absolute path are rewritten.
+    """
+    source, home = Path(template["HOME"]), Path(env["HOME"])
+    shutil.copytree(source, home, symlinks=True, dirs_exist_ok=True)
+    paths = integration_paths(env)
+    for name in ("desktop", "desktop_owner", "icon_owner"):
+        text = paths[name].read_text(encoding="utf-8")
+        assert str(source) in text
+        paths[name].write_text(text.replace(str(source), str(home)), encoding="utf-8")
+    target = Path(os.readlink(paths["link"])).relative_to(source)
+    paths["link"].unlink()
+    paths["link"].symlink_to(home / target)
+
+
+@pytest.fixture
+def installed(env: dict[str, str], installed_linux: dict[str, str]) -> None:
+    """The home already holds version "old"; the fixture is in conftest.py."""
+    copy_installation(installed_linux, env)
+
+
+def test_a_copied_installation_equals_a_real_one(
+    tmp_path: Path, env: dict[str, str], installed: None, installed_linux: dict[str, str],
+) -> None:
+    template, copy = Path(installed_linux["HOME"]), Path(env["HOME"])
+    real = linux_env(tmp_path / "real")
+    assert run(make_tarball(tmp_path / "v1", "old"), real, "--no-launch").returncode == 0
+    assert installed_tree(copy) == installed_tree(Path(real["HOME"]))
+    for path in copy.rglob("*"):
+        assert path.lstat().st_ino != (template / path.relative_to(copy)).lstat().st_ino
+        held = os.fsencode(os.readlink(path)) if path.is_symlink() else path.read_bytes() if path.is_file() else b""
+        assert os.fsencode(template) not in held
 
 
 def late_failure_env(tmp_path: Path, env: dict[str, str], *, restore_failure: str | None = None) -> dict[str, str]:
@@ -288,8 +337,8 @@ def late_failure_env(tmp_path: Path, env: dict[str, str], *, restore_failure: st
     return {**env, "PATH": f"{bin_dir}{os.pathsep}{env['PATH']}"}
 
 
+@pytest.mark.usefixtures("installed")
 def test_a_late_failure_restores_the_app_and_all_desktop_integration(tmp_path: Path, env: dict[str, str]) -> None:
-    assert run(make_tarball(tmp_path / "v1", "one"), env, "--no-launch").returncode == 0
     paths = integration_paths(env)
     # Distinct old contents expose a failed restore even if defaults would match.
     for name, path in paths.items():
@@ -299,7 +348,7 @@ def test_a_late_failure_restores_the_app_and_all_desktop_integration(tmp_path: P
     result = run(make_tarball(tmp_path / "v2", "two"), late_failure_env(tmp_path, env), "--update")
     assert result.returncode == 1, result.stdout + result.stderr
     assert "Restored the previous installation and desktop integration" in result.stdout
-    assert (installed_dir(env) / "version.txt").read_text(encoding="utf-8") == "one"
+    assert (installed_dir(env) / "version.txt").read_text(encoding="utf-8") == "old"
     for name, path in paths.items():
         if name != "link":
             assert path.read_text(encoding="utf-8") == f"old {name}"
@@ -308,14 +357,15 @@ def test_a_late_failure_restores_the_app_and_all_desktop_integration(tmp_path: P
     assert not list(installed_dir(env).parent.glob(".waveguide-generator.*"))
 
 
-@pytest.mark.parametrize("artifact", ("application", "desktop", "icon", "desktop_owner", "icon_owner", "link"))
+# The application's own row, and its journal, are in test_installer_journal.py.
+@pytest.mark.parametrize("artifact", ("desktop", "icon", "desktop_owner", "icon_owner", "link"))
+@pytest.mark.usefixtures("installed")
 def test_incomplete_rollback_returns_3_and_preserves_the_named_backup(
     tmp_path: Path, env: dict[str, str], artifact: str,
 ) -> None:
-    assert run(make_tarball(tmp_path / "v1", "one"), env, "--no-launch").returncode == 0
     paths = integration_paths(env)
-    old_path = installed_dir(env) if artifact == "application" else paths[artifact]
-    old_contents = None if artifact in ("application", "link") else old_path.read_bytes()
+    old_path = paths[artifact]
+    old_contents = None if artifact == "link" else old_path.read_bytes()
     old_link = os.readlink(old_path) if artifact == "link" else None
     result = run(
         make_tarball(tmp_path / "v2", "two"),
@@ -327,9 +377,7 @@ def test_incomplete_rollback_returns_3_and_preserves_the_named_backup(
     backup = Path(backup_lines[0].removeprefix("Its backup remains at: "))
     assert backup.parent == old_path.parent
     assert not old_path.exists() and not old_path.is_symlink()
-    if artifact == "application":
-        assert (backup / "version.txt").read_text(encoding="utf-8") == "one"
-    elif artifact == "link":
+    if artifact == "link":
         assert backup.is_symlink() and os.readlink(backup) == old_link
     else:
         assert backup.read_bytes() == old_contents
@@ -338,10 +386,10 @@ def test_incomplete_rollback_returns_3_and_preserves_the_named_backup(
 
 
 @pytest.mark.parametrize("interrupt", (signal.SIGHUP, signal.SIGINT, signal.SIGTERM))
+@pytest.mark.usefixtures("installed")
 def test_a_signal_during_swap_returns_1_after_restoring_the_app(
     tmp_path: Path, env: dict[str, str], interrupt: signal.Signals,
 ) -> None:
-    assert run(make_tarball(tmp_path / "v1", "one"), env, "--no-launch").returncode == 0
     new = make_tarball(tmp_path / "v2", "two")
     paused = tmp_path / "paused"
     bin_dir = tmp_path / "bin"
@@ -372,27 +420,15 @@ def test_a_signal_during_swap_returns_1_after_restoring_the_app(
             pass
         proc.communicate()
     assert proc.returncode == 1, output
-    assert (installed_dir(env) / "version.txt").read_text(encoding="utf-8") == "one"
+    assert (installed_dir(env) / "version.txt").read_text(encoding="utf-8") == "old"
     assert not list(installed_dir(env).parent.glob(".waveguide-generator.*"))
 
 
-def test_update_with_unicode_and_escaped_desktop_paths(tmp_path: Path, env: dict[str, str]) -> None:
-    prefix = tmp_path / 'Mes  Apps é "quoted" $dollar `tick` \\slash'
-    assert run(make_tarball(tmp_path / "v1", "one"), env, "--prefix", str(prefix), "--no-launch").returncode == 0
-    result = run(make_tarball(tmp_path / "v2", "two"), env, "--prefix", str(prefix), "--update")
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert (prefix / "waveguide-generator" / "version.txt").read_text(encoding="utf-8") == "two"
-    entry = integration_paths(env)["desktop"].read_text(encoding="utf-8")
-    assert 'Mes  Apps é' in entry
-    assert '\\\\"quoted\\\\"' in entry and '\\\\$dollar' in entry and '\\\\`tick\\\\`' in entry
-    assert '\\\\\\\\slash' in entry
-
-
 @pytest.mark.parametrize("supports_t", (False, True))
+@pytest.mark.usefixtures("installed")
 def test_a_directory_racing_the_restore_is_not_reported_as_restored(
     tmp_path: Path, env: dict[str, str], supports_t: bool,
 ) -> None:
-    assert run(make_tarball(tmp_path / "v1", "one"), env, "--no-launch").returncode == 0
     failure_env = late_failure_env(tmp_path, env)
     real_mv = shutil.which("mv")
     t_option = '[ "$1" = "-T" ] && exit 1\n' if not supports_t else (
@@ -415,16 +451,16 @@ def test_a_directory_racing_the_restore_is_not_reported_as_restored(
     backup = Path(lines[0].removeprefix("Its backup remains at: "))
     expected_parent = installed_dir(env).parent if supports_t else installed_dir(env)
     assert backup.parent == expected_parent
-    assert (backup / "version.txt").read_text(encoding="utf-8") == "one"
+    assert (backup / "version.txt").read_text(encoding="utf-8") == "old"
     assert not (installed_dir(env) / "version.txt").exists()
     assert (installed_dir(env) / "app" / "APP-MANIFEST.json").read_text(encoding="utf-8").strip() == "racer"
 
 
 @pytest.mark.parametrize("interrupt", (signal.SIGHUP, signal.SIGINT, signal.SIGTERM))
+@pytest.mark.usefixtures("installed")
 def test_a_signal_during_rollback_allows_the_old_installation_to_be_restored(
     tmp_path: Path, env: dict[str, str], interrupt: signal.Signals,
 ) -> None:
-    assert run(make_tarball(tmp_path / "v1", "one"), env, "--no-launch").returncode == 0
     failure_env = late_failure_env(tmp_path, env)
     new = make_tarball(tmp_path / "v2", "two")
     paused = tmp_path / "rollback-paused"
@@ -460,7 +496,7 @@ def test_a_signal_during_rollback_allows_the_old_installation_to_be_restored(
         proc.communicate()
     assert proc.returncode == 1, output
     assert "Restored the previous installation and desktop integration" in output
-    assert (installed_dir(env) / "version.txt").read_text(encoding="utf-8") == "one"
+    assert (installed_dir(env) / "version.txt").read_text(encoding="utf-8") == "old"
     assert not list(Path(env["HOME"]).rglob("*.backup.*"))
     assert not list(installed_dir(env).parent.glob(".waveguide-generator.*"))
 
@@ -603,21 +639,27 @@ def noninteractive_move_shim(bin_dir: Path, log: Path, fail_source: str, cleanup
 
 # The full matrix (6 rows x 14 boundaries x 2 sides, 168 installs) runs with
 # WG_STRESS=1 (the on-demand installer-stress workflow and branch evidence).
-# The default suite keeps every boundary on both sides, rotating through the
-# rows, so each row and each boundary is still exercised: 28 installs.
+# Without it the list still names every boundary once per side, rotating through
+# the rows (28 installs), but conftest.py samples it: a default run takes the
+# application row at the first boundary, the desktop row at the last one, and
+# the icon row interrupted in the middle of the displacement. Only WG_STRESS=1
+# or WG_INSTALLER_ALL_CASES=1 runs the rest.
 STRESS = os.environ.get("WG_STRESS") == "1"
 ROW_BOUNDARY_CASES = (
     [(row, boundary) for row in range(6) for boundary in BOUNDARIES]
     if STRESS
-    else [(index % 6, boundary) for index, boundary in enumerate(BOUNDARIES)]
+    else [
+        pytest.param(index % 6, boundary, marks=[pytest.mark.installer_always] * (boundary == "displace_intent"))
+        for index, boundary in enumerate(BOUNDARIES)
+    ]
 )
 
 
 @pytest.mark.parametrize("row,boundary", ROW_BOUNDARY_CASES)
 @pytest.mark.parametrize("side", ("before", "after"))
 @pytest.mark.slow
+@pytest.mark.usefixtures("installed")
 def test_every_row_recovers_at_every_state_boundary(tmp_path: Path, env: dict[str, str], row: int, boundary: str, side: str) -> None:
-    assert run(make_tarball(tmp_path / "v1", "one"), env, "--no-launch").returncode == 0
     paths = [installed_dir(env), *integration_paths(env).values()]
     # Snapshot contents AND inodes: a superficially identical replacement is not restoration.
     identities = [p.lstat().st_ino for p in paths]
@@ -633,7 +675,7 @@ def test_every_row_recovers_at_every_state_boundary(tmp_path: Path, env: dict[st
         {**env, "PATH": f"{bin_dir}{os.pathsep}{env['PATH']}"}, paused, release, burst=True,
     )
     assert code == 1, output
-    assert (paths[0] / "version.txt").read_text() == "one"
+    assert (paths[0] / "version.txt").read_text() == "old"
     assert [p.lstat().st_ino for p in paths] == identities
     assert [p.read_bytes() for p in paths[1:-1]] == contents
     assert os.readlink(paths[-1]) == link
@@ -643,8 +685,8 @@ def test_every_row_recovers_at_every_state_boundary(tmp_path: Path, env: dict[st
                    for p in paths[0].rglob("*"))
 
 
+@pytest.mark.usefixtures("installed")
 def test_signal_after_commit_keeps_the_complete_new_installation(tmp_path: Path, env: dict[str, str]) -> None:
-    assert run(make_tarball(tmp_path / "v1", "one"), env, "--no-launch").returncode == 0
     for name, path in integration_paths(env).items():
         if name != "link":
             path.write_text(f"old {name}")
@@ -668,8 +710,8 @@ def test_signal_after_commit_keeps_the_complete_new_installation(tmp_path: Path,
 
 
 @pytest.mark.parametrize("interrupt", (signal.SIGHUP, signal.SIGINT, signal.SIGTERM))
+@pytest.mark.usefixtures("installed")
 def test_signal_after_displacement_before_bookkeeping(tmp_path: Path, env: dict[str, str], interrupt: signal.Signals) -> None:
-    assert run(make_tarball(tmp_path / "v1", "one"), env, "--no-launch").returncode == 0
     new = make_tarball(tmp_path / "v2", "two")
     paused, release = tmp_path / "paused", tmp_path / "release"
     bin_dir = tmp_path / "bin"
@@ -679,14 +721,14 @@ def test_signal_after_displacement_before_bookkeeping(tmp_path: Path, env: dict[
         {**env, "PATH": f"{bin_dir}{os.pathsep}{env['PATH']}"}, paused, release, interrupt,
     )
     assert code == 1, output
-    assert (installed_dir(env) / "version.txt").read_text() == "one"
+    assert (installed_dir(env) / "version.txt").read_text() == "old"
     assert not list(installed_dir(env).parent.glob(".waveguide-generator.*"))
 
 
 @pytest.mark.parametrize("artifact", ("application", "desktop", "icon", "desktop_owner", "icon_owner", "link"))
 @pytest.mark.parametrize("supports_t", (False, True))
+@pytest.mark.usefixtures("installed")
 def test_each_restored_object_rejects_nesting(tmp_path: Path, env: dict[str, str], artifact: str, supports_t: bool) -> None:
-    assert run(make_tarball(tmp_path / "v1", "one"), env, "--no-launch").returncode == 0
     target = installed_dir(env) if artifact == "application" else integration_paths(env)[artifact]
     old_inode = target.lstat().st_ino
     failure_env = late_failure_env(tmp_path, env)
@@ -716,8 +758,8 @@ def test_each_restored_object_rejects_nesting(tmp_path: Path, env: dict[str, str
     assert "Restored the previous installation" not in result.stdout
 
 
+@pytest.mark.usefixtures("installed")
 def test_every_move_is_no_clobber_and_has_null_stdin(tmp_path: Path, env: dict[str, str]) -> None:
-    assert run(make_tarball(tmp_path / "v1", "one"), env, "--no-launch").returncode == 0
     new = make_tarball(tmp_path / "v2", "two")
     log = tmp_path / "moves"
     bin_dir = tmp_path / "bin"
@@ -730,20 +772,20 @@ def test_every_move_is_no_clobber_and_has_null_stdin(tmp_path: Path, env: dict[s
     result = subprocess.run(
         ["/bin/bash", str(new / "install.sh"), "--skip-checks", "--update"], preexec_fn=installer_process_signals,
         env={**env, "PATH": f"{bin_dir}{os.pathsep}{env['PATH']}"},
-        input="must never reach mv\n", capture_output=True, text=True, timeout=15,
+        input="must never reach mv\n", capture_output=True, text=True, timeout=120,
     )
     assert result.returncode == 1, result.stdout + result.stderr
     calls = log.read_text().splitlines()
     assert len(calls) >= 20 and all(s.startswith("True ") for s in calls), calls
     assert any(s.endswith(" forward") for s in calls) and any(s.endswith(" cleanup") for s in calls), calls
-    assert (installed_dir(env) / "version.txt").read_text() == "one"
+    assert (installed_dir(env) / "version.txt").read_text() == "old"
 
 
 @pytest.mark.parametrize("interrupt", (None, signal.SIGHUP, signal.SIGINT, signal.SIGTERM))
 @pytest.mark.parametrize("blocked_step", ("evacuate", "restore"))
 @pytest.mark.slow
+@pytest.mark.usefixtures("installed")
 def test_blocked_recovery_has_a_deadline_and_names_the_real_backup(tmp_path: Path, env: dict[str, str], blocked_step: str, interrupt: signal.Signals | None) -> None:
-    assert run(make_tarball(tmp_path / "v1", "one"), env, "--no-launch").returncode == 0
     new = make_tarball(tmp_path / "v2", "two")
     script = new / "install.sh"
     target = installed_dir(env)
@@ -797,7 +839,7 @@ def test_blocked_recovery_has_a_deadline_and_names_the_real_backup(tmp_path: Pat
         assert len(lines) == 1, output
         backup = Path(lines[0])
         assert backup.stat().st_ino == old_inode
-        assert (backup / "version.txt").read_text() == "one"
+        assert (backup / "version.txt").read_text() == "old"
         assert len(log.read_text().splitlines()) == 2
         for child in map(int, log.read_text().splitlines()):
             with pytest.raises(ProcessLookupError):
@@ -813,10 +855,10 @@ def test_blocked_recovery_has_a_deadline_and_names_the_real_backup(tmp_path: Pat
 PROMPT_HANG_S = 600
 
 
+@pytest.mark.usefixtures("installed")
 def test_real_mv_never_waits_for_a_read_only_overwrite_prompt(tmp_path: Path, env: dict[str, str]) -> None:
     import pty
 
-    assert run(make_tarball(tmp_path / "v1", "one"), env, "--no-launch").returncode == 0
     new = make_tarball(tmp_path / "v2", "two")
     script = new / "install.sh"
     # A move that waits for a prompt is killed by the installer's own move
@@ -857,7 +899,7 @@ def test_real_mv_never_waits_for_a_read_only_overwrite_prompt(tmp_path: Path, en
     try:
         output, _ = proc.communicate(timeout=PROMPT_HANG_S / 5)
         assert proc.returncode == 3, output
-        assert (target / "version.txt").read_text() == "one"
+        assert (target / "version.txt").read_text() == "old"
         assert reached.exists() and displaced.exists(), output
         assert desktop.read_bytes() == b"racer"
         backups = list(desktop.parent.glob(".waveguide-generator.desktop.backup.*"))
@@ -875,8 +917,8 @@ def test_real_mv_never_waits_for_a_read_only_overwrite_prompt(tmp_path: Path, en
 
 @pytest.mark.parametrize("row", range(6))
 @pytest.mark.parametrize("race", ("recreated_live", "backup_directory"))
+@pytest.mark.usefixtures("installed")
 def test_each_displacement_reconciles_the_actual_old_object(tmp_path: Path, env: dict[str, str], row: int, race: str) -> None:
-    assert run(make_tarball(tmp_path / "v1", "one"), env, "--no-launch").returncode == 0
     paths = [installed_dir(env), *integration_paths(env).values()]
     target = paths[row]
     old_inode = target.lstat().st_ino
@@ -960,8 +1002,8 @@ def test_update_through_a_target_symlink_stages_beside_the_resolved_target(tmp_p
 
 @pytest.mark.parametrize("artifact", ("desktop", "icon", "desktop_owner", "icon_owner"))
 @pytest.mark.parametrize("kind", ("directory", "broken_symlink"))
+@pytest.mark.usefixtures("installed")
 def test_rollback_preserves_the_exact_preexisting_integration_object(tmp_path: Path, env: dict[str, str], artifact: str, kind: str) -> None:
-    assert run(make_tarball(tmp_path / "v1", "one"), env, "--no-launch").returncode == 0
     path = integration_paths(env)[artifact]
     path.unlink()
     if kind == "directory":

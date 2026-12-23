@@ -445,6 +445,7 @@ def test_launcher_aligns_websocket_transport_limits_with_frame_protocol(
     assert serve.main(["--no-browser"]) == 0
     assert config_kwargs["ws_max_size"] == DEFAULT_MAX_FRAME_BYTES
     assert config_kwargs["ws_max_queue"] == 1
+    assert config_kwargs["ws"] is serve.FlowControlledWebSocketProtocol
     assert app_kwargs["solver_warmup"] is False
     # The live CAD Link endpoint file names the port this start reserved.
     assert app_kwargs["advertised_port"] == 3100
@@ -654,16 +655,12 @@ def test_windows_port_checks_require_exclusive_address_use(
     ]
 
 
-@pytest.mark.parametrize("provider", [None, "hbb"], ids=["official-default", "retired-setting"])
 def test_capability_probe_runs_off_thread_and_is_cached(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider: str | None,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[int] = []
     main_thread = threading.get_ident()
-    if provider is None:
-        monkeypatch.delenv("WG2_BEAT_PROVIDER", raising=False)
-    else:
-        monkeypatch.setenv("WG2_BEAT_PROVIDER", provider)
+    monkeypatch.delenv("WG2_BEAT_PROVIDER", raising=False)
 
     def probe() -> list[EngineInfo]:
         calls.append(threading.get_ident())

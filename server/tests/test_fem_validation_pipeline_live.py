@@ -171,13 +171,18 @@ def test_f11_open_box_monopole(managed_cpu, tmp_path):
     distances = np.linalg.norm(points - centroid, axis=1)
     reference = monopole_pressure(RHO, 100., .040 * .030 * abs(acceleration_scale(100.)), distances)
     tolerance = .02
+    inside = np.abs(field["pressure"] / acceleration_scale(100.))
+    highest = float(inside.max())
+    interior_ok = 1. < highest < 100.
     write_evidence("open", frequencies, computed, reference, tolerance, record,
                    quantity="far_pressure_amplitude_pa_per_m_s2", angles_deg=polar[:, 0].tolist(),
                    opening_centroid_m=centroid.tolist(), observation_points_m=points.tolist(),
-                   opening_distances_m=distances.tolist(), **details)
+                   opening_distances_m=distances.tolist(),
+                   checks={"interior_pressure_range": {
+                       "passed": interior_ok, "maximum": highest if math.isfinite(highest) else None}},
+                   **details)
     assert computed == pytest.approx(reference, rel=tolerance), "Monopole: check interface winding and volume velocity"
-    inside = np.abs(field["pressure"] / acceleration_scale(100.))
-    assert 1. < inside.max() < 100.
+    assert interior_ok, highest
 
 
 def test_f11_ported_box_helmholtz(managed_cpu, tmp_path):

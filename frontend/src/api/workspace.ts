@@ -74,6 +74,8 @@ export type WorkspaceFile =
 
 const OUTPUT_FOLDER_WRITE_FAILED = 'WG could not read the Runs folder. Choose the WG folder in Settings.';
 
+const UNCONFIRMED_WRITE = 'WG could not confirm that the files were saved. Check the export folder, then export again.';
+
 async function serverMemberUnavailable(response: Response): Promise<boolean> {
   try {
     const body = await response.clone().json() as { code?: unknown };
@@ -101,8 +103,8 @@ function publicationUncertain(error: unknown): Error {
  * folder it went to.
  *
  * A failed write carries what its caller needs to classify it:
- * `publicationUncertain` when the request or its answer was lost (files may
- * have been written), `destinationConflict` for a 409 about the folder, and
+ * `publicationUncertain` when the request or its answer was lost, or the answer
+ * named no file (files may have been written), `destinationConflict` for a 409 about the folder, and
  * `serverMemberUnavailable` when a file the server was to copy is gone and
  * nothing was written. `failure` is the words for any other refusal.
  */
@@ -174,11 +176,14 @@ export async function writeToOutputFolder(
       // completed publication. Never automatically regenerate that bundle.
       throw publicationUncertain(error);
     }
+    const files = Array.isArray(payload.files)
+      ? payload.files.filter((name): name is string => typeof name === 'string')
+      : [];
+    // Every write names its files, so an answer without any confirms nothing.
+    if (!files.length) throw publicationUncertain(new Error(UNCONFIRMED_WRITE));
     return {
       directory: typeof payload.directory === 'string' ? payload.directory : '',
-      files: Array.isArray(payload.files)
-        ? payload.files.filter((name): name is string => typeof name === 'string')
-        : [],
+      files,
       replaced: Array.isArray(payload.replaced)
         ? payload.replaced.filter((name): name is string => typeof name === 'string')
         : [],

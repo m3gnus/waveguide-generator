@@ -1,4 +1,3 @@
-import * as httpError from './httpError';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ImportedModelApiError, requestImportedModel } from './importedModels';
 
@@ -28,8 +27,11 @@ it('maps a deadline during refusal decoding to an actionable retry', async () =>
   });
 });
 
-it.each([200, 422])('preserves the exact body abort (%s)', async status => {
-  const reason = new DOMException('Stopped', 'AbortError');
+it.each([
+  [200, new DOMException('Stopped', 'AbortError')], [422, new DOMException('Stopped', 'AbortError')],
+  // Not every runtime rejects with a DOMException.
+  [422, { name: 'AbortError' }],
+])('preserves the exact body abort (%s, %o)', async (status, reason) => {
   const fetcher: typeof fetch = async () => ({
     ok: status === 200, status, json: async () => { throw reason; },
   }) as unknown as Response;
@@ -48,15 +50,4 @@ it('keeps the HTTP refusal and code for other model readers', async () => {
 it('retains the fallback refusal for malformed error bodies', async () => {
   const fetcher: typeof fetch = async () => new Response('not JSON', { status: 503 });
   await expect(requestImportedModel('/api/models/test', fetcher, 'This model')).rejects.toBeInstanceOf(ImportedModelApiError);
-});
-
-it('uses the shared abort classifier for a refused body', async () => {
-  const classify = vi.spyOn(httpError, 'isAbortError');
-  const reason = { name: 'AbortError' };
-  try {
-    const response = new Response(null, { status: 422 });
-    response.json = async () => { throw reason; };
-    await expect(requestImportedModel('/model', async () => response, 'Model')).rejects.toBe(reason);
-    expect(classify).toHaveBeenCalledWith(reason);
-  } finally { classify.mockRestore(); }
 });

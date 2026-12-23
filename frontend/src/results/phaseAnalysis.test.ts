@@ -107,16 +107,19 @@ describe('group delay', () => {
     expect(groupDelayMilliseconds({ frequencies: SWEEP, phaseDegrees: wrappedPhaseDegrees(SWEEP, 0) }, null)).toEqual([]);
   });
 
-  it('accepts the same sweep once the propagation term is de-embedded', () => {
-    const resolved = deEmbeddedPhaseRadians(
-      { frequencies: SWEEP, phaseDegrees: wrappedPhaseDegrees(SWEEP, 0.00025) },
-      propagationReference(result()),
-    );
-    expect(phaseUnwrapIsResolved(resolved, propagationReference(result()))).toBe(true);
+  it('refuses a referenced sweep whose widest step may hide half a turn', () => {
+    const reference = { spatialSign: 1 as const, distanceM: 0, speedOfSoundMps: SPEED };
+    const samples = { frequencies: [100, 200, 16_000], phaseDegrees: [0, 179, -2] };
+    expect(phaseUnwrapIsResolved(deEmbeddedPhaseRadians(samples, reference), reference)).toBe(false);
+    expect(groupDelayMilliseconds(samples, reference)).toEqual([]);
   });
 
-  it('yields nothing from fewer than three samples', () => {
-    expect(groupDelayMilliseconds({ frequencies: [100, 200], phaseDegrees: [0, 10] }, null)).toEqual([]);
+  it('yields nothing from fewer than three samples, however well they unwrap', () => {
+    const reference = propagationReference(result());
+    const samples = (count: number) => ({ frequencies: SWEEP.slice(0, count), phaseDegrees: wrappedPhaseDegrees(SWEEP.slice(0, count), 0.00025) });
+    expect(phaseUnwrapIsResolved(deEmbeddedPhaseRadians(samples(2), reference), reference)).toBe(true);
+    expect(groupDelayMilliseconds(samples(2), reference)).toEqual([]);
+    expect(groupDelayMilliseconds(samples(3), reference)).toHaveLength(3);
   });
 
   it('does not catch a residual that aliases so badly it under-reports itself', () => {
@@ -146,6 +149,7 @@ describe('display phase', () => {
     );
     // A constant group delay is exactly the slope the weighted fit removes, so
     // nothing should be left: this is what makes the curve readable.
+    expect(points.map(({ frequencyHz }) => frequencyHz)).toEqual(frequencies);
     points.forEach(({ value }) => expect(Math.abs(value)).toBeLessThan(1e-6));
   });
 
@@ -164,7 +168,15 @@ describe('display phase', () => {
   it('falls back to a median offset when SPL cannot weight the fit', () => {
     const frequencies = [100, 200, 300];
     const points = displayPhaseDegrees({ frequencies, phaseDegrees: [10, 20, 30] }, [], null);
+    expect(points.map(({ frequencyHz }) => frequencyHz)).toEqual(frequencies);
     points.map(({ value }) => value).forEach((value, index) => expect(value).toBeCloseTo([-10, 0, 10][index], 9));
+  });
+
+  it('keeps each level with its own frequency after a phase sample is dropped', () => {
+    // 400 Hz is 60 dB down, so the slope comes from 100 and 300 Hz alone.
+    const points = displayPhaseDegrees({ frequencies: [100, 200, 300, 400], phaseDegrees: [10, null, 30, 80] }, [90, 90, 90, 30], null);
+    expect(points.map(({ frequencyHz }) => frequencyHz)).toEqual([100, 300, 400]);
+    points.forEach(({ value }, index) => expect(value).toBeCloseTo([0, 0, 40][index], 9));
   });
 
   it('returns nothing when there is no phase at all', () => {
@@ -257,6 +269,7 @@ describe('group delay sign follows the spatial convention', () => {
       { frequencies: sweep, phaseDegrees: wrappedPhaseDegrees(sweep, 0.0003) },
       propagationReference(result()),
     );
+    expect(delays).toHaveLength(sweep.length);
     delays.forEach(({ value }) => expect(value).toBeCloseTo(0.3, 6));
   });
 });

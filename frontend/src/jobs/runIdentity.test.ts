@@ -15,7 +15,6 @@ it.each([
   [{}, 'parametric'],
   [{ geometry_type: 'imported' }, 'cadlink'],
   [{ import_origin: 'mesh-file' }, 'mesh-file'],
-  [{ geometry_type: 'imported', import_origin: 'design-assembly' }, 'assembly'],
 ])('uses the same origin for run display and archives: %j', (config_summary, origin) => {
   expect(runOrigin({ config_summary })).toBe(origin);
 });

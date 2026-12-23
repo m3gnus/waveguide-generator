@@ -159,11 +159,22 @@ def test_stream_failure_is_a_cli_outcome_and_does_not_shutdown_backend(tmp_path,
                 raise OSError("event connection unavailable")
                 yield
 
+            stops = []
+            shutdown = runtime.shutdown
+
+            async def observed_shutdown(*args, **kwargs):
+                stops.append(args)
+                return await shutdown(*args, **kwargs)
+
             monkeypatch.setattr(backend_client, "connect", unavailable)
+            monkeypatch.setattr(runtime, "shutdown", observed_shutdown)
             code, messages, _ = await _solve(_args(_design(tmp_path), data_dir))
             assert code == 1
+            # Read the store itself: asking the runtime for jobs would start it again.
+            assert stops == []
+            assert runtime.store.list_jobs()[1] == 0
+            monkeypatch.setattr(runtime, "shutdown", shutdown)
             assert messages[-1]["error"]["code"] == "backend_connection_failed"
-            assert (await runtime.list_jobs(status=None, limit=50, offset=0))[1] == 0
 
     asyncio.run(scenario())
 

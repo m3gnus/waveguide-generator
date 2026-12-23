@@ -210,25 +210,6 @@ def test_a_document_name_full_of_hostile_characters_is_made_safe(tmp_path: Path)
     assert "/" not in archived.name and "\\" not in archived.name
 
 
-def test_re_ingesting_the_same_return_does_not_write_a_second_copy(tmp_path: Path) -> None:
-    bundle = bundle_with_document(tmp_path)
-    runs = tmp_path / "runs"
-    first = archive_cad_document(bundle, record_for(), runs, "Big Horn")
-    archived = runs / "Big_Horn" / str(first)
-    before = archived.stat().st_mtime_ns
-
-    # A second return of an unchanged document: one file per return state, not
-    # one per ingestion, so this must not rewrite what is already there.
-    again = archive_cad_document(bundle, record_for(), runs, "Big Horn")
-
-    assert again == first
-    assert archived.stat().st_mtime_ns == before
-    assert sorted(path.name for path in (runs / "Big_Horn" / "cad").iterdir()) == [
-        "Big_Horn_v7_260819-1000_abc123.f3d",
-        "Big_Horn_v7_260819-1000_abc123.json",
-    ]
-
-
 def test_re_ingesting_a_return_already_filed_under_the_legacy_name_is_a_no_op(
     tmp_path: Path,
 ) -> None:
@@ -431,19 +412,24 @@ def test_archiving_a_new_model_state_prunes_a_legacy_named_one(tmp_path: Path) -
 
 
 def test_re_archiving_the_same_state_prunes_nothing(tmp_path: Path) -> None:
-    """The dedup no-op path must never prune: nothing new arrived to keep."""
+    """One file per return state, not one per ingestion: a second return of an
+    unchanged document rewrites nothing and prunes nothing."""
 
     bundle = bundle_with_document(tmp_path)
     runs = tmp_path / "runs"
     directory = runs / "Big_Horn" / "cad"
-    archive_cad_document(bundle, record_for(), runs, "Big Horn")
+    first = archive_cad_document(bundle, record_for(), runs, "Big Horn")
     before = {
         path.name: path.stat().st_mtime_ns for path in directory.iterdir()
     }
+    assert sorted(before) == [
+        "Big_Horn_v7_260819-1000_abc123.f3d",
+        "Big_Horn_v7_260819-1000_abc123.json",
+    ]
 
     again = archive_cad_document(bundle, record_for(), runs, "Big Horn")
 
-    assert again == "cad/Big_Horn_v7_260819-1000_abc123.f3d"
+    assert again == first == "cad/Big_Horn_v7_260819-1000_abc123.f3d"
     after = {path.name: path.stat().st_mtime_ns for path in directory.iterdir()}
     assert after == before
 

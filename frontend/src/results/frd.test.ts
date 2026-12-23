@@ -77,15 +77,13 @@ describe('FRD builders', () => {
     expect(rows.map((row) => Number(row[1]))).toEqual([70, 71, 72, 73, 74]);
   });
 
-  it('writes on-axis frequency, smoothed SPL, and the real varying phase', () => {
+  it('writes on-axis frequency, raw SPL and the solved phase', () => {
     const text = buildOnAxisFrd(fixture);
     const rows = dataRows(text);
 
-    expect(rows).toHaveLength(frequencies.length);
-    expect(rows.every((row) => row.length === 3)).toBe(true);
-    expect(rows.map((row) => Number(row[2]))).toEqual([-72.5, -31.25, 8.75, 46.5, 103.125]);
-    expect(new Set(rows.map((row) => row[2])).size).toBeGreaterThan(1);
-    expect(rows.some((row) => Number(row[2]) !== 0)).toBe(true);
+    expect(rows.map((row) => row.map(Number))).toEqual([
+      [100, 89.25, -72.5], [200, 91.5, -31.25], [400, 90.125, 8.75], [800, 94.75, 46.5], [1_600, 93.375, 103.125],
+    ]);
   });
 
   it('keeps convention metadata in comments without changing REW/VituixCAD data rows', () => {

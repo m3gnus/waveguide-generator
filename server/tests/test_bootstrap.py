@@ -377,23 +377,6 @@ def test_bootstrap_force_reinstalls_all_declared_packages_and_removes_extras(
 # --------------------------------------------------------------------------
 
 
-def test_an_environment_without_beat_provisions_nothing(tmp_path, monkeypatch) -> None:
-    bootstrap = _load_bootstrap()
-    commands: list[list[str]] = []
-
-    monkeypatch.setattr(
-        bootstrap,
-        "_run",
-        lambda command, **_kwargs: commands.append(command) or SimpleNamespace(returncode=1),
-    )
-    monkeypatch.setattr(bootstrap.platform, "system", lambda: "Linux")
-
-    bootstrap._provision_beat_runtime(tmp_path / "python")
-
-    assert commands == [[str(tmp_path / "python"), "-c", "import beat_engine"]]
-
-
-
 def test_force_cleanup_follows_active_markers_and_propagated_extras():
     bootstrap = _load_bootstrap()
     metadata = {

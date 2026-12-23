@@ -90,29 +90,65 @@ describe('job and last-model restores without the coordinator', () => {
     expect(workspaceModeStore.getSnapshot().mode).toBe('cad');
   });
 
-  it.each(['success', 'error'] as const)('never lets a delayed archived ingest %s overtake a newer pick', async (outcome) => {
-    const pending = deferred<Response>(); const status = vi.fn();
-    const first = restoreCadJobModel(job(), { reportStatus: status }, (() => pending.promise) as typeof fetch);
+  // Each read of the archive held in turn; the control shows the same reads do open the model.
+  it.each([
+    ['workspace', 'success'], ['workspace', 'error'], ['ingest', 'success'], ['ingest', 'error'],
+  ] as const)('never lets a delayed archived %s %s overtake a newer pick', async (held, outcome) => {
+    const pending = deferred<void>(); const requested = deferred<void>(); const status = vi.fn();
+    const fetcher = (async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/viewport-mesh')) return new Response(mesh);
+      if (isWorkspace(input) === (held === 'workspace')) {
+        requested.resolve(); await pending.promise;
+        if (outcome === 'error') return json({ detail: 'missing archived ingest' }, 404);
+      }
+      return isWorkspace(input) ? json(workspaceFor()) : json(record);
+    }) as typeof fetch;
+    const first = restoreCadJobModel(job(), { reportStatus: status }, fetcher);
+    await requested.promise;
     useCadReturnStore.getState().selectBundle(bundle);
     useCadReturnStore.getState().setDriveVoltage(5);
     const state = useCadReturnStore.getState(); const calls = status.mock.calls.length;
-    pending.resolve(outcome === 'success' ? json(record) : json({ detail: 'missing archived ingest' }, 404));
+    pending.resolve();
     expect(await first).toBe(false);
     expect(useCadReturnStore.getState()).toBe(state);
     expect(status).toHaveBeenCalledTimes(calls);
     expect(importedMeshStore.getSnapshot().cad).toBeNull();
+    // Released and unopposed, the same reads open the model.
+    expect(await restoreCadJobModel(job(), { reportStatus: status }, fetcher)).toBe(outcome === 'success');
+    expect(importedMeshStore.getSnapshot().cad?.ingestId).toBe(outcome === 'success' ? record.ingest_id : undefined);
   });
 
   it('keeps the newest overlapping archived run', async () => {
-    const pending = deferred<Response>();
-    const first = restoreCadJobModel(job(), {}, (() => pending.promise) as typeof fetch);
+    const pending = deferred<void>();
+    const first = restoreCadJobModel(job(), {}, (async (input: RequestInfo | URL) => {
+      await pending.promise;
+      return archiveFetcher(input);
+    }) as typeof fetch);
     const nextRecord = { ...record, ingest_id: 'wgi_next' };
     expect(await restoreCadJobModel(job('wgi_next'), {}, (async (input: RequestInfo | URL) =>
       String(input).endsWith('/viewport-mesh') ? new Response(mesh) : isWorkspace(input)
         ? json(workspaceFor('wgi_next')) : json(nextRecord)) as typeof fetch)).toBe(true);
-    pending.resolve(json(record)); expect(await first).toBe(false);
+    pending.resolve(); expect(await first).toBe(false);
     expect(useCadReturnStore.getState().ingestRecord?.ingest_id).toBe('wgi_next');
     expect(importedMeshStore.getSnapshot().cad?.ingestId).toBe('wgi_next');
+  });
+
+  it.each([
+    ['nothing', {}], ['ingest', { ingest_id: 'wgi_other' }], ['manifest', { manifest_sha256: `sha256:${'9'.repeat(64)}` }],
+  ] as const)('opens a Fusion preparation only under its own identity (changed: %s)', async (changed, other) => {
+    const request = { ...job(), run_number: null, cad_source: null,
+      cad_state: { state: 'processing', snapshot: { document_name: 'Speaker', manifest_sha256: record.manifest_sha256 } } } as unknown as JobItem;
+    const opening = openImported({ kind: 'cad-preparation', job: request, preparedId: record.ingest_id }, (async (input: RequestInfo | URL) =>
+      String(input).endsWith('/viewport-mesh') ? new Response(mesh) : json({ ...record, ...other })) as typeof fetch);
+    if (changed === 'nothing') {
+      expect(await opening).toBe(true);
+      expect(importedMeshStore.getSnapshot().cad?.ingestId).toBe(record.ingest_id);
+      return;
+    }
+    await expect(opening).rejects.toThrow('This model is not the one Fusion asked for.');
+    expect(importedMeshStore.getSnapshot().cad).toBeNull();
+    expect(useCadReturnStore.getState().ingestRecord).toBeNull();
+    expect(useImportedModelStore.getState()).toMatchObject({ phase: 'failed', setup: null, prepared: null });
   });
 
   it('drops a delayed archived mesh after a newer selection', async () => {
@@ -294,21 +330,26 @@ describe('job and last-model restores without the coordinator', () => {
       expect(readLastModel('cad')).not.toBeNull();
     });
 
-  it('shows the newest return of a CAD model that was never solved, on defaults', async () => {
+  it('selects the newest return of a CAD model that was never solved', async () => {
+    // The retained preparation belongs to the older return: it must not come back over the newer one.
+    const newer = { ...bundle, bundlePath: 'wgreturn/newer.wgreturn', returnId: 'wgr_newer', modifiedAt: '2026-08-12T00:00:00Z' };
     rememberLastModel({ model_id: 'wgl_project', input: 'cad' }); workspaceModeStore.setMode('cad');
     const fetcher = vi.fn(async (input: RequestInfo | URL) => {
       const path = String(input);
       if (path.includes('/setup')) return json({ setup: null });
       if (path.startsWith('/api/models/')) return json({ model: { model_id: 'wgl_project', producer: 'cad', display_name: 'Speaker' },
         latest_prepared: workspaceFor().prepared, original_available: false });
-      return json({ items: path.endsWith('/designs') ? [{ lineageId: 'wgl_project', documentName: 'Speaker' }] : [bundle], cadFolderConfigured: true });
+      if (path === `/api/cadlink/ingest/${record.ingest_id}`) return json(record);
+      if (path.endsWith('/viewport-mesh')) return new Response(mesh);
+      return json({ items: path.endsWith('/designs') ? [{ lineageId: 'wgl_project', documentName: 'Speaker' }] : [bundle, newer], cadFolderConfigured: true });
     }) as unknown as typeof fetch;
     const status = vi.fn(); const select = vi.fn();
     const stop = observeLastModel({ fetcher, reportStatus: status, selectBundle: select });
     try {
       // The owners' selection does the ingest and shows refusals: it is what must be called, not a fresh one.
-      await vi.waitFor(() => expect(select).toHaveBeenCalledWith(bundle, 'wgl_project'));
-      expect(status).toHaveBeenCalledWith('Reopened Speaker.');
+      await vi.waitFor(() => expect(status).toHaveBeenCalledWith('Reopened Speaker.'));
+      expect(select).toHaveBeenCalledExactlyOnceWith(newer, 'wgl_project');
+      expect(importedMeshStore.getSnapshot().cad).toBeNull();
       expect(readLastModel('cad')).not.toBeNull();
     } finally { stop(); }
   });

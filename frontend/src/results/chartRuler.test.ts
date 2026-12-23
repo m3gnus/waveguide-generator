@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { EChartsOption } from 'echarts';
 import { axisUnit, chartGutter, inAxisGutter, rulerDecimals, rulerLabel } from './chartRuler';

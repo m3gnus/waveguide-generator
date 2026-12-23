@@ -1135,11 +1135,9 @@ describe('ParamPanel inventory UX', () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('Enter the missing numbers');
   });
 
-  it.each([
-    { a: 80 }, { k: 0 }, { scale: 11 },
-  ])('keeps the original OSSE design if server validation refuses %o', async (invalid) => {
+  it('keeps the original OSSE design if server validation refuses it', async () => {
     const validate = vi.spyOn(designIo, 'serializeDesignDocument').mockRejectedValue(new Error('invalid geometry'));
-    const original = { ...designForFamily('OSSE'), ...invalid };
+    const original = { ...designForFamily('OSSE'), k: 0 };
     act(() => useDesignStore.getState().replaceDocument(original));
     const select = host.querySelector<HTMLSelectElement>('#osse-feature-mouth')!;
     await act(async () => { select.value = 'roundover'; select.dispatchEvent(new Event('change', { bubbles: true })); });
@@ -1193,7 +1191,8 @@ describe('ParamPanel inventory UX', () => {
     expect(host.querySelector('.parameter-empty')?.textContent).toContain('No parameter labels');
   });
 
-  it.each(NATIVE_FAMILIES)('hides incompatible %s controls even with active saved values and search', (family) => {
+  // The registry test covers every native family; these two take the panel's two search paths.
+  it.each(['SOURCE-DISK', 'OSSE-ARC'] as const)('hides incompatible %s controls even with active saved values and search', (family) => {
     act(() => {
       useDesignStore.getState().setFamily(family);
       useDesignStore.getState().updateField('morph.target_shape', 3);
@@ -1213,9 +1212,9 @@ describe('ParamPanel inventory UX', () => {
     }
   });
 
-  it.each(['half_xz', 'half_yz', 'quarter'] as const)('explains a persisted %s domain before native submission', (symmetry) => {
+  it('explains a persisted partial domain before native submission', () => {
     act(() => {
-      useSolveOptionsStore.getState().setSymmetry(symmetry);
+      useSolveOptionsStore.getState().setSymmetry('quarter');
       useDesignStore.getState().setFamily('OSSE-ARC');
       root.render(withQueryClient(<ParamPanel tab="simulation" />));
     });
@@ -1640,9 +1639,8 @@ describe('ParamPanel inventory UX', () => {
     expect(preferencesStore.getSnapshot().showDeveloperDetails).toBe(developer);
   });
 
-  it.each([false, true])('opens incomplete exterior driver fields and marks invalid collapsed sections (%s)', async (developer) => {
+  it('opens incomplete exterior driver fields and marks invalid collapsed sections', async () => {
     act(() => {
-      preferencesStore.update({ showDeveloperDetails: developer });
       setCadReady();
       useCadReturnStore.setState({ driveChannels: [{ id: 'drive-hf', source_ids: ['source-hf'], motion: 'axial',
         exterior_transducer: { version: 1, motion_axis: [0, 0, 1] } }], combineEnabled: false });
@@ -1659,9 +1657,8 @@ describe('ParamPanel inventory UX', () => {
     expect(directivity.querySelector('.section-head [aria-label="Has a value to fix"]')).not.toBeNull();
   });
 
-  it.each([false, true])('keeps a one-driver cardioid open without changing retained combined output (%s)', (developer) => {
+  it('keeps a one-driver cardioid open without changing retained combined output', () => {
     act(() => {
-      preferencesStore.update({ showDeveloperDetails: developer });
       setCadReady({ cardioidPort: true });
       useCadReturnStore.setState({ driveChannels: useCadReturnStore.getState().driveChannels.filter(({ id }) => id !== 'drive-hf') });
       workspaceModeStore.setMode('cad');
@@ -1951,8 +1948,7 @@ describe('ParamPanel inventory UX', () => {
     expect(host.textContent).toContain('190mm');
   });
 
-  it.each([false, true])('shows publisher and action failures (developer: %s)', async (developer) => {
-    preferencesStore.update({ showDeveloperDetails: developer });
+  it('shows publisher and action failures', async () => {
     vi.useFakeTimers();
     const save = vi.fn(async () => { throw new Error('offline'); });
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
@@ -1991,8 +1987,7 @@ describe('ParamPanel inventory UX', () => {
     }
   });
 
-  it.each([false, true])('solves a return with FEM regions coupled, and still offers explicit exterior-only selection (developer: %s)', (developer) => {
-    preferencesStore.update({ showDeveloperDetails: developer });
+  it('solves a return with FEM regions coupled, and still offers explicit exterior-only selection', () => {
     act(() => {
       setCadReady();
       useCadReturnStore.setState({
@@ -2189,8 +2184,7 @@ describe('ParamPanel inventory UX', () => {
     expect(host.querySelector('#cad-force-full-domain')).toBeNull();
   });
 
-  it.each([false, true])('renders every moved CAD control in the Simulation rail and submits its visible crossover state (developer: %s)', (developer) => {
-    preferencesStore.update({ showDeveloperDetails: developer });
+  it('renders every moved CAD control in the Simulation rail and submits its visible crossover state', () => {
     const ingest = vi.spyOn(cadWorkspace.getSnapshot(), 'ingest').mockResolvedValue(undefined);
     act(() => {
       setCadReady();
@@ -3096,6 +3090,13 @@ describe('ParamPanel inventory UX', () => {
     act(() => useDesignStore.getState().updateValue('simulation.f2', 20_000));
     expect(hint()?.textContent).toBe('λ/6 at 20 kHz ≈ 2.86 mm');
     expect(hint()?.classList.contains('warning')).toBe(true);
+
+    // The printed limit itself is fine enough; the next step up is not.
+    act(() => useDesignStore.getState().updateValue('mesh.mouth_resolution', 2.86));
+    expect(hint()?.classList.contains('warning')).toBe(false);
+    act(() => useDesignStore.getState().updateValue('mesh.mouth_resolution', 2.87));
+    expect(hint()?.classList.contains('warning')).toBe(true);
+    act(() => useDesignStore.getState().updateValue('mesh.mouth_resolution', 3.2));
 
     // An explicit list replaces the design's range, so the mesh has to answer to
     // the list instead.

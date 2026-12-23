@@ -212,6 +212,36 @@ describe('field-plane state', () => {
     expect(store.getState().windows.instantaneous?.maximum).toBe(10);
   });
 
+  it.each([
+    ['request_id', 'another-request'], ['job_id', 'job-2'], ['frequency_index', 0],
+    ['response_id', 'channel:another'], ['nx', 95], ['ny', 95],
+  ] as const)('never shows a field that answers another request (%s)', async (key, value) => {
+    keepRefusalOriginals(() => {});
+    let wrong = false;
+    const fetchPlane = vi.fn(async (jobId: string, request: FieldPlaneRequest) => {
+      const answer = response(jobId, request);
+      return wrong ? { ...answer, header: { ...answer.header, [key]: value } } : answer;
+    });
+    const store = createFieldPlaneStore({ fetchPlane, fetchResults: async () => ({ frequencies: [200, 800, 1_600] }) });
+    store.getState().enable('job-1', plane);
+    await vi.waitFor(() => expect(store.getState().status).toBe('ready'));
+    const { field: shown, lastAppliedGeneration } = store.getState();
+
+    wrong = true;
+    store.getState().setFrequencyIndex(2);
+    await vi.waitFor(() => expect(store.getState().status).toBe('error'));
+    expect(store.getState().field).toBe(shown);
+    expect(store.getState().lastAppliedGeneration).toBe(lastAppliedGeneration);
+    expect(fetchPlane).toHaveBeenCalledTimes(2);
+
+    // The refused answer was not kept: asking again fetches, and the right answer shows.
+    wrong = false;
+    store.getState().retry();
+    await vi.waitFor(() => expect(store.getState().status).toBe('ready'));
+    expect(fetchPlane).toHaveBeenCalledTimes(3);
+    expect(store.getState().field?.header).toMatchObject({ job_id: 'job-1', frequency_index: 2, nx: 96, ny: 96 });
+  });
+
   it('chooses the solved frequency nearest 1 kHz and refetches on selection change', async () => {
     const fetchPlane = vi.fn(async (jobId: string, request: FieldPlaneRequest) => response(jobId, request));
     const store = createFieldPlaneStore({
@@ -1102,13 +1132,13 @@ describe('field-plane defaults and status copy', () => {
     expect(fieldPlaneErrorMessage(new FieldPlaneHttpError(422, 'unsupported'))).toContain('Keep field plane data');
     expect(fieldPlaneErrorMessage(new FieldPlaneHttpError(
       422,
-      'Axisymmetric meridian solves do not retain exterior field traces.',
+      'This historical Axisymmetric result has no field-plane traces.',
       'unsupported_axisymmetric_formulation',
       null,
-      'Set Solver mode to Full 3D and re-solve with Metal or BEMPP.',
+      'Re-solve with a field-plane-capable configuration.',
     ))).toBe(
-      'Axisymmetric meridian solves do not retain exterior field traces. '
-      + 'Set Solver mode to Full 3D and re-solve with Metal or BEMPP.',
+      'This historical Axisymmetric result has no field-plane traces. '
+      + 'Re-solve with a field-plane-capable configuration.',
     );
     expect(fieldPlaneErrorMessage(new FieldPlaneHttpError(
       422,

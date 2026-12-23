@@ -20,6 +20,10 @@ from server.platform.instance import InstanceLock, InstanceLockError, LOCK_FILEN
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="POSIX backend retirement")
 ROOT = Path(__file__).resolve().parents[2]
 
+#: Seconds between looks at the request file. Every test here waits for at least
+#: one look, so all but the one given ``None`` replace the shipped five seconds.
+POLL_S = 1.0
+
 
 def _until(check, deadline, message):
     while time.monotonic() < deadline:
@@ -92,6 +96,7 @@ def backend(tmp_path, request):
     options = getattr(request, "param", 600)
     idle_timeout = options.get("idle_timeout", 600) if isinstance(options, dict) else options
     occupy_preferred = isinstance(options, dict) and options.get("occupy_preferred", False)
+    poll = options.get("poll", POLL_S) if isinstance(options, dict) else POLL_S
     home, data = tmp_path / "home", tmp_path / "data"
     home.mkdir()
     listener = socket.socket()
@@ -100,12 +105,15 @@ def backend(tmp_path, request):
     if not occupy_preferred:
         listener.close()
     env = dict(os.environ)
-    for key in ("WG2_BUNDLE", "WG2_DATA_DIR", "WG2_APP_ROOT", "WG2_PORT", "WG2_UPDATE_STAGING_ROOT", "WG2_TEST_RETIRE_EVENT"):
+    for key in ("WG2_BUNDLE", "WG2_DATA_DIR", "WG2_APP_ROOT", "WG2_PORT", "WG2_UPDATE_STAGING_ROOT", "WG2_TEST_RETIRE_EVENT",
+                "WG2_TEST_LIFETIME_POLL_S"):
         env.pop(key, None)
     env.update({
         "HOME": str(home), "WG2_SOLVER_WARMUP": "0", "WG2_SKIP_BEAT_CPU_PROVISION": "1",
         "WG2_WGLINK_REFRESH": "0", "WG2_NO_BROWSER": "1", "WG2_ENABLE_DRYRUN": "0",
     })
+    if poll is not None:
+        env["WG2_TEST_LIFETIME_POLL_S"] = str(poll)
     process = None
     watchdog = None
     expired = threading.Event()
@@ -150,7 +158,8 @@ def test_idle_backend_exits_and_releases_lock_and_port(backend):
         assert probe.connect_ex(("127.0.0.1", port)) != 0
 
 
-@pytest.mark.parametrize("mode", ["retire", "release"])
+@pytest.mark.parametrize(("backend", "mode"), [({}, "retire"), ({"poll": None}, "release")],
+                         indirect=["backend"], ids=["retire", "release-at-the-shipped-interval"])
 def test_request_file_retires_backend(backend, mode):
     process, data, _port, request = backend
     health_pid = request()[1]["pid"]
@@ -176,29 +185,31 @@ def test_websocket_keeps_backend_past_timeout(backend):
     assert process.returncode == 0
 
 
-def test_pid_mismatch_is_deleted_and_backend_stays_alive(backend):
-    process, data, _port, request = backend
-    health_pid = request()[1]["pid"]
-    write_request(data / "locks", pid=health_pid + 1, mode="release", reason="gui-quit")
-    _until(lambda: not (data / "locks" / REQUEST_FILENAME).exists(), time.monotonic() + 10, "request was not removed")
-    assert process.poll() is None
-
-
-def test_second_websocket_after_release_cancels_quit(backend):
+def test_foreign_pid_and_second_websocket_both_keep_the_backend(backend):
+    """One live backend consumes two requests it must not act on, and survives both."""
     from websockets.sync.client import connect
 
     process, data, port, request = backend
     health_pid = request()[1]["pid"]
+    request_file = data / "locks" / REQUEST_FILENAME
+
+    def consumed():
+        _until(lambda: not request_file.exists(), time.monotonic() + 10, "request was not removed")
+
+    write_request(data / "locks", pid=health_pid + 1, mode="release", reason="gui-quit")
+    consumed()
+    assert process.poll() is None
+
     url = f"ws://127.0.0.1:{port}/ws/jobs"
     kwargs = {"origin": f"http://127.0.0.1:{port}", "proxy": None}
     with connect(url, **kwargs):
         write_request(data / "locks", pid=health_pid, mode="release", reason="gui-quit")
         time.sleep(2.5)  # The second client must start beyond the unload margin.
         with connect(url, **kwargs):
-            _until(lambda: not (data / "locks" / REQUEST_FILENAME).exists(), time.monotonic() + 10, "request was not removed")
+            consumed()
             time.sleep(0.5)
             assert process.poll() is None
-    time.sleep(9)  # Three seconds of quiet plus a full five-second poll.
+    time.sleep(3 + 2 * POLL_S + 4)  # Three seconds of quiet, two looks, and time to exit.
     assert process.poll() is None
 
 

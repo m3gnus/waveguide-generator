@@ -792,14 +792,13 @@ describe('source editor interactions', { timeout: LOADED_SUITE_TIMEOUT_MS }, () 
     expect(host.querySelector('[data-row-id="dust-cap"]')!.textContent).toContain('Phase cap');
   });
   it('loads an older nested preset without live plug context and saves the fixed construction', async () => {
-    const { hornAssemblyContext } = await import('../sketch/adapters/sourceContext');
+    const { hfThroatContext } = await import('../sketch/adapters/sourceContext');
     const { materialiseContext, contextData } = await import('../sketch/context');
     const { serializeSourceAuthoring } = await import('../sketch/adapters/sourceAuthoring');
-    const { INITIAL_ASSEMBLY } = await import('./sourceContextTestSupport');
     const state = sourceAdapter.seed(INITIAL_SOURCE);
-    const context = hornAssemblyContext(INITIAL_ASSEMBLY.dimensions, [
+    const context = hfThroatContext(8, [
       { id: 'core', z0_mm: 2, z1_mm: 6, inner0_mm: 0, outer0_mm: 2, inner1_mm: 0, outer1_mm: 3 },
-    ], undefined, 8);
+    ]);
     const picked = materialiseContext(state.sketch, context, 'plug/core/inlet');
     state.sketch = picked.sketch;
     const item = { id: 'nested', revision: 'r1', name: 'Nested', document: INITIAL_SOURCE, authoring: serializeSourceAuthoring(state) };

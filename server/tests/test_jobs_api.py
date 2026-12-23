@@ -709,15 +709,15 @@ def test_discarded_mesh_regenerates_on_the_domain_the_job_solved(
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('sizes,depth,contract,stored,status', [
-    ([20,24,28,32],90,None,False,410),
-    ([20,20],90,None,False,200),
-    ([-1,0],90,None,False,200),
-    ([20,24],0,None,False,200),
-    ([20,24],90,'per-quadrant-v1',False,200),
-    ([20,24],90,None,True,200),
+@pytest.mark.parametrize('sizes,depth,contract,stored,status,panel', [
+    *((sizes, 90, None, False, status, panel)
+      for sizes, status in (([20,24,28,32], 410), ([20,20], 200), ([-1,0], 200))
+      for panel in ('front_resolution', 'back_resolution')),
+    # These never look at either panel's sizes.
+    ([20,24],0,None,False,200,'front_resolution'),
+    ([20,24],90,'per-quadrant-v1',False,200,'front_resolution'),
+    ([20,24],90,None,True,200,'front_resolution'),
 ])
-@pytest.mark.parametrize('panel', ['front_resolution', 'back_resolution'])
 def test_mesh_regeneration_guards_legacy_quadrant_resolution_semantics(
     tmp_path, monkeypatch, sizes, depth, contract, stored, status, panel,
 ) -> None:
@@ -781,6 +781,36 @@ def test_discarded_mesh_without_stored_design_remains_gone(
         assert "no design was stored" in json.loads(raw)["detail"]
         assert "x-wg2-mesh-regenerated" not in headers
         assert store.get_mesh_artifact("no-design") is None
+        await app.state.jobs_runtime.shutdown()
+
+    asyncio.run(scenario())
+
+
+def test_a_discarded_imported_mesh_is_never_rebuilt_from_its_stored_design(tmp_path: Path, monkeypatch) -> None:
+    """An imported run can keep a design that reopens; it is not what was solved."""
+
+    from server.jobs.design_availability import resolve_job_design
+    from server.mesh import builder
+
+    async def build(*_args, **_kwargs):
+        pytest.fail("a design is not the mesh of an imported run")
+
+    monkeypatch.setattr(builder, "build_solver_mesh", build)
+
+    async def scenario() -> None:
+        app = create_app(data_dir=tmp_path)
+        store = app.state.jobs_runtime.store
+        store.initialize()
+        job = _complete_job("imported-run")
+        assert resolve_job_design(job["script_snapshot"]).reopenable
+        job["config_json"] = {"geometry": {"type": "imported", "ingest_id": "wgi_gone"}}
+        store.create_job(job)
+
+        status, raw, headers = await _request_with_headers(app, "GET", "/api/mesh-artifact/imported-run")
+        assert status == 410
+        assert "solved from imported geometry" in json.loads(raw)["detail"]
+        assert "x-wg2-mesh-regenerated" not in headers
+        assert store.get_mesh_artifact("imported-run") is None
         await app.state.jobs_runtime.shutdown()
 
     asyncio.run(scenario())
@@ -851,22 +881,25 @@ def test_metadata_patch_maps_malformed_stored_merge_shape_to_422(tmp_path: Path)
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('solve_path', ['interior-fem', 'coupled-fem-bem'])
-def test_completed_fem_job_status_and_list_preserve_solve_path(tmp_path, solve_path):
+def test_completed_fem_job_status_and_list_preserve_solve_path(tmp_path):
+    paths = {'first-fem': 'interior-fem', 'second-fem': 'coupled-fem-bem'}
+
     async def scenario():
         app = create_app(data_dir=tmp_path)
         runtime = app.state.jobs_runtime
         runtime.store.initialize()
-        row = _complete_job('completed-fem')
-        row['task_metadata']['solve_path'] = solve_path
-        runtime.store.create_job(row)
+        for job_id, solve_path in paths.items():
+            row = _complete_job(job_id)
+            row['task_metadata']['solve_path'] = solve_path
+            runtime.store.create_job(row)
         try:
-            status, raw = await _request(app, 'GET', '/api/status/completed-fem')
-            assert status == 200
-            assert json.loads(raw)['solve_path'] == solve_path
+            for job_id, solve_path in paths.items():
+                status, raw = await _request(app, 'GET', f'/api/status/{job_id}')
+                assert status == 200
+                assert json.loads(raw)['solve_path'] == solve_path
             status, raw = await _request(app, 'GET', '/api/jobs')
             assert status == 200
-            assert json.loads(raw)['items'][0]['solve_path'] == solve_path
+            assert {item['id']: item['solve_path'] for item in json.loads(raw)['items']} == paths
         finally:
             await runtime.shutdown()
     asyncio.run(scenario())

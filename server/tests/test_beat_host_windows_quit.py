@@ -529,15 +529,6 @@ def test_the_installers_retire_request_ends_idle_hosts_but_not_one_in_use(
         _signal_retire(retire_event, reset=True)
 
 
-def test_the_record_is_documented() -> None:
-    doc = (_ROOT / "docs" / "reference" / "SHUTDOWN-AND-RECOVERY.md").read_text(encoding="utf-8")
-
-    assert "persistent host" in doc
-    assert "CREATE_BREAKAWAY_FROM_JOB" in doc
-    assert "BREAKAWAY_OK" in doc
-    assert "job_breakaway" in doc
-
-
 # A real interpreter stands in for the native stub, with the same child
 # membership and handle-inheritance rules. Neither process uses a venv shim.
 _STUB_EMULATOR = """

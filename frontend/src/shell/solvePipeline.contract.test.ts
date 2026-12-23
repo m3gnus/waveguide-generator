@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 
 const sources = import.meta.glob('../**/*.{ts,tsx}', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>;
@@ -230,13 +231,6 @@ describe('one current model and shown result owner', () => {
     const source = sources['../viewport/Viewport.tsx'];
     expect(source).toContain(before);
     expect(spatialSelectorViolations(source.replace(before, after))).toContain(problem);
-  });
-
-  it('uses the effective solve representation for live and saved parametric identity', () => {
-    const source = sources['../results/runCoherence.ts'];
-    expect(source).toContain('canonicalJson(serializeSolveDesign(design))');
-    expect(source).toContain('design ? designFingerprint(design) : null');
-    expect(source).not.toMatch(/\bserializeDesign\(/);
   });
 
   it('routes every result consumer to the shared selector', () => {

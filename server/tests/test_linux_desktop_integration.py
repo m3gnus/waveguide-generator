@@ -193,15 +193,12 @@ def test_every_runtime_pin_is_repeated_in_the_lock_at_the_same_version() -> None
         assert lock[distribution] == (version, marker), distribution
 
 
-def test_the_tarball_instructions_no_longer_deny_the_native_window() -> None:
-    """The bundle's own README presented the browser as the settled answer.
+def test_the_tarball_instructions_name_the_window_its_fallback_and_the_headless_command() -> None:
+    """The bundle's own README once presented the browser as the settled answer."""
 
-    "That is the documented behaviour, not a failure" read as a decision
-    rather than the deferral it was, and it is now simply untrue.
-    """
+    instructions = " ".join(BundleBuilder(ROOT, system=lambda: "Linux").linux_readme().split())
 
-    builder = BundleBuilder(ROOT, system=lambda: "Linux")
-    instructions = builder.linux_readme()
-
-    assert "rather than the single native" not in instructions
-    assert "--no-gui" in instructions, "the headless answer has to be somewhere"
+    assert "You get the same single native window macOS and Windows have." in instructions
+    assert "Qt libraries installed beside the application" in instructions
+    assert "opens the status window and your browser instead" in instructions
+    assert "with no display at all, use: waveguide-generator --no-gui" in instructions

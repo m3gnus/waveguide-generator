@@ -186,21 +186,38 @@ def _name_bytes_without_role(manifest: dict) -> int:
 
 
 @pytest.mark.parametrize(
-    ("tag", "source_id", "instance_id", "role"),
+    ("tag", "source_id", "instance_id", "role", "name", "parsed_role"),
     [
-        (101, "source-hf", None, "HF"),
-        (9999, "s" * 25, "3f2c9a4e-8b1d-4c6f-9e2a-7d5b1c0e8f43", "PASSIVE_CARDIOID"),
-        (102, "\u00e9t\u00e9", "wgo_01J4Y2WZQK8Z3TFD3E7V9XKQ4M", "PORT_EXIT"),
+        (
+            101, "source-hf", None, "HF",
+            "wg-import-v1|tag=101|source_id=source-hf|instance_id=null|role=HF",
+            "HF",
+        ),
+        (
+            9999, "s" * 25, "3f2c9a4e-8b1d-4c6f-9e2a-7d5b1c0e8f43", "PASSIVE_CARDIOID",
+            "wg-import-v1|tag=9999|source_id=sssssssssssssssssssssssss"
+            "|instance_id=3f2c9a4e-8b1d-4c6f-9e2a-7d5b1c0e8f43|role=PASSIVE_CARDIOID",
+            "PASSIVE_CARDIOID",
+        ),
+        (
+            102, "\u00e9t\u00e9", "wgo_01J4Y2WZQK8Z3TFD3E7V9XKQ4M", "PORT_EXIT",
+            "wg-import-v1|tag=102|source_id=\u00e9t\u00e9"
+            "|instance_id=wgo_01J4Y2WZQK8Z3TFD3E7V9XKQ4M|role=PORT_EXIT",
+            "PASSIVE_CARDIOID",  # the legacy spelling reads back as today's role
+        ),
     ],
 )
 def test_the_reader_formats_physical_names_exactly_as_the_mesher_does(
-    tag: int, source_id: str, instance_id: str | None, role: str
+    tag: int, source_id: str, instance_id: str | None, role: str, name: str, parsed_role: str
 ) -> None:
-    from server.mesh.imported import _physical_name
+    from server.mesh.imported import _physical_name, parse_source_physical_name
 
-    assert source_physical_name(tag, source_id, instance_id, role) == _physical_name(
-        tag, source_id, instance_id, role
-    )
+    assert source_physical_name(tag, source_id, instance_id, role) == name
+    assert _physical_name(tag, source_id, instance_id, role) == name
+    assert len(name.encode("utf-8")) <= 128
+    assert parse_source_physical_name(name) == {
+        "tag": tag, "source_id": source_id, "instance_id": instance_id, "role": parsed_role,
+    }
 
 
 def test_source_identity_v1_accepts_a_role_that_exactly_fills_the_physical_name() -> None:
@@ -697,20 +714,6 @@ def test_an_empty_signature_hash_is_refused_like_a_missing_one(tmp_path: Path) -
     blank["assembly"]["signature_hash"] = ""
     with pytest.raises(WgReturnError, match=r"\$\.assembly\.signature_hash: must be a non-empty string"):
         read_wgreturn(write_bundle(tmp_path / "blank", blank))
-
-
-def test_the_degradation_reaches_ingestion_findings_not_just_the_bundle() -> None:
-    """Recording a degradation nobody reads is still a silent degradation.
-
-    The bundle carries it, but the ingestion record is what a user sees, so
-    surfacing it as a finding is the part that actually closes the gap.
-    """
-
-    from server.cadlink.intake import ingest
-
-    source = Path(ingest.__file__).read_text(encoding="utf-8")
-    assert "stale-detection-unavailable" in source
-    assert "degradations" in source
 
 
 def test_a_captured_cad_document_is_a_valid_bundle_member(tmp_path: Path) -> None:

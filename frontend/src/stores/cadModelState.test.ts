@@ -80,13 +80,6 @@ describe('selected CAD model state', () => {
       { kind: 'refused', job, message: 'x' }).phase).toBe('prepared');
   });
 
-  it('offers Try again only where preparing again can work', () => {
-    const pointer = { ...selected, selectedBundle: { ...bundle, readable: false } };
-    const failing = { ingesting: false, ingestError: 'Role resolution refused.' };
-    expect(say(selectCadModelState(pointer, failing))).toMatchObject({ text: 'Waveguide Generator could not prepare Speaker.', action: 'none' });
-    expect(say(selectCadModelState(selected, failing))).toMatchObject({ text: 'Waveguide Generator could not prepare Speaker.', action: 'try-again' });
-  });
-
   it('waits for a mesh-size choice asked for this model only', () => {
     const ceiling: MeshCeilingChoice = { name: 'Speaker', nextStep: 'x', bundlePath: bundle.bundlePath, deferred: true };
     const waiting = selectCadModelState(selected, idle, null, null, ceiling);

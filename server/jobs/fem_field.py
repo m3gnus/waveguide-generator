@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 from pathlib import Path
 import zipfile
+import zlib
 
 import numpy as np
 
@@ -14,6 +15,21 @@ class FemFieldCorrupt(ValueError):
 
 class FemFieldInvalidSelection(ValueError):
     """A requested frequency or channel is not retained."""
+
+
+#: What reading a damaged ``.npz`` raises. ``zlib.error`` is no ``ValueError``.
+DAMAGED_SIDECAR = (KeyError, IndexError, TypeError, ValueError, EOFError, zipfile.BadZipFile, zlib.error)
+
+
+def retained_frequency_index(frequencies: np.ndarray, frequency: float) -> int | None:
+    """The stored frequency nearest to the one asked for, ``None`` if none matches.
+
+    Stored frequencies may lie closer together than the match tolerance, so the
+    first match is not always the one the user selected.
+    """
+
+    index = int(np.argmin(np.abs(frequencies - frequency)))
+    return index if np.isclose(frequencies[index], frequency, rtol=1e-9, atol=0) else None
 
 
 def _encode(array: np.ndarray, dtype: str) -> str:
@@ -98,10 +114,9 @@ def load_fem_field_payload(path: Path, frequency: float | None,
             if frequency is None:
                 frequency_index = 0
             else:
-                matches = np.flatnonzero(np.isclose(frequencies, frequency, rtol=1e-9, atol=0))
-                if not len(matches):
+                frequency_index = retained_frequency_index(frequencies, frequency)
+                if frequency_index is None:
                     raise FemFieldInvalidSelection("Frequency is not retained in this FEM field")
-                frequency_index = int(matches[0])
             selected_channel = channels[0] if channel is None else channel
             if selected_channel not in channels:
                 raise FemFieldInvalidSelection("Channel is not retained in this FEM field")
@@ -189,5 +204,5 @@ def load_fem_field_payload(path: Path, frequency: float | None,
             }
     except (FemFieldCorrupt, FemFieldInvalidSelection):
         raise
-    except (KeyError, IndexError, TypeError, ValueError, zipfile.BadZipFile, EOFError) as exc:
+    except DAMAGED_SIDECAR as exc:
         raise FemFieldCorrupt("FEM field sidecar is corrupt") from exc

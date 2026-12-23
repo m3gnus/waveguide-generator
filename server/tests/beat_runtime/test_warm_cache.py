@@ -5,14 +5,12 @@
 
 import os
 from contextlib import contextmanager
-from time import perf_counter
-from statistics import median
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from server.solver.beat_runtime import assets, identity, manager, paths, readiness, state, warm_cache
+from server.solver.beat_runtime import identity, manager, paths, readiness, state, warm_cache
 from server.solver.beat_runtime.client import HostError
 from server.solver.beat_runtime.session import SolveSession
 from server.tests.beat_runtime.test_readiness import proved_cpu  # noqa: F401
@@ -202,18 +200,6 @@ def test_source_walk_observes_nested_membership(tmp_path, change):
     else:
         (nested / "empty").mkdir()
     assert warm_cache.source_signature(tmp_path) != before
-
-
-def test_source_walk_timing(capsys):
-    roots = (assets.engine_assets("cpu").root, Path(warm_cache.__file__).parent)
-    samples = []
-    for _ in range(20):
-        start = perf_counter()
-        signatures = [warm_cache.source_signature(root) for root in roots]
-        samples.append((perf_counter() - start) * 1000)
-    # Informational only: scheduling and cold filesystem caches vary by machine.
-    with capsys.disabled():
-        print(f"source stat walk: median={median(samples):.3f} ms entries={sum(map(len, signatures))}")
 
 
 @pytest.mark.parametrize("bad_config", ["linked", "conflict", "corrupt"])

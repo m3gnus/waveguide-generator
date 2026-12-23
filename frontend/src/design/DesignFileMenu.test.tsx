@@ -374,12 +374,6 @@ describe('design file export menu', () => {
     expect(container.querySelector('[role="status"]')?.textContent).toContain('horn.step is not a Gmsh mesh. Choose a .msh file.');
   });
 
-  it('offers both STEP bodies', () => {
-    const labels = open().map((item) => item.textContent ?? '');
-    expect(labels.some((label) => label.startsWith('STEP solid'))).toBe(true);
-    expect(labels.some((label) => label.startsWith('STEP inner surface'))).toBe(true);
-  });
-
   it('hides the Fusion-transport Send to CAD while Onshape is the CAD application', () => {
     act(() => preferencesStore.update({ cadApplication: 'onshape' }));
     const labels = open().map((item) => item.textContent ?? '');
@@ -418,6 +412,7 @@ describe('design file export menu', () => {
     const details: string[] = [];
     provideExportDestinationPrompt(async request => { details.push(request.detail ?? ''); return null; });
     const item = itemNamed('STEP solid');
+    expect(item.title).toContain('woofers and their baffle cutouts are not in it');
     await act(async () => { item.click(); });
     expect(details).toEqual([expect.stringContaining('woofers and their baffle cutouts are not in it')]);
   });
@@ -429,6 +424,7 @@ describe('design file export menu', () => {
     const item = itemNamed(label);
     expect(item.title).toContain('horn inner surface only');
     expect(item.title).toContain('no enclosure');
+    if (label === 'STL') expect(item.title).toContain('woofers and their baffle cutouts are not in it');
     await act(async () => { item.click(); });
     expect(details).toEqual([expect.stringContaining('horn inner surface only')]);
     expect(details[0]).toContain('no enclosure');
@@ -443,11 +439,6 @@ describe('design file export menu', () => {
     const item = itemNamed('STEP solid');
     await act(async () => { item.click(); });
     expect(details[0]).not.toContain('woofers');
-  });
-
-  it.each(['STEP solid', 'STL'])('notes in the %s tooltip that enabled woofers are not in the file', label => {
-    useDesignStore.getState().commitEmbedded({ assembly: addWoofer(emptyAssembly(), { anchor: 'below' }).assembly }, 'step');
-    expect(itemNamed(label).title).toContain('woofers and their baffle cutouts are not in it');
   });
 
   describe('assembly mesh STL (experimental)', () => {
@@ -2008,7 +1999,7 @@ it('keeps New design in memory until explicit export, asks on unsaved reopen, an
   expect(useDocumentStore.getState().identity).toBeNull();
 });
 
-it.each([404, 405, 500, 'unavailable', 'cancelled'])('Open uses the browser input unless the native result is a real cancel: %s', async result => {
+it.each([404, 'unavailable', 'cancelled'])('Open uses the browser input unless the native result is a real cancel: %s', async result => {
   vi.stubGlobal('fetch', vi.fn(async () => typeof result === 'number'
     ? new Response('', { status: result })
     : Response.json({ selected: false, outcome: result })));

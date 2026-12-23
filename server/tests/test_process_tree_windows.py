@@ -410,6 +410,12 @@ def test_the_job_object_takes_the_tree_when_the_parent_is_force_killed(tmp_path)
             f"({control['at_2s']} -> {control['at_5s']}); this host tears down "
             "process trees on its own, so containment cannot be attributed"
         )
+    # Stranded workers are what the job object is for: ``os._exit`` in the
+    # watchdog runs no multiprocessing cleanup. This also shows that the
+    # liveness probe used below can answer yes.
+    assert control["workers_alive"], (
+        "expected stranded workers without containment, found none"
+    )
 
     assert _all_frozen(contained["at_2s"], contained["at_5s"]), (
         "workers kept running after the parent was force-killed: "
@@ -418,25 +424,4 @@ def test_the_job_object_takes_the_tree_when_the_parent_is_force_killed(tmp_path)
     )
     assert not contained["workers_alive"], (
         f"{len(contained['workers_alive'])} worker(s) outlived the job object"
-    )
-
-
-def test_without_the_job_object_the_workers_are_stranded(tmp_path):
-    """The hole the job object closes, stated as behaviour.
-
-    ``os._exit`` in the watchdog runs no multiprocessing cleanup, so the child
-    never stops its own workers -- the same mechanism that stranded them on
-    macOS. Windows differs only in having a backstop, so this documents what the
-    backstop is for and fails loudly if the strand ever stops reproducing.
-    """
-
-    control = _run_arm(tmp_path, use_job=False)
-
-    if not _any_climbed(control["at_2s"], control["at_5s"]):
-        pytest.skip(
-            "this host tears down process trees on its own; the strand cannot "
-            "be observed here"
-        )
-    assert control["workers_alive"], (
-        "expected stranded workers without containment, found none"
     )

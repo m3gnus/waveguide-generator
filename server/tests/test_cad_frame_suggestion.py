@@ -162,6 +162,53 @@ def test_concurrent_surveys_of_one_snapshot_survey_it_once(tmp_path: Path, monke
     store.close()
 
 
+def test_a_stalled_survey_never_blocks_the_card(tmp_path: Path, monkeypatch) -> None:
+    """After the wait budget the card surveys the mesh itself, while the first still runs."""
+
+    from server.cadlink.intake import readings
+
+    store = CadLinkStore(tmp_path / "cadlink.db")
+    record = _record(tmp_path, "+x")
+    original = frame_infer.infer_record_frame
+    surveyed: list[str] = []
+    started, release = threading.Event(), threading.Event()
+
+    def infer_record_frame(*args: Any, **kwargs: Any) -> Any:
+        surveyed.append(threading.current_thread().name)
+        if threading.current_thread().name == "background":
+            started.set()
+            assert release.wait(60)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(frame_infer, "infer_record_frame", infer_record_frame)
+    monkeypatch.setattr(readings, "_SURVEY_WAIT_SECONDS", 0.05)
+    results: dict[str, Any] = {}
+
+    def command() -> None:
+        results[threading.current_thread().name] = ensure_frame_suggestion(store, record)
+
+    background = threading.Thread(target=command, name="background")
+    card = threading.Thread(target=command, name="card")
+    background.start()
+    try:
+        assert started.wait(10)
+        card.start()
+        card.join(30)
+        answered_while_stalled = not card.is_alive() and background.is_alive()
+    finally:
+        release.set()
+        background.join(60)
+    card.join(60)
+    assert answered_while_stalled
+    assert not background.is_alive()
+    assert surveyed == ["background", "card"]
+    for result in (results["card"], results["background"]):
+        assert (result["status"], result["axis"]) == ("automatic", "+x")
+    assert store.get_frame_confirmation("lineage:wgl_project") is None
+    assert readings._SURVEYS == {}
+    store.close()
+
+
 def test_a_survey_that_could_not_run_is_tried_again_by_the_next_command(tmp_path: Path, monkeypatch) -> None:
     store = CadLinkStore(tmp_path / "cadlink.db")
     record = _record(tmp_path, "+x")
@@ -183,16 +230,6 @@ def test_an_unsurveyable_record_preselects_wgs_fallback_and_never_asks(tmp_path:
     # The documented ranking's first choice (as modelled), shown as a fallback.
     assert preview["preselected"] == {"axis": "+z", "source": "fallback"}
     assert preview["confirmed"] is None and preview["differs"] is None
-
-
-def test_an_automatic_suggestion_is_preselected_but_not_confirmed(tmp_path: Path) -> None:
-    store = CadLinkStore(tmp_path / "cadlink.db")
-    record = _record(tmp_path, "-y")
-    preview = frame_preview(store, record)
-    assert preview["preselected"] == {"axis": "-y", "source": "suggested"}
-    assert preview["confirmed"] is None
-    assert store.get_frame_confirmation("lineage:wgl_project") is None
-    assert "Radiates along -y" in preview["suggestion"]["reason"]
 
 
 def test_a_matching_confirmed_frame_wins_and_a_disagreement_is_only_a_notice(tmp_path: Path) -> None:
@@ -236,6 +273,7 @@ def test_a_declared_half_facing_along_its_plane_is_suggested(tmp_path: Path) -> 
     assert suggestion["status"] == "automatic"
     assert suggestion["axis"] == "-y"
     assert suggestion["supportedAxes"] == ["+z", "-z", "+y", "-y"]
+    assert preview["preselected"] == {"axis": "-y", "source": "suggested"}
 
 
 def test_a_declared_half_facing_across_its_plane_is_never_solved_along_another_axis(tmp_path: Path) -> None:
@@ -270,6 +308,10 @@ def test_the_route_returns_the_suggestion_and_what_is_preselected(tmp_path: Path
     assert body["suggestion"]["algorithm"] == frame_infer.ALGORITHM_VERSION
     assert body["preselected"] == {"axis": "+y", "source": "suggested"}
     assert [item["axis"] for item in body["axes"]] == list(AXES)
+    # Preselected is not confirmed: only the PUT below records a choice.
+    assert body["confirmed"] is None
+    assert store.get_frame_confirmation("lineage:wgl_project") is None
+    assert "Radiates along +y" in body["suggestion"]["reason"]
     put = client.put("/api/cadlink/solver-frame", {"ingestId": record["ingest_id"], "axis": "+y"})
     assert put.status_code == 200, put.text
     assert put.json()["preselected"] == {"axis": "+y", "source": "confirmed"}

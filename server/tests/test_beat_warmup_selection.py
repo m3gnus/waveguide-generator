@@ -45,13 +45,22 @@ def test_legacy_engine_prewarm_uses_selected_readiness(monkeypatch):
     assert warmed == ["cpu"]
 
 
-def test_unavailable_legacy_prewarm_respects_official_readiness(monkeypatch):
+def test_unavailable_legacy_prewarm_respects_official_readiness(monkeypatch, caplog):
     monkeypatch.setenv("WG2_BEAT_PROVIDER", "official")
     monkeypatch.delenv("WG2_SOLVER_WARMUP", raising=False)
-    monkeypatch.setattr(official_beat, "production_statuses", lambda: {
-        backend: {"available": False, "reason": "not proved"} for backend in beat.BEAT_BACKENDS})
-    monkeypatch.setattr(beat, "beat_status", lambda: {"available": False, "backend": None})
+    probes = []
+
+    def statuses():
+        probes.append("official")
+        return {backend: {"available": False, "reason": f"{backend} has no proof yet"}
+                for backend in beat.BEAT_BACKENDS}
+
+    monkeypatch.setattr(official_beat, "production_statuses", statuses)
+    monkeypatch.setattr(beat, "beat_status", lambda: pytest.fail("legacy prewarm probed retired engine"))
     warmed = []
     monkeypatch.setattr(warmup, "_warm_beat", warmed.append)
-    assert warmup.prewarm_beat_worker_for_engine("beat") is (not True)
-    assert warmed == ([])
+    with caplog.at_level("INFO", logger=warmup.log.name):
+        assert warmup.prewarm_beat_worker_for_engine("beat") is False
+    assert probes == ["official"]
+    assert "BEAT worker prewarm skipped" in caplog.text and "cpu has no proof yet" in caplog.text
+    assert warmed == []

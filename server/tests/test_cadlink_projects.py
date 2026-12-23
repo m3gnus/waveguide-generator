@@ -18,6 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from server.app import create_app
 from server.cadlink.store import CadLinkStore
@@ -29,6 +30,7 @@ from server.cadlink.api import (
 )
 from server.workspace.archive import archive_cad_document
 from server.tests.cad_document_fixtures import identify_document
+from server.tests._symlinks import requires_symlinks
 
 
 @pytest.fixture(autouse=True)
@@ -239,26 +241,14 @@ def test_run_and_project_modes_both_pin_the_shared_version(tmp_path: Path) -> No
     assert (runs / "Tritonia" / "cad" / "Tritonia_260820-0900_aaa.pinned.cad.json").is_file()
 
 
-def test_a_run_subdirectory_that_escapes_the_archive_is_refused(tmp_path: Path) -> None:
-    app, runs = app_with_runs(tmp_path)
-    project(app)
-    capture(app, runs, tmp_path, "Tritonia", "aaa", at="2026-08-20T09:00:00Z")
-    app.state.cad_workspace.set_capture_mode("run")
+def test_a_client_cannot_name_the_archive_folder() -> None:
+    """The run owns where it is archived; only its id is accepted."""
 
-    with pytest.raises(ValueError):
-        asyncio.run(
-            archive_run_document(
-                ArchiveRunDocumentRequest(
-                    jobId="run-14",
-                    subdirectory="Tritonia/../../escape",
-                    runStem="14_Tritonia",
-                    archiveStem="Tritonia",
-                    returnStateHash="sha256:aaa",
-                ),
-                SimpleNamespace(app=app),
-            )
-        )
-    assert not (tmp_path / "escape").exists()
+    with pytest.raises(ValidationError) as refused:
+        ArchiveRunDocumentRequest.model_validate({"jobId": "run-14", "subdirectory": "Tritonia/14"})
+    assert [(error["type"], error["loc"]) for error in refused.value.errors()] == [
+        ("extra_forbidden", ("subdirectory",))
+    ]
 
 
 def test_the_capture_and_the_run_agree_on_one_folder_after_a_rename(
@@ -569,7 +559,10 @@ def test_pruned_model_is_listed_and_downloaded_from_its_run_copy(tmp_path: Path)
     assert document.read_bytes() == b"model-aaa"
 
 
-@pytest.mark.parametrize("damage", ["wrong-hash", "no-sidecar", "bad-sidecar", "linked-file", "linked-sidecar", "linked-folder"])
+@pytest.mark.parametrize("damage", [
+    "wrong-hash", "no-sidecar", "bad-sidecar",
+    *(pytest.param(link, marks=requires_symlinks) for link in ("linked-file", "linked-sidecar", "linked-folder")),
+])
 def test_run_lookup_refuses_unverified_or_linked_files(tmp_path: Path, damage: str) -> None:
     app, lineage, document = older_run_document(tmp_path)
     sidecar = document.with_suffix(".cad.json")
@@ -663,6 +656,7 @@ def test_open_refuses_other_archived_file_types(tmp_path: Path, monkeypatch) -> 
     assert refused.value.status_code == 422
 
 
+@requires_symlinks
 @pytest.mark.parametrize("operation", ["list", "download", "open"])
 def test_project_root_cannot_link_to_another_project(tmp_path: Path, operation: str) -> None:
     from server.cadlink import api
@@ -684,8 +678,7 @@ def test_project_root_cannot_link_to_another_project(tmp_path: Path, operation: 
 
 
 @pytest.mark.parametrize("damage", ["replacement", "other-lineage", "missing-ingest", "manifest-changed", "no-checksum"])
-@pytest.mark.parametrize("operation", ["download", "open"])
-def test_run_fallback_requires_trusted_document_evidence(tmp_path: Path, monkeypatch, damage: str, operation: str) -> None:
+def test_run_fallback_requires_trusted_document_evidence(tmp_path: Path, monkeypatch, damage: str) -> None:
     from server.cadlink import api
     from server.cadlink.intake.ingest import retained_snapshot_path
 
@@ -726,13 +719,13 @@ def test_run_fallback_requires_trusted_document_evidence(tmp_path: Path, monkeyp
         payload["ingestId"] = new_row["ingest_id"]
         sidecar.write_text(json.dumps(payload))
     monkeypatch.setattr(api, "open_cad_document", lambda _path: pytest.fail("Unverified document opened"))
-    with pytest.raises(HTTPException) as refused:
-        handler = api.download_project_document if operation == "download" else api.open_project_document
-        asyncio.run(handler(lineage, "sha256:aaa", SimpleNamespace(app=app)))
-    assert refused.value.status_code == 404
+    for handler in (api.download_project_document, api.open_project_document):
+        with pytest.raises(HTTPException) as refused:
+            asyncio.run(handler(lineage, "sha256:aaa", SimpleNamespace(app=app)))
+        assert refused.value.status_code == 404, handler.__name__
 
 
-@pytest.mark.parametrize("operation", ["list", "download", "open"])
+@pytest.mark.parametrize("operation", ["list", "download-and-open"])
 @pytest.mark.parametrize("component", ["project", "intermediate", "run", "cad"])
 def test_reparse_directories_cannot_alias_another_archive(tmp_path: Path, monkeypatch, operation: str, component: str) -> None:
     from server.cadlink import api
@@ -763,13 +756,18 @@ def test_reparse_directories_cannot_alias_another_archive(tmp_path: Path, monkey
         assert not any(item["returnStateHash"] == blocked and item["filename"] for item in listing["items"])
         return
     digest = "sha256:bbb" if component == "cad" else "sha256:aaa"
-    with pytest.raises(HTTPException) as refused:
-        if operation == "list":
-            asyncio.run(api.list_project_documents(lineage, request))
-        else:
-            handler = api.download_project_document if operation == "download" else api.open_project_document
-            asyncio.run(handler(lineage, digest, request))
-    assert refused.value.status_code == (422 if component == "project" else 404)
+    calls = (
+        {"list": lambda: api.list_project_documents(lineage, request)}
+        if operation == "list"
+        else {
+            "download": lambda: api.download_project_document(lineage, digest, request),
+            "open": lambda: api.open_project_document(lineage, digest, request),
+        }
+    )
+    for name, call in calls.items():
+        with pytest.raises(HTTPException) as refused:
+            asyncio.run(call())
+        assert refused.value.status_code == (422 if component == "project" else 404), name
 
 
 @pytest.mark.parametrize("legacy_folder", ["cad-import", "Older_v10"])
@@ -876,15 +874,9 @@ def test_every_cad_candidate_requires_the_retained_checksum(tmp_path, monkeypatc
         assert refused.value.status_code == 404
 
 
-@pytest.mark.parametrize("operation", ["list", "download", "open"])
-def test_recorded_root_finds_pinned_cad_file_after_runs_override(tmp_path, monkeypatch, operation):
-    from server.cadlink import api
+def archived_run_under_a_previous_root(app, runs: Path, lineage: str, tmp_path: Path) -> Path:
+    """Record a run in ``runs``, then choose another, empty Runs folder."""
 
-    app, runs = app_with_runs(tmp_path)
-    _design, lineage = project(app)
-    capture(app, runs, tmp_path, "Tritonia", "aaa", at="2026-08-20T09:00:00Z")
-    document = runs / "Tritonia" / "cad" / "Tritonia_260820-0900_aaa.f3d"
-    document.with_suffix(".json").rename(document.with_suffix(".cad.json"))
     old_run = runs / "Tritonia" / "14_Tritonia"
     old_run.mkdir()
     jobs = app.state.jobs_runtime.store
@@ -898,6 +890,20 @@ def test_recorded_root_finds_pinned_cad_file_after_runs_override(tmp_path, monke
     override = tmp_path / "override-runs"
     override.mkdir()
     app.state.workspace.select(override)
+    return override
+
+
+@pytest.mark.parametrize("operation", ["list", "download", "open"])
+def test_recorded_root_finds_pinned_cad_file_after_runs_override(tmp_path, monkeypatch, operation):
+    """The pin an earlier WG wrote: only the sidecar is renamed."""
+    from server.cadlink import api
+
+    app, runs = app_with_runs(tmp_path)
+    _design, lineage = project(app)
+    capture(app, runs, tmp_path, "Tritonia", "aaa", at="2026-08-20T09:00:00Z")
+    document = runs / "Tritonia" / "cad" / "Tritonia_260820-0900_aaa.f3d"
+    document.with_suffix(".json").rename(document.with_suffix(".cad.json"))
+    override = archived_run_under_a_previous_root(app, runs, lineage, tmp_path)
     request = SimpleNamespace(app=app)
     opened = []
     monkeypatch.delenv("WG2_CAD_LAUNCH", raising=False)
@@ -913,6 +919,42 @@ def test_recorded_root_finds_pinned_cad_file_after_runs_override(tmp_path, monke
         assert len(opened) == 1 and opened[0] != document
         assert opened[0].read_bytes() == document.read_bytes()
     assert list(override.iterdir()) == []
+
+
+def test_a_pinned_model_under_a_previous_runs_folder_is_served_only_while_unchanged(tmp_path, monkeypatch):
+    from server.cadlink import api
+    from server.workspace.archive import pin_cad_document
+
+    app, runs = app_with_runs(tmp_path)
+    _design, lineage = project(app)
+    capture(app, runs, tmp_path, "Tritonia", "aaa", at="2026-08-20T09:00:00Z")
+    request = SimpleNamespace(app=app)
+    pinned = runs / "Tritonia" / pin_cad_document(
+        runs, "Tritonia", "sha256:aaa",
+        verify_document=lambda path: api._verified_run_document(request, lineage, "sha256:aaa", path),
+    )
+    assert pinned.name == "Tritonia_260820-0900_aaa.pinned.f3d"
+    archived_run_under_a_previous_root(app, runs, lineage, tmp_path)
+    opened = []
+    monkeypatch.delenv("WG2_CAD_LAUNCH", raising=False)
+    monkeypatch.setattr(api, "open_cad_document", opened.append)
+
+    def listed():
+        return asyncio.run(api.list_project_documents(lineage, request))["items"][0]["filename"]
+
+    assert listed() == pinned.name
+    response = asyncio.run(api.download_project_document(lineage, "sha256:aaa", request))
+    assert response_bytes(response) == b"model-aaa"
+    assert asyncio.run(api.open_project_document(lineage, "sha256:aaa", request))["status"] == "opened"
+    assert [path.read_bytes() for path in opened] == [b"model-aaa"]
+
+    pinned.write_bytes(b"forged-aa")  # the same size
+    assert listed() is None
+    for handler in (api.download_project_document, api.open_project_document):
+        with pytest.raises(HTTPException) as refused:
+            asyncio.run(handler(lineage, "sha256:aaa", request))
+        assert refused.value.status_code == 404, handler.__name__
+    assert len(opened) == 1
 
 
 @pytest.mark.parametrize("operation", ["download", "open"])
@@ -1076,6 +1118,7 @@ def test_in_place_change_during_copy_is_refused(tmp_path, monkeypatch):
     assert not list(tmp_path.glob("wg2-fusion-document-*"))
 
 
+@requires_symlinks
 @pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="The platform has no no-follow open flag")
 def test_link_swapped_in_at_open_is_refused(tmp_path, monkeypatch):
     from server.cadlink import api

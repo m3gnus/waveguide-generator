@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+// @vitest-environment node
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { JobItem } from '../api/jobsSocket';
 import { archiveFolderForJob, exportSubdirectoryForJob } from './exportNaming';
 import { runOrigin } from './runIdentity';
@@ -18,6 +19,8 @@ function jobItem(overrides: Partial<JobItem> = {}): JobItem {
     log_tail: [], ...overrides,
   };
 }
+
+afterEach(() => { vi.useRealTimers(); });
 
 describe('run archive layout', () => {
   it('archives the file mesh transform, physical tag mapping and resolved drive setup', () => {
@@ -39,13 +42,11 @@ describe('run archive layout', () => {
     expect(needsArchiving(unnumbered)).toBe(false);
     expect(() => buildRunRecord(unnumbered)).toThrow('A run number is required');
   });
-  it('groups a run under its design rather than under its pipeline', () => {
-    expect(exportSubdirectoryForJob(jobItem())).toBe('Big_Horn/3_Big_Horn');
-  });
 
   it('keeps a renamed CAD design writing to the folder its bundle already owns', () => {
     const renamed = jobItem({
       label: 'Big Horn Mk2',
+      archive_folder: 'Big_Horn-2', archive_run: '3_Big_Horn',
       config_summary: { geometry_type: 'imported' },
       cad_source: {
         ingest_id: 'i1', design_id: 'd1', lineage_id: 'l1', archive_stem: 'Big_Horn',
@@ -53,7 +54,8 @@ describe('run archive layout', () => {
       },
     });
 
-    expect(archiveFolderForJob(renamed)).toBe('Big_Horn');
+    expect(archiveFolderForJob(renamed)).toBe('Big_Horn-2');
+    expect(exportSubdirectoryForJob(renamed)).toBe('Big_Horn-2/3_Big_Horn');
     expect(runOrigin(renamed)).toBe('cadlink');
   });
 
@@ -66,8 +68,12 @@ describe('run archive layout', () => {
   });
 
   it('archives the same run to identical bytes so a repeat write is a no-op', () => {
-    const job = jobItem();
-    expect(buildRunRecord(job).text).toBe(buildRunRecord(job).text);
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-08-20T09:00:00Z') });
+    const members = ['3_Big_Horn.frd', '3_Big_Horn.zma', '3_Big_Horn.csv'];
+    const first = buildRunRecord(jobItem(), undefined, members).text;
+    expect(JSON.parse(first).artifacts.files).toHaveLength(3);
+    vi.setSystemTime(Date.parse('2026-08-21T11:30:00Z'));
+    expect(buildRunRecord(structuredClone(jobItem()), undefined, [...members].reverse()).text).toBe(first);
   });
 
   it('records the separately retained radiation artifacts and their convention', () => {

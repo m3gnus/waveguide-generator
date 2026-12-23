@@ -959,7 +959,6 @@ export async function saveMeshArtifactToWorkspace(
       const written = await writeWorkspaceFiles(exportSubdirectoryForJob(job), [{
         filename: `${exportStemForJob(job)}.msh`, server: { member: 'mesh' },
       }], fetcher, 'merge_identical', undefined, undefined, job.id);
-      if (!written.files[0]) throw new ProgramFault('Workspace returned no saved mesh path.');
       return written.files[0];
     } catch (error) {
       if (!(error as { serverMemberUnavailable?: boolean }).serverMemberUnavailable) throw error;
@@ -969,7 +968,6 @@ export async function saveMeshArtifactToWorkspace(
     await downloadMeshArtifact(job, (message) => { notice = message; }, fetcher, (blob, filename) => { prepared = { blob, filename }; });
     if (!prepared) throw new ProgramFault('Mesh artifact returned no file.');
     const written = await writeWorkspaceFiles(exportSubdirectoryForJob(job), [prepared], fetcher, 'merge_identical', undefined, undefined, job.id);
-    if (!written.files[0]) throw new ProgramFault('Workspace returned no saved mesh path.');
     if (notice) reportNotice(notice);
     return written.files[0];
   });

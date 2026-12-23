@@ -500,6 +500,10 @@ def test_the_worker_leaves_when_its_parent_is_force_killed(
         reader.close()
 
 
+def _absolute_in_child(value: int) -> tuple[int, int]:
+    return os.getpid(), abs(value)
+
+
 def _worker_that_spawns_children(connection) -> None:
     """A worker body that does the one thing a split sweep does: fork workers.
 
@@ -512,8 +516,8 @@ def _worker_that_spawns_children(connection) -> None:
 
     try:
         with ProcessPoolExecutor(max_workers=2) as pool:
-            squares = sorted(pool.map(abs, (-3, -4)))
-        connection.send(("ok", squares))
+            results = list(pool.map(_absolute_in_child, (-3, -4)))
+        connection.send(("ok", (os.getpid(), results)))
     except BaseException as exc:  # noqa: BLE001 - the failure mode IS the subject
         connection.send(("failed", f"{type(exc).__name__}: {exc}"))
     finally:
@@ -541,38 +545,13 @@ def test_the_worker_can_have_children_because_a_split_sweep_needs_them() -> None
         assert connection.poll(120), "the worker never reported back"
         status, payload = connection.recv()
         assert status == "ok", payload
-        assert payload == [3, 4]
+        worker_pid, results = payload
+        assert worker_pid == host._process.pid
+        assert [value for _, value in results] == [3, 4]
+        # The work ran in the worker's own children, not in the worker.
+        assert worker_pid not in {pid for pid, _ in results}
     finally:
         host._terminate_sync()
-
-
-def test_a_daemonic_worker_could_not_have_had_children() -> None:
-    """Prove the test above could have failed.
-
-    Pinning ``daemon=False`` as a boolean would pass against any spawn, so it
-    would not have caught this. Running the identical worker body under
-    ``daemon=True`` shows the assertion above is load-bearing: the same code
-    that succeeds through ``BemppProcessHost`` fails here, with the exact error
-    users saw.
-    """
-
-    context = multiprocessing.get_context("spawn")
-    parent, child = context.Pipe(duplex=True)
-    process = context.Process(
-        target=_worker_that_spawns_children, args=(child,), daemon=True
-    )
-    process.start()
-    child.close()
-    try:
-        assert parent.poll(120), "the daemonic worker never reported back"
-        status, payload = parent.recv()
-        assert status == "failed"
-        assert "daemonic processes are not allowed to have children" in payload
-    finally:
-        parent.close()
-        process.join(30)
-        if process.is_alive():  # pragma: no cover - defensive
-            process.terminate()
 
 
 # -- a worker that dies in native code ----------------------------------------

@@ -36,6 +36,7 @@ from cad_backends import JobsHarness
 from test_cad_preparation import _received, _revision, _setup
 from test_job_cad_lane import _row, _second_return
 from cad_legacy_rows import request_cancel
+from server.tests._symlinks import requires_symlinks
 
 FIXTURES = Path(__file__).parent / "fixtures"
 MANIFEST = "sha256:" + "a" * 64
@@ -250,40 +251,53 @@ def test_an_invalid_return_is_still_named_from_its_own_manifest_or_folder(h, inc
     assert "bundle" not in json.dumps(record) and "$." not in json.dumps(record)
 
 
+def _named_return(folder: Path) -> None:
+    folder.mkdir(parents=True)
+    (folder / "wgreturn.json").write_text(json.dumps({"document": {"name": "Not this"}}), encoding="utf-8")
+
+
+@requires_symlinks
+def test_a_return_folder_that_links_outside_the_wglink_folder_is_named_but_never_read(tmp_path) -> None:
+    from server.cadlink.joblane.request_status import bundle_document_name
+
+    workspace, target = tmp_path / "workspace", tmp_path / "elsewhere" / "Other.wgreturn"
+    _named_return(target)
+    (workspace / "wgreturn").mkdir(parents=True)
+    (workspace / "wgreturn" / "Link.wgreturn").symlink_to(target, target_is_directory=True)
+
+    linked = {"inputs_json": json.dumps({"bundle_path": "wgreturn/Link.wgreturn"})}
+    assert bundle_document_name(workspace, linked) == "Link"
+
+
 def test_bundle_document_name_reads_leniently_and_stays_inside_the_folder(tmp_path) -> None:
     from server.cadlink.joblane.request_status import bundle_document_name
 
-    folder = tmp_path / "wgreturn" / "Fine horn.wgreturn"
+    workspace = tmp_path / "workspace"
+    folder = workspace / "wgreturn" / "Fine horn.wgreturn"
     folder.mkdir(parents=True)
     operation = {"inputs_json": json.dumps({"bundle_path": "wgreturn/Fine horn.wgreturn"})}
     # No manifest, or one that is not JSON: the folder's name.
-    assert bundle_document_name(tmp_path, operation) == "Fine horn"
+    assert bundle_document_name(workspace, operation) == "Fine horn"
     (folder / "wgreturn.json").write_text("{truncated", encoding="utf-8")
-    assert bundle_document_name(tmp_path, operation) == "Fine horn"
+    assert bundle_document_name(workspace, operation) == "Fine horn"
     # A manifest that fails validation still names its document.
     (folder / "wgreturn.json").write_text(json.dumps({"document": {"name": " Fine horn v3 "}, "sources": "x"}), encoding="utf-8")
-    assert bundle_document_name(tmp_path, operation) == "Fine horn v3"
+    assert bundle_document_name(workspace, operation) == "Fine horn v3"
     assert bundle_document_name(None, operation) == "Fine horn"
     # A path outside the folder is never read.
+    _named_return(tmp_path / "elsewhere" / "Other.wgreturn")
     outside = {"inputs_json": json.dumps({"bundle_path": "../elsewhere/Other.wgreturn"})}
-    (tmp_path.parent / "elsewhere" / "Other.wgreturn").mkdir(parents=True)
-    (tmp_path.parent / "elsewhere" / "Other.wgreturn" / "wgreturn.json").write_text(
-        json.dumps({"document": {"name": "Not this"}}), encoding="utf-8")
-    assert bundle_document_name(tmp_path, outside) is None
-    # A return folder that links outside the WGLink folder is named, never read.
-    (tmp_path / "wgreturn" / "Link.wgreturn").symlink_to(tmp_path.parent / "elsewhere" / "Other.wgreturn")
-    linked = {"inputs_json": json.dumps({"bundle_path": "wgreturn/Link.wgreturn"})}
-    assert bundle_document_name(tmp_path, linked) == "Link"
-    assert bundle_document_name(tmp_path, None) is None
-    assert bundle_document_name(tmp_path, {"inputs_json": "not json"}) is None
+    assert bundle_document_name(workspace, outside) is None
+    assert bundle_document_name(workspace, None) is None
+    assert bundle_document_name(workspace, {"inputs_json": "not json"}) is None
     # Only a real return names a model: never WG's retained copy or the legacy stand-in.
     from server.jobs.cad_intent import UNAVAILABLE_BUNDLE_PATH
 
     for path in ("ingest/wgi_01ABC", UNAVAILABLE_BUNDLE_PATH, "wgreturn/a/b.wgreturn", "wgreturn/x.json", "elsewhere.wgreturn"):
-        assert bundle_document_name(tmp_path, {"inputs_json": json.dumps({"bundle_path": path})}) is None, path
+        assert bundle_document_name(workspace, {"inputs_json": json.dumps({"bundle_path": path})}) is None, path
     # A manifest nested deeper than the parser allows is unreadable, not a crash.
     (folder / "wgreturn.json").write_text("[" * 100_000 + "]" * 100_000, encoding="utf-8")
-    assert bundle_document_name(tmp_path, operation) == "Fine horn"
+    assert bundle_document_name(workspace, operation) == "Fine horn"
 
 
 def test_the_fallback_name_is_read_once_per_request_and_a_failing_folder_lookup_is_harmless(h, monkeypatch) -> None:
@@ -976,9 +990,8 @@ def test_a_solve_cancelled_before_admission_reads_cancelled_not_refused(h) -> No
     _receipt(h, outcome="refused", reason="This solve was cancelled before admission.")
     _publisher(h).tick(h.jobs_store)
     record = _status(h)
-    assert row["state"] in {"cancelled", "cancel_requested"}
-    if row["state"] == "cancelled":
-        assert (record["state"], record["cancelReason"]) == ("cancelled", "stopped")
+    assert row["state"] == "cancelled"
+    assert (record["state"], record["cancelReason"]) == ("cancelled", "stopped")
     projected, _ = project_request_status(
         {"commandId": "cmd-1", "outcome": "refused", "kind": "prepare_and_solve"},
         {"state": "cancelled", "kind": "prepare_and_solve"}, None, None)

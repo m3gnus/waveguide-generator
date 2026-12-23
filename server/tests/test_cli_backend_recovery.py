@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 from io import StringIO
+import hashlib
 import json
 import signal
 from types import SimpleNamespace
@@ -107,8 +108,7 @@ def test_stream_failure_cannot_override_available_terminal_http_result(tmp_path,
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("result_delay", [0, 2.1])
-def test_missing_terminal_event_has_bounded_http_completion(tmp_path, monkeypatch, result_delay):
+def test_missing_terminal_event_has_bounded_http_completion(tmp_path, monkeypatch):
     data_dir = tmp_path / "data"
 
     async def scenario():
@@ -117,6 +117,7 @@ def test_missing_terminal_event_has_bounded_http_completion(tmp_path, monkeypatc
             original_get_job = backend_client.BackendClient.get_job
             original_results = backend_client.BackendClient.get_results_text
             terminal_http_jobs = []
+            delivered = []
 
             async def observe_http_completion(self, job_id):
                 job = await original_get_job(self, job_id)
@@ -127,8 +128,9 @@ def test_missing_terminal_event_has_bounded_http_completion(tmp_path, monkeypatc
             async def delayed_results(self, job_id):
                 # Valid result retrieval may outlast the old total 2s ceiling;
                 # it must not be mistaken for an unbounded terminal-event wait.
-                await asyncio.sleep(result_delay)
-                return await original_results(self, job_id)
+                await asyncio.sleep(2.1)
+                delivered.append(await original_results(self, job_id))
+                return delivered[-1]
 
             @asynccontextmanager
             async def drop_terminal(*args, **kwargs):
@@ -154,6 +156,8 @@ def test_missing_terminal_event_has_bounded_http_completion(tmp_path, monkeypatc
             assert not any(message.get("type") == "completed" for message in messages)
             assert messages[-1]["status"] == "complete"
             assert messages[-1]["job_id"] in terminal_http_jobs
+            assert len(delivered) == 1
+            assert messages[-1]["result_sha256"] == hashlib.sha256(delivered[0].encode("utf-8")).hexdigest()
 
     asyncio.run(scenario())
 

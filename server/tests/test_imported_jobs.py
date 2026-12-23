@@ -943,6 +943,21 @@ class _AlwaysRegistry:
         return None
 
 
+class _HoldingEngine:
+    """Solves until it is stopped, polling the cancel callback as real engines do."""
+
+    name = "metal"
+
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+
+    async def run(self, *_args: Any, cancel_cb: Any, **_kwargs: Any) -> EngineRunResult:
+        self.started.set()
+        while True:
+            cancel_cb()
+            await asyncio.sleep(0.01)
+
+
 class _DeclaredRegistry(_PausedRegistry):
     """A paused registry whose capability snapshot the test writes."""
 
@@ -1292,19 +1307,12 @@ def test_submission_refuses_a_contradictory_cad_source_owner(tmp_path: Path) -> 
 
 @pytest.mark.slow
 def test_current_report_acknowledgement_and_imported_retry(tmp_path: Path) -> None:
-    class HoldingEngine:
-        name = "metal"
-
-        async def run(self, *_args: Any, **_kwargs: Any) -> EngineRunResult:
-            await asyncio.Event().wait()
-            raise AssertionError("unreachable")
-
     async def scenario() -> None:
         runtime, ingest_id, _ = await _runtime_fixture(
             tmp_path,
             {"findings": [{"id": "finding-a", "blocking": True}]},
         )
-        runtime.engine_registry = _AlwaysRegistry(HoldingEngine())  # type: ignore[assignment]
+        runtime.engine_registry = _AlwaysRegistry(_HoldingEngine())  # type: ignore[assignment]
         try:
             request = _request(
                 ingest_id,
@@ -1616,20 +1624,15 @@ def test_a_legacy_unlinked_record_is_refused_even_when_the_project_confirmed(
 def test_retrying_an_unlinked_job_after_the_frame_changed_is_refused(tmp_path: Path) -> None:
     from server.cadlink.intake.readings import confirm_frame
 
-    class HoldingEngine:
-        name = "metal"
-
-        async def run(self, *_args: Any, **_kwargs: Any) -> EngineRunResult:
-            await asyncio.Event().wait()
-            raise AssertionError("unreachable")
-
     async def scenario() -> None:
         runtime, ingest_id, record = await _runtime_fixture(tmp_path, _unlinked_changes("+y"))
-        runtime.engine_registry = _AlwaysRegistry(HoldingEngine())  # type: ignore[assignment]
+        engine = _HoldingEngine()
+        runtime.engine_registry = _AlwaysRegistry(engine)  # type: ignore[assignment]
         stored = {**record, "ingest_id": ingest_id}
         try:
             confirm_frame(runtime.cadlink_store, stored, "+y")
             source_id = await runtime.submit(_request(ingest_id))
+            await asyncio.wait_for(engine.started.wait(), timeout=30)
             confirm_frame(runtime.cadlink_store, stored, "-x")
             with pytest.raises(ImportedSolveRefusal) as caught:
                 await runtime.retry(source_id)
@@ -5274,19 +5277,12 @@ def test_auto_skips_metal_for_axial_when_its_module_lacks_source_axes(
 def test_retry_refuses_a_run_whose_axial_sources_were_solved_under_the_frame_axis_rule(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    class HoldingEngine:
-        name = "metal"
-
-        async def run(self, *_args: Any, **_kwargs: Any) -> EngineRunResult:
-            await asyncio.Event().wait()
-            raise AssertionError("unreachable")
-
     def results(**channel_metadata: Any) -> str:
         return json.dumps({"channels": {"left": {"metadata": {"source_motion": "axial", **channel_metadata}}}})
 
     async def scenario() -> None:
         runtime, ingest_id, _ = await _runtime_fixture(tmp_path, mesh_text=AXIAL_MSH)
-        runtime.engine_registry = _AlwaysRegistry(HoldingEngine())  # type: ignore[assignment]
+        runtime.engine_registry = _AlwaysRegistry(_HoldingEngine())  # type: ignore[assignment]
         try:
             request = _request(ingest_id, **_axial_geometry_changes())
             source_id = await runtime.submit(request)

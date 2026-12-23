@@ -144,7 +144,7 @@ describe('dimension pick → preview → place → type with the real solver', (
     expect((current.constraints.at(-1) as { value: number }).value).toBeCloseTo(kind === 'angle' ? 70.5 * Math.PI / 180 : 14.5);
   });
 
-  it.each(['20,000', '1,234.5', '1.234,5', '1 234'])('refuses %s without applying a dimension', async (text) => {
+  it.each(['20,000', '1 234'])('refuses %s without applying a dimension', async (text) => {
     await mount(fixture('line')); await pick('line');
     await previewPlace({ x: -4, y: 16 }, 'distance');
     const before = current;

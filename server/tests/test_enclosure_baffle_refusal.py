@@ -76,13 +76,32 @@ def test_viewport_shares_flush_admission(enclosure_design, lod, margin, refused)
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("symmetry", ["auto", "full", "half_xz", "half_yz", "quarter"])
-@pytest.mark.parametrize(("margin", "refused"), [(0, False), (0.05, False), (0.1, False), (0, True)])
+# Below 0.1 mm the baffle is flush, whatever the exact margin; from 0.1 mm it is
+# an ordinary one. Symmetry decides which sides are real, so both kinds are built
+# for every symmetry, and a margin between them once. One of each kind and the
+# quarter flush box keep the design's own element sizes. The others use coarse
+# ones, which sample the wall more coarsely but take the same admission path.
+AS_SAVED = {("full", 0), ("quarter", 0), ("full", 0.1)}
+
+
+def _with_coarse_elements(design):
+    design["mesh"].update(throat_resolution=10, mouth_resolution=20, rear_resolution=50)
+    design["enclosure"].update(front_resolution=60, back_resolution=80)
+
+
+@pytest.mark.parametrize(("symmetry", "margin", "refused"), [
+    *[(symmetry, margin, refused)
+      for symmetry in ("auto", "full", "half_xz", "half_yz", "quarter")
+      for margin, refused in ((0, False), (0.1, False), (0, True))],
+    ("full", 0.05, False),
+])
 def test_plan_submit_and_solver_mesh_share_enclosure_admission(
     tmp_path, monkeypatch, enclosure_design, symmetry, margin, refused,
 ):
     for name in ("space_l", "space_r", "space_t", "space_b"):
         enclosure_design["enclosure"][name] = margin
+    if (symmetry, margin) not in AS_SAVED:
+        _with_coarse_elements(enclosure_design)
 
     async def no_build(*args, **kwargs):
         pytest.fail("a refused enclosure must not start a mesh build")

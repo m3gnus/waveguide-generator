@@ -83,20 +83,35 @@ def test_a_host_with_no_backend_still_gets_a_reference(
     assert acoustics.reference_sound_speed_m_per_s() == acoustics._FALLBACK_SOUND_SPEED_M_PER_S
 
 
-def test_every_beat_request_writes_the_one_beat_medium() -> None:
+def test_both_exterior_beat_builders_write_the_one_beat_medium() -> None:
     """BEAT publishes no medium; WG's request builders carry the air it runs."""
 
-    import inspect
+    from pathlib import Path
 
-    from server.solver.beat_adapter.request import build_request
-    from server.solver.beat_adapter.transducers import build_transducer_request
+    from server.solver.beat_adapter.observations import build_observations
+    from server.solver.beat_adapter.request import SourceBasis, build_request
+    from server.solver.beat_adapter.transducers import ExteriorDriver, build_transducer_request
+    from server.tests.beat_adapter.test_transducers import FRAME
 
     assert acoustics.BEAT_SOUND_SPEED_M_PER_S == 343.0
     assert acoustics.BEAT_AIR_DENSITY_KG_PER_M3 == 1.2041
-    for builder in (build_request, build_transducer_request):
-        parameters = inspect.signature(builder).parameters
-        assert parameters["sound_speed_m_per_s"].default == acoustics.BEAT_SOUND_SPEED_M_PER_S
-        assert parameters["density_kg_per_m3"].default == acoustics.BEAT_AIR_DENSITY_KG_PER_M3
+    mesh = (Path(__file__).parent.parent / "solver" / "warmup_mesh.msh").read_text()
+    common = {"layout": build_observations(sphere_grid=None), "frame": FRAME, "frequencies_hz": [500.0]}
+
+    def prescribed(**air):
+        return build_request(mesh, sources=[SourceBasis("source", 2, port_id="excitation:source")],
+                             channel_ports={"channel": ["excitation:source"]}, **common, **air)
+
+    def transducer(**air):
+        driver = ExteriorDriver("driver", (2,), [0, 0, 1], 6, .0005, 7, .02, .001, 1.5)
+        return build_transducer_request(mesh, drivers=[driver], **common, **air)
+
+    for build in (prescribed, transducer):
+        for air, expected in (({}, (343.0, 1.2041)),
+                              ({"sound_speed_m_per_s": 330.0, "density_kg_per_m3": 1.15}, (330.0, 1.15))):
+            regions = build(**air).wire["compiled_system"]["regions"]
+            assert [(region["kind"], region["sound_speed_m_per_s"], region["density_kg_per_m3"])
+                    for region in regions] == [("unbounded_air", *expected)]
 
 
 def test_beat_runs_the_same_air_as_the_native_packages() -> None:

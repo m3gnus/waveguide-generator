@@ -93,17 +93,6 @@ def test_coupled_wire_passes_pinned_engine_contract():
     assert options["validation_diagnostics"] is False
 
 
-def test_coupled_route_documentation_describes_supported_drives_and_outputs():
-    from pathlib import Path
-
-    text = (Path(__file__).parents[2] / "docs/plans/CADLINK-FEM-REGIONS.md").read_text(encoding="utf-8")
-    assert "Electrodynamic voltage drives support full, half and quarter models" in text
-    assert "Driver symmetry is pending" not in text
-    assert "RMS input power and current" in text
-    assert "Interface outputs include area-weighted complex normal velocity" in text
-    assert "drives only. Any `exterior_transducer`" not in text
-
-
 @pytest.mark.parametrize("options,message", [
     ({"backend": "unknown"}, "Unsupported FEM"),
     ({"backend": "metal", "precision": "float64"}, "GPU float32"),
@@ -453,9 +442,16 @@ def test_sidecar_cleanup_and_rated_retention(tmp_path, operation):
     assert store._fem_field_path("one").exists() is (operation == "rated")
 
 
-@pytest.mark.parametrize("engine_choice", ["auto", "beat-cpu", "beat-metal", "beat-cuda", "beat-rocm"])
+_DISPATCH_FAILURES = [
+    (engine, failure) for engine in ("beat-cpu", "beat-metal") for failure in ("storage", "preparation", "worker")
+] + [("auto", "worker")]  # explicit CPU, one float32 GPU, and Auto losing its selected execution
+
+
+@pytest.mark.parametrize(("engine_choice", "field_failure"), [
+    *((engine, None) for engine in ("auto", "beat-cpu", "beat-metal", "beat-cuda", "beat-rocm")),
+    *_DISPATCH_FAILURES,
+])
 @pytest.mark.parametrize("voltage", [False, True])
-@pytest.mark.parametrize("field_failure", [None, "storage", "preparation", "worker"])
 def test_imported_job_dispatch_stores_fields_and_keeps_exterior_only_route(runtime, monkeypatch, tmp_path, voltage, engine_choice, field_failure):
     import asyncio
     from dataclasses import replace

@@ -23,9 +23,33 @@ pytest.importorskip("gmsh")
 ROOT = Path(__file__).resolve().parents[2]
 
 
+#: Run one session on a new thread; a thread's exception is raised here, since
+#: an uncaught one would otherwise leave the child process exiting with 0.
+_ON_A_THREAD = """
+import threading
+
+def on_a_thread(session):
+    outcome = []
+
+    def target():
+        try:
+            outcome.append((session(), None))
+        except BaseException as exc:
+            outcome.append((None, exc))
+
+    thread = threading.Thread(target=target)
+    thread.start()
+    thread.join()
+    (result, error), = outcome
+    if error is not None:
+        raise error
+    return result
+"""
+
+
 def _run(script: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, "-c", textwrap.dedent(script)],
+        [sys.executable, "-c", _ON_A_THREAD + textwrap.dedent(script)],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -51,11 +75,10 @@ def test_gmsh_opens_on_other_threads_after_the_worker_has_shut_down() -> None:
         def session():
             gmsh.initialize(interruptible=False)
             gmsh.finalize()
+            return "opened"
 
-        session()
-        later = threading.Thread(target=session)
-        later.start()
-        later.join()
+        assert session() == "opened"
+        assert on_a_thread(session) == "opened"
         asyncio.run(first_session_on_the_worker())
         print("ok")
         """
@@ -74,10 +97,9 @@ def test_pinning_from_a_worker_thread_parks_a_daemon_initial_thread() -> None:
             pin_gmsh_openmp_initial_thread()
             gmsh.initialize(interruptible=False)
             gmsh.finalize()
+            return "opened"
 
-        worker = threading.Thread(target=preview_worker)
-        worker.start()
-        worker.join()
+        assert on_a_thread(preview_worker) == "opened"
         roots = [t for t in threading.enumerate() if t.name == PIN_THREAD_NAME]
         assert len(roots) == 1 and roots[0].daemon and roots[0].is_alive(), roots
         pin_gmsh_openmp_initial_thread()
@@ -103,12 +125,11 @@ def test_pinning_from_the_main_thread_needs_no_parked_thread() -> None:
         def session():
             gmsh.initialize(interruptible=False)
             gmsh.finalize()
+            return "opened"
 
         for _ in range(2):
-            worker = threading.Thread(target=session)
-            worker.start()
-            worker.join()
-        session()
+            assert on_a_thread(session) == "opened"
+        assert session() == "opened"
         print("ok")
         """
     )

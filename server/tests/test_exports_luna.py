@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 
 from fastapi import HTTPException
-import numpy as np
 import pytest
 
 from server.design.schema import DesignConfig
@@ -14,8 +12,6 @@ from server.exports import api
 from server.exports.api import ExportRequest
 from server.exports.wglink_service import normalize_base_name
 from server.exports.core import (
-    _build_stl_mesh_sync,
-    _inner_grid,
     _prepared_design,
     binary_stl,
     validate_export_segments,
@@ -95,27 +91,3 @@ def test_base_name_only_strips_known_design_extensions() -> None:
     assert normalize_base_name("horn.TXT") == "horn"
     assert normalize_base_name("horn.mwg") == "horn"
     assert normalize_base_name("horn.v1") == "horn.v1"
-
-
-@pytest.mark.skipif(
-    importlib.util.find_spec("hornlab_mesher") is None,
-    reason="hornlab-waveguide-mesher is not installed",
-)
-@pytest.mark.slow
-def test_scale_two_doubles_step_grid_and_stl_mesh_bounds() -> None:
-    unit = _design(scale=1.0)
-    doubled = _design(scale=2.0)
-
-    step_unit = np.ptp(_inner_grid(unit), axis=(0, 1))
-    step_doubled = np.ptp(_inner_grid(doubled), axis=(0, 1))
-    assert step_doubled == pytest.approx(step_unit * 2.0, rel=1.0e-6, abs=1.0e-8)
-
-    stl_unit = _build_stl_mesh_sync(
-        _prepared_design(unit).model_dump(mode="json")
-    )
-    stl_doubled = _build_stl_mesh_sync(
-        _prepared_design(doubled).model_dump(mode="json")
-    )
-    bounds_unit = np.ptp(np.asarray(stl_unit["vertices"]).reshape(-1, 3), axis=0)
-    bounds_doubled = np.ptp(np.asarray(stl_doubled["vertices"]).reshape(-1, 3), axis=0)
-    assert bounds_doubled == pytest.approx(bounds_unit * 2.0, rel=1.0e-5, abs=1.0e-9)

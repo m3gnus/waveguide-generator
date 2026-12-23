@@ -184,15 +184,9 @@ def test_a_first_time_model_starts_from_wgs_defaults_with_the_changes(real) -> N
     setup, _revision_id = _model_setup(harness, lineage_id, manifest)
     assert setup.origin is None
     assert sweep_settings(setup.options)["frequencyCount"] == 12
-
-
-def test_a_continuation_keeps_the_setup_its_first_preparation_made(real) -> None:
-    harness, _mesher = real
-    _delivered(harness, "continued", {"frequencyCount": 20})
-    first = _prepare(harness, setup_revision_id=None)
-    assert first["state"] == "accepted", first
+    # The job keeps the setup it was solved with.
     bound = harness.bound_setup_revision()
-    assert bound is not None and revision_sweep(harness.store, bound)["frequencyCount"] == 20
+    assert bound is not None and revision_sweep(harness.store, bound)["frequencyCount"] == 12
 
 
 def test_settings_that_cannot_be_combined_with_the_models_refuse_calmly(real) -> None:

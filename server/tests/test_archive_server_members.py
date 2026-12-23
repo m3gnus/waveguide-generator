@@ -154,18 +154,21 @@ class _Timers:
             entry["callback"]()
 
 
-def test_holds_expire_and_the_oldest_go_first():
+@pytest.mark.parametrize("max_holds, max_bytes", [(2, 100), (10, 10)], ids=["too many holds", "too many bytes"])
+def test_holds_expire_and_the_oldest_go_first(max_holds, max_bytes):
     now = [0.0]
     timers = _Timers()
-    holds = ArchiveSnapshotHolds(ttl_seconds=10, max_holds=2, max_bytes=10, clock=lambda: now[0], schedule=timers)
+    holds = ArchiveSnapshotHolds(
+        ttl_seconds=10, max_holds=max_holds, max_bytes=max_bytes, clock=lambda: now[0], schedule=timers)
     first = holds.hold("a", {"mesh": b"12345"})
     second = holds.hold("b", {"mesh": b"12345"})
     assert holds.lookup(first, "a", "mesh") == b"12345"
     third = holds.hold("c", {"mesh": b"1"})
-    with pytest.raises(HoldUnavailable):  # over two holds, and over ten bytes
+    with pytest.raises(HoldUnavailable):
         holds.lookup(first, "a", "mesh")
-    assert timers.pending[0]["cancelled"] is True
+    assert [timer["cancelled"] for timer in timers.pending] == [True, False, False]
     assert holds.lookup(second, "b", "mesh") == b"12345"
+    assert holds.lookup(third, "c", "mesh") == b"1"
     now[0] = 10.0
     with pytest.raises(HoldUnavailable):
         holds.lookup(second, "b", "mesh")
@@ -463,25 +466,24 @@ def test_the_retired_inline_snapshot_form_is_refused(tmp_path, monkeypatch):
     _with_archived_run(tmp_path, monkeypatch, scenario)
 
 
-@pytest.mark.parametrize("named", ["held", "mesh"])
-def test_a_server_member_named_100_times_is_refused_without_writing(tmp_path, monkeypatch, named):
+def test_a_server_member_named_100_times_is_refused_without_writing(tmp_path, monkeypatch):
     async def scenario(client, job_id, workspace, job):
         run_folder = f"{job['archive_folder']}/{job['archive_run']}"
         hold = (await client.get(f"/api/jobs/{job_id}/archive-snapshot")).json()["hold"]
-        source = {"hold": hold, "member": "radiation_impedance"} if named == "held" else {"member": "mesh"}
-        response = await _write(client, {
-            "subdirectory": run_folder, "existing": "merge_identical", "job_id": job_id,
-            "relative_path": [f"copy-{index}.bin" for index in range(100)],
-            "member_source": [json.dumps(source)] * 100,
-        })
-        assert response.status_code == 422
-        assert response.json()["detail"] == (
-            f"Each server-held file can be written once per request; {source['member']} "
-            "is named more than once."
-        )
-        assert _tree(workspace) == {}
-        row = client.app.state.jobs_runtime.store.get_job_row(job_id)
-        assert "archived_path" not in (row.get("task_metadata") or {})
+        for source in ({"hold": hold, "member": "radiation_impedance"}, {"member": "mesh"}):
+            response = await _write(client, {
+                "subdirectory": run_folder, "existing": "merge_identical", "job_id": job_id,
+                "relative_path": [f"copy-{index}.bin" for index in range(100)],
+                "member_source": [json.dumps(source)] * 100,
+            })
+            assert response.status_code == 422, source
+            assert response.json()["detail"] == (
+                f"Each server-held file can be written once per request; {source['member']} "
+                "is named more than once."
+            )
+            assert _tree(workspace) == {}, source
+            row = client.app.state.jobs_runtime.store.get_job_row(job_id)
+            assert "archived_path" not in (row.get("task_metadata") or {}), source
 
     _with_archived_run(tmp_path, monkeypatch, scenario)
 
@@ -525,13 +527,18 @@ async def _retained_mesh(client, job_id, workspace, job):
     assert Path(written.json()["files"][0]).read_bytes() == downloaded.content
 
 
-@pytest.mark.parametrize("case", [
-    "expired", "released", "other-run", "unknown-held-member", "no-job", "traversal", "unknown-mesh-name",
-    "empty-mesh", "count",
-])
-def test_server_members_are_refused_safely(tmp_path, monkeypatch, case):
+#: One run serves every refusal that claims nothing; "empty-mesh" replaces the
+#: stored mesh, so it goes last. A traversal claims the run's folder first, so
+#: it needs a run of its own.
+@pytest.mark.parametrize("cases", [
+    ("unknown-hold", "released", "other-run", "unknown-held-member", "no-job", "unknown-mesh-name", "count",
+     "empty-mesh"),
+    ("traversal",),
+], ids=["nothing claimed", "traversal"])
+def test_server_members_are_refused_safely(tmp_path, monkeypatch, cases):
     async def scenario(client, job_id, workspace, job):
-        await _refused(client, job_id, workspace, job, case)
+        for case in cases:
+            await _refused(client, job_id, workspace, job, case)
 
     _with_archived_run(tmp_path, monkeypatch, scenario)
 
@@ -543,7 +550,7 @@ async def _refused(client, job_id, workspace, job, case):
         "subdirectory": run_folder, "existing": "merge_identical", "job_id": job_id,
         "relative_path": "run.msh", "member_source": json.dumps({"hold": hold, "member": "mesh"}),
     }
-    if case == "expired":
+    if case == "unknown-hold":
         data["member_source"] = json.dumps({"hold": "not-a-hold", "member": "mesh"})
     elif case == "released":
         released = await client.delete(f"/api/jobs/{job_id}/archive-holds/{hold}")
@@ -568,13 +575,13 @@ async def _refused(client, job_id, workspace, job, case):
     elif case == "count":
         data["relative_path"] = ["one.msh", "two.msh"]
     response = await _write(client, data)
-    if case in {"expired", "released", "other-run", "empty-mesh"}:
-        assert response.status_code == 409
-        assert response.json()["code"] == "server_member_unavailable"
+    if case in {"unknown-hold", "released", "other-run", "empty-mesh"}:
+        assert response.status_code == 409, (case, response.text)
+        assert response.json()["code"] == "server_member_unavailable", case
     else:
-        assert response.status_code == 422, response.text
-    assert _tree(workspace) == {}
+        assert response.status_code == 422, (case, response.text)
+    assert _tree(workspace) == {}, case
     if case != "traversal":
         # Refused before the run's folder was claimed: nothing recorded.
         row = client.app.state.jobs_runtime.store.get_job_row(job_id)
-        assert "archived_path" not in (row.get("task_metadata") or {})
+        assert "archived_path" not in (row.get("task_metadata") or {}), case

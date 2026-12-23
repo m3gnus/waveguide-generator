@@ -239,8 +239,12 @@ def test_invalid_geometry_precedes_engine_readiness_in_plan_and_solve(tmp_path):
     assert planned.json()["detail"] == "The model or ground plane does not allow the selected Symmetry. Choose Full model under Symmetry in Solve options."
 
 
-@pytest.mark.parametrize("case", ["unknown", "removed", "symmetry", "mounting", "unavailable", "accurate-auto"])
-def test_parametric_plan_reports_every_submission_refusal(tmp_path, case):
+@pytest.mark.parametrize(("case", "plan_status", "submit_status"), [
+    ("unknown", 422, 422), ("removed", 422, 422), ("symmetry", 422, 422),
+    # The plan answers these, with the refusal as its readiness.
+    ("mounting", 200, 422), ("unavailable", 200, 503), ("accurate-auto", 200, 503),
+])
+def test_parametric_plan_reports_every_submission_refusal(tmp_path, case, plan_status, submit_status):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from server.jobs.api import create_jobs_router
@@ -258,6 +262,8 @@ def test_parametric_plan_reports_every_submission_refusal(tmp_path, case):
         req.options.ground_plane.enabled = True
     elif case == "mounting":
         req.design.root.simulation.sim_type = "infinite-baffle"
+        # A request whose snapshot disagrees is refused before any mounting check.
+        req.geometry.design_snapshot.design.root.simulation.sim_type = "infinite-baffle"
     elif case == "unavailable":
         rows = [info("beat-metal", "disabled")]
     else:
@@ -271,7 +277,7 @@ def test_parametric_plan_reports_every_submission_refusal(tmp_path, case):
         body = req.model_dump(mode="json")
         planned = client.post("/api/solve/plan", json=body)
         submitted = client.post("/api/solve", json=body)
-        assert submitted.status_code in {422, 503}
+        assert (planned.status_code, submitted.status_code) == (plan_status, submit_status)
         if planned.status_code == 200:
             assert planned.json()["readiness"] == submitted.json()["error"]["details"]["blocker"]
         else:

@@ -2,9 +2,9 @@
 
 The race it closes is Windows-only: ``os.rename`` there opens its source by
 name, sharing delete access, so two concurrent renames of one file can both
-succeed. The rival here renames the way the pinned Fusion add-in claims a
-request -- plain ``os.rename``, any ``OSError`` meaning "not taken this pass" --
-and exactly one of the two must end up holding the file, every round.
+succeed. The rival here claims a request the way the pinned Fusion add-in does,
+with ``take_by_rename``, and the way older add-ins do, with plain ``os.rename``.
+Exactly one of the two must end up holding the file, every round.
 """
 
 from __future__ import annotations
@@ -35,20 +35,10 @@ def test_it_renames_and_never_replaces_the_target(tmp_path: Path) -> None:
     assert not source.exists() and target.read_text(encoding="utf-8") == "request"
 
     source.write_text("second", encoding="utf-8")
-    with pytest.raises(OSError):
+    with pytest.raises(FileExistsError):
         take_by_rename(source, target)
     assert source.read_text(encoding="utf-8") == "second"
     assert target.read_text(encoding="utf-8") == "request"
-
-
-def test_an_existing_target_is_file_exists_and_left_alone(tmp_path: Path) -> None:
-    source = tmp_path / "request.json"
-    source.write_text("new", encoding="utf-8")
-    target = tmp_path / ".taken.tmp"
-    target.write_text("old", encoding="utf-8")
-    with pytest.raises(FileExistsError):
-        take_by_rename(source, target)
-    assert source.read_text(encoding="utf-8") == "new" and target.read_text(encoding="utf-8") == "old"
 
 
 def test_the_posix_path_refuses_an_existing_target_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -200,7 +190,8 @@ def _run_both(*targets) -> None:
     assert not errors, errors
 
 
-def test_against_an_add_in_style_rename_exactly_one_taker_wins(tmp_path: Path) -> None:
+@pytest.mark.parametrize("claim", [take_by_rename, os.rename], ids=["the pinned add-in", "an older add-in"])
+def test_against_an_add_in_style_rename_exactly_one_taker_wins(tmp_path: Path, claim) -> None:
     for index in range(ROUNDS):
         folder = tmp_path / f"round-{index}"
         folder.mkdir()
@@ -225,7 +216,7 @@ def test_against_an_add_in_style_rename_exactly_one_taker_wins(tmp_path: Path) -
             deadline = time.monotonic() + 5
             while True:
                 try:
-                    os.rename(source, theirs)
+                    claim(source, theirs)
                 except FileNotFoundError:
                     won["add_in"] = False
                     return
@@ -242,6 +233,7 @@ def test_against_an_add_in_style_rename_exactly_one_taker_wins(tmp_path: Path) -
         assert won["live"] != won["add_in"], (index, won)
         remaining = sorted(path.name for path in folder.iterdir())
         assert remaining == [mine.name if won["live"] else theirs.name], (index, remaining)
+        assert (folder / remaining[0]).read_text(encoding="utf-8") == str(index)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="the double-rename race is Windows-only")

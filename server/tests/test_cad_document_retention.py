@@ -290,10 +290,10 @@ def test_a_superseded_model_is_dropped_once_every_run_has_released_it(
 def test_pinned_versions_remain_after_all_runs_release_them(
     tmp_path: Path,
 ) -> None:
-    """A released state does not have to wait for another ingestion to go.
+    """Archiving a run pins its version for good.
 
-    Otherwise a project that is never swept again keeps every state a run ever
-    referenced, and the one-current-model view never comes back.
+    Deleting the job, and capturing newer versions, never prunes it. Only an
+    unpinned version goes when no run needs it.
     """
 
     app, runs = app_with_runs(tmp_path)
@@ -301,7 +301,7 @@ def test_pinned_versions_remain_after_all_runs_release_them(
     imported_run(app, "job-a", "aaa", status="complete")
     capture_through_the_app(app, tmp_path, "bbb", at="2026-08-21T09:00:00Z")
 
-    # The A run is archived and marked archived, so it has released A.
+    # The A run is archived, which pins A, and marked archived, which releases it.
     asyncio.run(archive_run_document(archive_request(app, "aaa"), SimpleNamespace(app=app)))
     app.state.jobs_runtime.store.mutate_job_metadata(
         "job-a", {"archived_at": "2026-08-21T10:00:00Z"}

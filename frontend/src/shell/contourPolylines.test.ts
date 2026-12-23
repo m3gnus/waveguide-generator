@@ -3,39 +3,6 @@ import { contourPolylines } from './ResultsPanel';
 
 type Segment = [number, number, number, number];
 
-/** The original quadratic implementation, kept as the correctness oracle. */
-function referenceJoin(segments: Segment[]): [number, number][][] {
-  const unused = new Set(segments.map((_segment, index) => index));
-  const close = (a: [number, number], b: [number, number]) =>
-    Math.abs(a[0] - b[0]) < 1e-7 && Math.abs(a[1] - b[1]) < 1e-7;
-  const polylines: [number, number][][] = [];
-  while (unused.size) {
-    const first = unused.values().next().value as number;
-    unused.delete(first);
-    const segment = segments[first];
-    const points: [number, number][] = [[segment[0], segment[1]], [segment[2], segment[3]]];
-    let joined = true;
-    while (joined) {
-      joined = false;
-      for (const index of unused) {
-        const candidate = segments[index];
-        const start: [number, number] = [candidate[0], candidate[1]];
-        const end: [number, number] = [candidate[2], candidate[3]];
-        if (close(points.at(-1)!, start)) points.push(end);
-        else if (close(points.at(-1)!, end)) points.push(start);
-        else if (close(points[0], end)) points.unshift(start);
-        else if (close(points[0], start)) points.unshift(end);
-        else continue;
-        unused.delete(index);
-        joined = true;
-        break;
-      }
-    }
-    polylines.push(points);
-  }
-  return polylines;
-}
-
 /** Deterministic pseudo-random shuffle, so a failure reproduces exactly. */
 function shuffle<T>(items: T[], seed: number): T[] {
   const out = [...items];
@@ -55,6 +22,16 @@ function openChain(length: number, offset = 0): Segment[] {
 }
 
 describe('contourPolylines', () => {
+  it.each(['x', 'y'] as const)('joins ends within the tolerance on either side of a bucket edge in %s, and no further', (axis) => {
+    const at = (along: number): [number, number] => axis === 'x' ? [along, 3] : [3, along];
+    // 0.49 and 0.51 quanta round to different buckets, 0.02 quanta apart.
+    const chain = contourPolylines([[...at(-1), ...at(4.9e-8)], [...at(1), ...at(5.1e-8)]]);
+    expect(chain).toHaveLength(1);
+    expect(chain[0]).toHaveLength(3);
+    expect([chain[0][0], chain[0][2]].sort((a, b) => a[0] + a[1] - b[0] - b[1])).toEqual([at(-1), at(1)]);
+    expect(contourPolylines([[...at(-1), ...at(0)], [...at(1), ...at(1e-7)]])).toHaveLength(2);
+  });
+
   it('joins a chain into one polyline regardless of input order', () => {
     const chain = openChain(6);
     const joined = contourPolylines(shuffle(chain, 7));
@@ -86,18 +63,13 @@ describe('contourPolylines', () => {
     expect(joined[0][0]).toEqual(joined[0][4]);
   });
 
-  it('matches the previous implementation on a large shuffled set', () => {
-    // The old join rescanned every remaining segment per step: 62 ms at 3,000
-    // segments, four times per heatmap. The replacement must be a pure speed-up.
-    const segments = shuffle([...openChain(400), ...openChain(400, 5000)], 42);
-    const fast = contourPolylines(segments);
-    const reference = referenceJoin(segments);
-    const shape = (lines: [number, number][][]) =>
-      lines.map((line) => line.length).sort((a, b) => a - b);
-    expect(shape(fast)).toEqual(shape(reference));
-    const pointCount = (lines: [number, number][][]) =>
-      lines.reduce((total, line) => total + line.length, 0);
-    expect(pointCount(fast)).toBe(pointCount(reference));
+  it('joins two long shuffled chains completely', () => {
+    const joined = contourPolylines(shuffle([...openChain(400), ...openChain(400, 5000)], 42))
+      .map((line) => line.map(([x, y]) => `${x},${y}`));
+    const walk = (offset: number) => Array.from({ length: 401 }, (_unused, i) => `${i + offset},${offset}`);
+    expect(joined).toHaveLength(2);
+    for (const line of joined) if (Number.parseFloat(line[0]) > Number.parseFloat(line[400])) line.reverse();
+    expect(joined.sort((a, b) => Number.parseFloat(a[0]) - Number.parseFloat(b[0]))).toEqual([walk(0), walk(5000)]);
   });
 
   it('returns nothing for no segments', () => {

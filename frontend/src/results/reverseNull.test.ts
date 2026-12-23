@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { sectionResponse, type Complex } from './crossoverFilters';
 import { withExcitationBasis } from './excitationBasis';

@@ -13,7 +13,7 @@ from typing import Any, Mapping
 from server.contracts.canonical import canonical_ascii_strict_json
 from server.workspace.api import _strictly_inside
 
-from server.cadlink.limits import MAX_WGRETURN_JSON_BYTES
+from server.cadlink.limits import MAX_WGRETURN_JSON_BYTES, MAX_WGRETURN_JSON_DEPTH
 from server.contracts.source_roles import normalize_source_role
 from server.cadlink.wgreturn import declared_domain_planes
 
@@ -24,13 +24,35 @@ _RETURN_INVENTORY_CACHE: dict[
 _RETURN_INVENTORY_CACHE_LOCK = threading.Lock()
 
 
+_NESTED_TOO_DEEPLY = "WG cannot read this model because its data is nested too deeply. Send it again from CAD."
+
+
+def _nested_too_deeply(value: Any) -> bool:
+    """Whether containers nest beyond ``MAX_WGRETURN_JSON_DEPTH``, without recursing."""
+
+    layer = [value]
+    for _ in range(MAX_WGRETURN_JSON_DEPTH + 1):
+        layer = [item for item in layer if isinstance(item, (dict, list))]
+        if not layer:
+            return False
+        layer = [child for item in layer for child in (item.values() if isinstance(item, dict) else item)]
+    return True
+
+
 def parse_return_manifest(path: Path) -> Mapping[str, Any]:
     """A return's manifest, read leniently (unvalidated). One larger than any
-    valid manifest (``MAX_WGRETURN_JSON_BYTES``) is never parsed."""
+    valid manifest (``MAX_WGRETURN_JSON_BYTES``) is never parsed, and one nested
+    deeper than any (``MAX_WGRETURN_JSON_DEPTH``) is refused here, before
+    anything that walks it or writes it out again exhausts the stack."""
 
     if path.stat().st_size > MAX_WGRETURN_JSON_BYTES:
         raise ValueError("manifest is larger than any valid return manifest")
-    parsed = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+    except RecursionError as exc:
+        raise ValueError(_NESTED_TOO_DEEPLY) from exc
+    if _nested_too_deeply(parsed):
+        raise ValueError(_NESTED_TOO_DEEPLY)
     if not isinstance(parsed, Mapping):
         raise ValueError("manifest inventory has the wrong shape")
     return parsed
@@ -54,7 +76,7 @@ def return_document_name(folder: Path) -> str | None:
 
     try:
         manifest = parse_return_manifest(folder / "wgreturn.json")
-    except (OSError, ValueError, RecursionError):
+    except (OSError, ValueError):
         manifest = None
     return manifest_document_name(manifest, folder)
 

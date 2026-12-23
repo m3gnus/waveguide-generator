@@ -16,7 +16,7 @@ import pytest
 from server.jobs.imported_setup import setup_of_request, solve_request_for, validate_setup
 from server.jobs.models import SolveRequest
 from server.solver.combine import serialize_channel_bases
-from server.solver.imported_channels import channel_basis_metadata, normalize_assembly_prescribed_result
+from server.solver.imported_channels import channel_basis_metadata, normalize_prescribed_result
 from server.solver.recombine import recombine_stored_results
 
 
@@ -55,7 +55,7 @@ def characterization(origin):
                                  sphere_pressure_complex=pressure[:, 0, :].copy(),
                                  sphere_theta_deg=np.array([0., 180.]), sphere_phi_deg=np.array([0.]),
                                  observation_angles_deg=np.array([0., 10.]), observation_planes=["horizontal"])
-        normalize_assembly_prescribed_result(native, request.geometry)
+        normalize_prescribed_result(native, request.geometry)
         results[name] = native
     metadata = channel_basis_metadata(request.geometry, record, record["source_tags"], {})
     bases = serialize_channel_bases(results, metadata_by_id=metadata)

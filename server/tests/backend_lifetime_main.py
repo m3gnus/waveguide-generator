@@ -1,4 +1,4 @@
-"""Tests-only backend entry with a private installer retirement event."""
+"""Tests-only backend entry: a private retirement event, a chosen poll interval."""
 
 from __future__ import annotations
 
@@ -19,6 +19,10 @@ def main(argv: list[str] | None = None) -> int:
     # Reject unsafe names before serve.py can create any retirement event.
     if os.name == "nt" or "WG2_TEST_RETIRE_EVENT" in os.environ:
         retire.RETIRE_IDLE_EVENT = _test_retire_event_name(os.environ.get("WG2_TEST_RETIRE_EVENT", ""))
+    if poll := os.environ.get("WG2_TEST_LIFETIME_POLL_S"):
+        from launch.backend_lifetime import BackendLifetimeThread
+
+        BackendLifetimeThread.__init__.__kwdefaults__["poll_interval"] = float(poll)
     from launch import serve
 
     return serve.main(sys.argv[1:] if argv is None else argv)

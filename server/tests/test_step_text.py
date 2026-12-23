@@ -109,6 +109,7 @@ def test_the_record_length_limit_refuses_at_its_boundary(tmp_path: Path) -> None
     path = _step(tmp_path, "#1=X(" + "0," * 4000 + "0);")
     largest = scan_step_text(path).max_record_bytes
     assert largest > 8000
+    assert scan_step_text(path, max_record_bytes=largest).max_record_bytes == largest
     with pytest.raises(StepBudgetExceeded, match="single record exceeds"):
         scan_step_text(path, max_record_bytes=largest - 1)
 

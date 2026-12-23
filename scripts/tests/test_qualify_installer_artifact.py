@@ -126,10 +126,12 @@ def test_unit_key_is_not_accepted_by_default_compiled_trust(case):
 
 
 @pytest.mark.parametrize("tag", ("v0.03.4", "v0.3.4-rc.02", "v0.3.4+build", "v0.3.4-rc.2-updates"))
-def test_bad_or_companion_tag_cannot_verify(case, tag):
+def test_bad_or_companion_tag_cannot_verify(case, monkeypatch, tag):
     args = case()
     args["tag"] = tag
-    with pytest.raises(ValueError):
+    # Refused for the tag itself, before anything it names is looked at.
+    monkeypatch.setattr(gate, "verify_snapshot", lambda *_args: pytest.fail("the tag was accepted"))
+    with pytest.raises(gate.EvidenceError):
         gate.verify(**args)
 
 
@@ -330,7 +332,15 @@ def test_outcome_records_raw_result_and_never_infers_retained_previous(case, tmp
     assert "previousKept" not in recorded["raw"]
 
 
-@pytest.mark.parametrize("value", ([], {"from": "different"}, {"from": "0.3.4-rc.1", "to": "0.3.4-rc.2", "result": "invented", "when": "now", "log": "log"}))
+OUTCOME = {"from": "0.3.4-rc.1", "to": "0.3.4-rc.2", "result": "ok", "when": "now", "log": "log"}
+
+
+@pytest.mark.parametrize("value", (
+    pytest.param([], id="not-an-object"),
+    pytest.param({**OUTCOME, "result": "invented"}, id="invented-result"),
+    pytest.param({**OUTCOME, "from": "0.3.4-rc.0"}, id="another-origin"),
+    pytest.param({**OUTCOME, "to": "0.3.4-rc.3"}, id="another-destination"),
+))
 def test_malformed_or_foreign_outcome_refused(case, tmp_path, value):
     args = case()
     path = tmp_path / "outcome.json"

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import type { EChartsOption } from 'echarts';
 import { describe, expect, it } from 'vitest';
 import { hermiteSamples, withDisplayLines } from './displayLine';

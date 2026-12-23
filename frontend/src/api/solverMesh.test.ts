@@ -33,10 +33,15 @@ describe('solver mesh stages in the status bar', () => {
       if (done !== undefined && counts.at(-1) !== done) counts.push(done);
     });
     try {
-      expect(await postSolverMesh('original request', fetcher)).toEqual(payload);
+      const body = '{ "design": {} }';
+      expect(await postSolverMesh(body, fetcher, new AbortController().signal)).toEqual(payload);
       expect(counts).toEqual([0, 1, 2, 3, 4]);
       expect(fetcher).toHaveBeenCalledOnce();
-      expect(fetcher.mock.calls[0][1]?.body).toBe('original request');
+      const sent = fetcher.mock.calls[0][1]!;
+      expect(sent.method).toBe('POST');
+      expect(sent.body).toBe(body);
+      expect(sent.signal).toBeInstanceOf(AbortSignal);
+      expect(sent.signal!.aborted).toBe(false);
       expect(new Headers(fetcher.mock.calls[0][1]?.headers).has('X-WG-Operation-Id')).toBe(true);
     } finally { unsubscribe(); }
   });
@@ -138,22 +143,6 @@ describe('postSolverMesh', () => {
     expect(reason).toBe(lifetime?.reason);
     expect(activityStore.getSnapshot()).toHaveLength(0);
   });
-  it('returns a validated result and posts the given body verbatim', async () => {
-    let sent: RequestInit | undefined;
-    const fetcher: typeof fetch = async (_input, init) => {
-      sent = init;
-      return {
-        ok: true, status: 200, headers: new Headers(), statusText: 'OK', json: async () => result,
-      } as Response;
-    };
-    const controller = new AbortController();
-    const received = await postSolverMesh('{"design":{}}', fetcher, controller.signal);
-    expect(received.stats.mesh_cache_key).toBe('abc123');
-    expect(sent?.method).toBe('POST');
-    expect(sent?.body).toBe('{"design":{}}');
-    expect(sent?.signal).toBeInstanceOf(AbortSignal);
-    expect(sent?.signal?.aborted).toBe(false);
-  });
 
   it('rejects a malformed payload rather than rendering from it', async () => {
     await expect(postSolverMesh('{}', fetcherReturning({ msh_text: 'x' })))
@@ -188,11 +177,14 @@ describe('postSolverMesh', () => {
     const fetcher: typeof fetch = async () => new Response(JSON.stringify({ detail: {
       code: 'mesh_too_large', triangles: 22001, limit: 22000, mesh_cache_key: 'a'.repeat(64),
     } }), { status: 409, headers: { 'Content-Type': 'application/json' } });
-    await expect(postSolverMesh('{}', fetcher)).rejects.toMatchObject({
+    const error = await postSolverMesh('{}', fetcher).catch((reason: Error) => reason) as Error;
+    const [triangles, limit] = [22001, 22000].map(count => new Intl.NumberFormat().format(count));
+    expect(error).toBeInstanceOf(SolverMeshTooLarge);
+    expect(error).toMatchObject({
       name: 'SolverMeshTooLarge', triangles: 22001, limit: 22000, meshCacheKey: 'a'.repeat(64),
-      message: 'This mesh has 22,001 triangles, above the limit of 22,000 for the part WG solves. Raise Max surface deviation or a mesh resolution in Simulation › Mesh, or press Solve to choose.',
+      message: `This mesh has ${triangles} triangles, above the limit of ${limit} for the part WG solves. Raise Max surface deviation or a mesh resolution in Simulation › Mesh, or press Solve to choose.`,
     } satisfies Partial<SolverMeshTooLarge>);
-    expect(readsPlain((await postSolverMesh('{}', fetcher).catch((error: Error) => error) as Error).message)).toBe(true);
+    expect(readsPlain(error.message)).toBe(true);
   });
 });
 

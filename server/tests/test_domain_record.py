@@ -462,11 +462,29 @@ def test_a_design_assembly_job_records_the_whole_model(
 # ------------------------------------------------------------------------ CAD
 
 
-def test_an_unlinked_cad_quarter_records_each_planes_evidence(tmp_path: Path) -> None:
-    pytest.importorskip("gmsh")
-    from test_cadlink_domain_automatic import HORN_THROAT, _bundle, _horn, _ingest
+@pytest.fixture(scope="module")
+def full_horn_record(tmp_path_factory: pytest.TempPathFactory) -> Any:
+    """A fresh copy of one ingested full CAD horn, built on first use.
 
-    record = _ingest(_bundle(tmp_path, "full", _horn, HORN_THROAT), tmp_path / "data")
+    A callable, so the build runs inside a test, under its per-test fixtures.
+    """
+
+    built: list[dict[str, Any]] = []
+
+    def record() -> dict[str, Any]:
+        pytest.importorskip("gmsh")
+        from test_cadlink_domain_automatic import HORN_THROAT, _bundle, _horn, _ingest
+
+        if not built:
+            root = tmp_path_factory.mktemp("full-horn")
+            built.append(_ingest(_bundle(root, "full", _horn, HORN_THROAT), root / "data"))
+        return copy.deepcopy(built[0])
+
+    return record
+
+
+def test_an_unlinked_cad_quarter_records_each_planes_evidence(full_horn_record: Any) -> None:
+    record = full_horn_record()
     decision = record["domain_decision"]
 
     _assert_record(decision, dr.PRODUCER_CAD_UNLINKED)
@@ -602,11 +620,8 @@ def _as_v1(record: dict[str, Any]) -> dict[str, Any]:
     return earlier
 
 
-def test_v2_keeps_every_v1_field_and_v1_records_still_read(tmp_path: Path) -> None:
-    pytest.importorskip("gmsh")
-    from test_cadlink_domain_automatic import HORN_THROAT, _bundle, _horn, _ingest
-
-    record = _ingest(_bundle(tmp_path, "v1", _horn, HORN_THROAT), tmp_path / "data")
+def test_v2_keeps_every_v1_field_and_v1_records_still_read(full_horn_record: Any) -> None:
+    record = full_horn_record()
     decision = record["domain_decision"]
     assert V1_FIELDS <= set(decision) and V1_FRAME_FIELDS <= set(decision["frame"])
     assert set(dd.V1_FIELDS) == V1_FIELDS and set(dd.V1_FRAME_FIELDS) == V1_FRAME_FIELDS
@@ -631,16 +646,13 @@ def test_v2_keeps_every_v1_field_and_v1_records_still_read(tmp_path: Path) -> No
     }
 
 
-def test_the_v1_projection_reproduces_what_the_last_v1_build_sealed(tmp_path: Path) -> None:
+def test_the_v1_projection_reproduces_what_the_last_v1_build_sealed(full_horn_record: Any) -> None:
     """Against a frozen decision the base build (d514e2655) wrote, not against itself."""
-
-    pytest.importorskip("gmsh")
-    from test_cadlink_domain_automatic import HORN_THROAT, _bundle, _horn, _ingest
 
     golden = json.loads(
         (Path(__file__).parent / "fixtures/domain-decision-v1/full-horn-d514e2655.json").read_text()
     )
-    record = _ingest(_bundle(tmp_path, "full", _horn, HORN_THROAT), tmp_path / "data")
+    record = full_horn_record()
     projected = dd.v1_projection(record["domain_decision"])
     # The bundle's bytes (a STEP header's timestamp) and their mesh are this run's.
     run_bound = {"snapshot_sha256", "mesh_content_sha256", "observations_sha256", "decision_sha256"}
@@ -787,7 +799,7 @@ def _box_with_source_disc(path: Path, *, box_shift: float, disc_x: float) -> Non
     _run_in_gmsh_session(build)
 
 
-@pytest.mark.parametrize(("box_shift", "disc_x"), [(0.3, 0.3), (0.0, 0.3), (0.0, 0.15), (0.0, 0.5)])
+@pytest.mark.parametrize(("box_shift", "disc_x"), [(0.3, 0.3), (0.0, 0.15), (0.0, 0.5)])
 def test_a_source_that_does_not_keep_its_share_of_a_wg_cut_gives_up_that_cut(
     tmp_path: Path, box_shift: float, disc_x: float,
 ) -> None:

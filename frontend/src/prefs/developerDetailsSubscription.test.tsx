@@ -29,18 +29,15 @@ afterEach(() => {
 });
 
 it('does not repaint detail consumers for unrelated preference edits', () => {
-  act(() => root.render(<>{Array.from({ length: 64 }, (_, index) => <DetailsFlag key={index}/>)}</>));
+  act(() => root.render(<><DetailsFlag/><DetailsFlag/></>));
   const initialRenders = renders;
   const html = host.innerHTML;
-  const started = performance.now();
-  for (let index = 0; index < 20; index += 1) {
-    act(() => preferencesStore.update({ smoothing: index % 2 === 0 ? '1/3' : 'none', runSequenceNext: index + 2 }));
+  for (const edit of [{ smoothing: '1/3', runSequenceNext: 2 }, { smoothing: 'none', runSequenceNext: 21 }] as const) {
+    act(() => preferencesStore.update(edit));
+    expect(preferencesStore.getSnapshot()).toMatchObject(edit);
+    expect(host.innerHTML).toBe(html);
+    expect(renders).toBe(initialRenders);
   }
-  console.info(JSON.stringify({ benchmark: 'developer details', updates: 20, consumers: 64,
-    renders: renders - initialRenders, ms: performance.now() - started, identicalHtml: host.innerHTML === html }));
-  expect(host.innerHTML).toBe(html);
-  expect(preferencesStore.getSnapshot()).toMatchObject({ smoothing: 'none', runSequenceNext: 21 });
-  expect(renders).toBe(initialRenders);
 });
 
 it('updates detail consumers for direct edits and durable preference hydration', () => {

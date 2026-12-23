@@ -78,24 +78,34 @@ for (const name of solverNames) {
       return withSolver(sketch, s => { const r = s.solve({ mode: 'full' }); expect(r.status).toBe('ok');
         expect(residual(sketch, sketch.constraints[0], r.points)).toBeLessThan(1e-5); });
     });
+    if (caps.constraints.pointOnArc.support === 'unsupported') it('pointOnArc is refused by name, without moving a point or starting a drag', () => {
+      // On the arc's circle, but on the span the arc does not cover: a solver that
+      // only knows the circle would call this solved.
+      const sketch: Sketch = { entities: [point('c', 0, 0, true), point('s', 10, 0, true), point('e', 0, 10, true),
+        point('p', -10, 0), arc('a', 'c', 's', 'e')], constraints: [{ id: 'span', kind: 'pointOnArc', point: 'p', arc: 'a' }] };
+      return withSolver(sketch, s => { const r = s.solve({ mode: 'full' });
+        expect(r.status).toBe('unsupported'); expect(r.reason).toContain('pointOnArc'); expect(r.points).toEqual(pointsOf(sketch));
+        expect(() => s.beginDrag(['p'])).toThrow('pointOnArc');
+        expect(() => s.dragTo([{ pointId: 'p', x: 1, y: 1 }])).toThrow('beginDrag'); });
+    });
     for (const sample of diagnosticCases) {
       const missing = sample.sketch.constraints.find(c => caps.constraints[c.kind].support === 'unsupported');
-      const run = () => withSolver(sample.sketch, s => {
+      const run = (dof = sample.expected.dof === undefined ? undefined : [sample.expected.dof]) => withSolver(sample.sketch, s => {
         const r = s.solve({ mode: 'full' });
         expect(r.status, sample.expected.note).toBe(sample.expected.valid ? 'ok' : 'failed');
-        if (sample.expected.dof !== undefined) expect(r.dof, sample.expected.note).toBe(sample.expected.dof);
+        if (dof) expect(dof, sample.expected.note).toContain(r.dof);
         const allowed = [...sample.sketch.entities, ...sample.sketch.constraints].map(e => e.id);
         for (const id of [...r.conflicting ?? [], ...r.redundant ?? [], ...r.partiallyRedundant ?? []]) expect(allowed).toContain(id);
       });
-      if (missing) it.skip(`${sample.name} DOF — ${caps.constraints[missing.kind].detail}`, run);
+      if (missing) it.skip(`${sample.name} DOF — ${caps.constraints[missing.kind].detail}`, () => run());
       // Four coordinates minus the rank-one equation y_a - y_b = 0 = 3 DOF.
-      // slvs 3.2.0 reports 2 for two copies. Keep the DOF assertion intact, but check status separately
-      // so that only the known DOF defect is expected to fail.
+      // slvs 3.2.0 reports 2 for two copies. Only that DOF is expected to fail; every other
+      // answer, including a third DOF, fails the ordinary test.
       else if (name === 'slvs' && sample.name === 'duplicate constraint') {
-        it.fails(`${sample.name} DOF`, run);
-        it(`${sample.name} status`, () => withSolver(sample.sketch, s => { expect(s.solve({ mode: 'full' }).status).toBe('ok'); }));
+        it.fails(`${sample.name} DOF`, () => withSolver(sample.sketch, s => { expect(s.solve({ mode: 'full' }).dof).toBe(sample.expected.dof); }));
+        it(`${sample.name} status, diagnosis and known DOF`, () => run([2, 3]));
       }
-      else it(`${sample.name} DOF`, run);
+      else it(`${sample.name} DOF`, () => run());
       if (sample.expected.conflicting.length) {
         const test = () => withSolver(sample.sketch, s => {
           const r = s.solve({ mode: 'full' });

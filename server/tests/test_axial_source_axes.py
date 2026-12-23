@@ -144,9 +144,13 @@ def test_a_source_the_mirror_does_not_touch_is_never_projected_but_flagged() -> 
 
 def test_the_axis_does_not_depend_on_which_channel_or_frame_asks() -> None:
     nodes, triangles = _cap(half_angle_deg=25.0)
-    text = _msh(nodes, [(101, t) for t in triangles] + [(102, t) for t in triangles])
+    # The second cap is wound the other way, so a swapped tag shows.
+    text = _msh(nodes, [(101, t) for t in triangles] + [(102, t[::-1]) for t in triangles])
     both = resolve_source_axes(text, [101, 102])
-    assert both[101].axis == both[102].axis == (0.0, 0.0, 1.0)
+    assert both[101].axis == (0.0, 0.0, 1.0)
+    assert both[102].axis == (0.0, 0.0, -1.0)
+    for tag in (101, 102):
+        assert resolve_source_axes(text, [tag])[tag] == both[tag]
 
 
 def test_prepare_axial_drive_records_contract_axes_and_only_for_axial_channels() -> None:

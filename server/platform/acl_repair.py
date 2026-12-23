@@ -242,7 +242,12 @@ def _is_reparse_point(path: Path | str) -> bool:
     path is never mistaken for a safe ordinary one.
     """
 
-    metadata = Path(path).lstat()
+    return is_reparse_metadata(Path(path).lstat())
+
+
+def is_reparse_metadata(metadata: os.stat_result) -> bool:
+    """The same answer from an lstat the caller already has."""
+
     return stat.S_ISLNK(metadata.st_mode) or bool(
         getattr(metadata, "st_file_attributes", 0)
         & stat.FILE_ATTRIBUTE_REPARSE_POINT

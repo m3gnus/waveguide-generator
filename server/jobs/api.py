@@ -91,6 +91,9 @@ from server.platform.restart import UPDATE_RESTART_PENDING, RestartApproval
 
 logger = logging.getLogger(__name__)
 
+#: A run's kept field data is damaged; only a new solve brings it back.
+FIELD_DATA_UNREADABLE = "WG could not read this run’s field data. Solve the design again."
+
 
 class RadiationImpedanceAperture(BaseModel):
     name: str
@@ -836,7 +839,7 @@ def create_jobs_router(
             logger.warning("Request failed: %s", exc)
             raise HTTPException(
                 status_code=410,
-                detail="WG could not read this run’s field data. Solve the design again.",
+                detail=FIELD_DATA_UNREADABLE,
             ) from exc
         except FieldPlaneUnsupported as exc:
             # Any refusal that names both a code and a remedy gets the full
@@ -959,7 +962,8 @@ def create_jobs_router(
         try:
             payload = await asyncio.to_thread(runtime.store.load_fem_field, job_id, frequency, channel)
         except FemFieldCorrupt as exc:
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
+            logger.warning("Request failed: %s", exc)
+            raise HTTPException(status_code=500, detail=FIELD_DATA_UNREADABLE) from exc
         except FemFieldInvalidSelection as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         if payload is None:
@@ -993,7 +997,7 @@ def create_jobs_router(
             raise HTTPException(status_code=504, detail=str(exc)) from exc
         except (ArtifactCorrupt, FemFieldCorrupt) as exc:
             logger.warning("Request failed: %s", exc)
-            raise HTTPException(status_code=410, detail="WG could not read this run’s field data. Solve the design again.") from exc
+            raise HTTPException(status_code=410, detail=FIELD_DATA_UNREADABLE) from exc
         except FieldPlaneEvaluationFailed as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
         if payload is None:

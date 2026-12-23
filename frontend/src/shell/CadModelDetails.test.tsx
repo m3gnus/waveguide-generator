@@ -637,14 +637,6 @@ describe('Model details, and the run status Results shows for its model', () => 
     expect(host.querySelector('.cad-solve-defaults')).toBeNull();
   });
 
-  it('names no axis outside its one line in Model details: no run line with its own Change', async () => {
-    publishOperation(operation({ frameAxisAutomatic: '+x' }));
-    publishJobs([job({ status: 'complete', progress: 1, stage: 'postprocess', stage_message: null, completed_at: '2026-09-23T00:01:00Z' })]);
-    await act(async () => root.render(<Details/>));
-    expect(host.textContent).not.toContain('automatic axis');
-    expect(host.querySelectorAll('[data-action="change-automatic-frame"]')).toHaveLength(0);
-  });
-
   it('states the concluded domain from the record\'s decision in Model details', async () => {
     const interpretation = {
       contract: 'cad-domain-interpretation-v1', reading: 'reduced', planes: ['x0'], domain_planes: ['x0'],

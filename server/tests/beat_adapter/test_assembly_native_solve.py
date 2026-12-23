@@ -109,16 +109,14 @@ def test_every_producer_can_mix_prescribed_and_driven_channels(solid, record):
     from server.jobs.runtime.imported_refusals import _imported_request_refusal
 
     payload = request().model_dump(mode="json")
-    refusal = _imported_request_refusal(request(), {})
-    assert refusal is None or refusal[0] != "exterior_transducer_mixed_channels"
+    assert _imported_request_refusal(request(), record, solid) is None
     payload["geometry"]["required_features"] = []
     payload["geometry"]["driver_groups"][1].pop("member_processing")
     payload["geometry"].pop("combine")
     with pytest.raises(ValidationError, match="identical motion and drivers"):
         SolveRequest.model_validate(payload)
     payload["geometry"]["driver_groups"] = None
-    refusal = _imported_request_refusal(SolveRequest.model_validate(payload), {})
-    assert refusal is None or refusal[0] != "exterior_transducer_mixed_channels"
+    assert _imported_request_refusal(SolveRequest.model_validate(payload), cad, solid) is None
 
 
 @pytest.mark.parametrize(("gain", "message"), [({"mode": "max"}, "maximum-output")])
@@ -443,11 +441,17 @@ def test_wired_submission_selects_by_coupled_capability(engine, available, metal
     )
     if available and engine in {"auto", "beat-cpu", "beat-metal"}:
         resolved = asyncio.run(resolve_imported_submission(validated, registry, request_refusal=None))
-        assert resolved.engine_name in {"beat-cpu", "beat-metal"}
+        expected = "beat-metal" if engine == "auto" else engine
+        plan = resolved.symmetry_metadata["solver_plan"]
+        assert (plan["requested"], plan["engine"]) == (engine, expected)
+        assert (resolved.engine_name, resolved.request.options.engine) == (expected, expected)
         assert resolved.request.geometry.wiring_groups == validated.geometry.wiring_groups
     elif metal_couples and engine == "metal":
         resolved = asyncio.run(resolve_imported_submission(validated, registry, request_refusal=None))
-        assert resolved.engine_name == "metal"
+        plan = resolved.symmetry_metadata["solver_plan"]
+        assert (plan["requested"], plan["engine"]) == ("metal", "metal")
+        assert (resolved.engine_name, resolved.request.options.engine) == ("metal", "metal")
+        assert resolved.request.geometry.wiring_groups == validated.geometry.wiring_groups
     else:
         # Metal-BEM is named only where this host declares its coupled drivers.
         need = "BEAT CPU, BEAT Metal or Metal-BEM;" if metal_couples else "BEAT CPU or BEAT Metal;"

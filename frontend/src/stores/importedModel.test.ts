@@ -60,7 +60,8 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('openImported', () => {
-  it.each(['workspace', 'model', 'setup'].flatMap(read => ['headers', 'body', 'aborted body'].map(stage => ({ read, stage }))))(
+  it.each([...['headers', 'body', 'aborted body'].map(stage => ({ read: 'workspace', stage })),
+    ...['model', 'setup'].map(read => ({ read, stage: 'aborted body' }))])(
     'settles a stalled $read $stage read and can retry the identical saved setup', async ({ read, stage }) => {
       vi.useFakeTimers();
       vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => {
@@ -502,17 +503,6 @@ describe('the last model', () => {
     expect(readLastModel('file')).toBeNull();
   });
 
-  it('leaves a CAD model that was never solved alone: nothing to show, nothing to clear', async () => {
-    rememberLastModel({ model_id: 'wgl_project', input: 'cad' });
-    workspaceModeStore.setMode('cad');
-    workspaceModeStore.setImportedInput('cad');
-    const fetcher = vi.fn<typeof fetch>(async (url) => String(url).includes('/setup')
-      ? json({ setup: null }) : json({ model: { model_id: 'wgl_project', producer: 'cad', display_name: 'Speaker' }, latest_prepared: { ...mesh, producer: 'cad' }, original_available: false }));
-    expect(await reopenLastModel(fetcher)).toBe(false);
-    expect(useImportedModelStore.getState().phase).toBe('empty');
-    expect(readLastModel('cad')).toEqual({ model_id: 'wgl_project', input: 'cad' });
-  });
-
   const status = (code: number, error = 'internal') => vi.fn<typeof fetch>(async () => json({ error: { code: error, message: `refused ${code}` } }, code));
 
   it('keeps the pointer through a transient failure, and clears it after two starts in a row that fail', async () => {
@@ -584,10 +574,13 @@ describe('the last model', () => {
     workspaceModeStore.setImportedInput('cad');
     const fetcher = vi.fn<typeof fetch>(async (url) => String(url).includes('/setup')
       ? json({ setup: null }) : json({ model: { model_id: 'wgl_project', producer: 'cad', display_name: 'Speaker' }, latest_prepared: { ...mesh, producer: 'cad' }, original_available: false }));
+    // Without an opener: nothing to show, and nothing is forgotten.
+    expect(await reopenLastModel(fetcher)).toBe(false);
+    expect(useImportedModelStore.getState().phase).toBe('empty');
+    expect(readLastModel('cad')).toEqual({ model_id: 'wgl_project', input: 'cad' });
     const openUnsolved = vi.fn(async () => true);
     expect(await reopenLastModel(fetcher, { openUnsolved })).toBe(true);
     expect(openUnsolved).toHaveBeenCalledWith({ model_id: 'wgl_project', input: 'cad' }, expect.objectContaining({ ingest_id: mesh.ingest_id }));
-    expect(await reopenLastModel(fetcher)).toBe(false);
     expect(readLastModel('cad')).not.toBeNull();
   });
 

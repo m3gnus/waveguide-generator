@@ -36,9 +36,8 @@ def test_unknown_provider_preserves_warning(caplog, monkeypatch):
 
 
 @pytest.mark.parametrize("backend", ["cpu", "metal", "cuda", "rocm"])
-@pytest.mark.parametrize("value", ["hbb", "legacy", "unknown"])
-def test_obsolete_setting_cannot_change_solve_route(runtime, monkeypatch, backend, value):
-    monkeypatch.setenv(provider.PROVIDER_ENV, value)
+def test_obsolete_setting_cannot_change_solve_route(runtime, monkeypatch, backend):
+    monkeypatch.setenv(provider.PROVIDER_ENV, "hbb")
     result = beat.solve_beat_from_msh_text(
         Path(beat.__file__).with_name("warmup_mesh.msh").read_text(),
         SolverContext(design=None, frequency_range=(300., 500.), num_frequencies=2),

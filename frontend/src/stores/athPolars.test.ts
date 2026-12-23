@@ -1,10 +1,10 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import {
   MIN_POLAR_DISTANCE_M,
   athPolarObservationOrigin,
   athPolarOverrides,
   designWireWithAthPolars,
-  polarUiFromAthBlocks,
   replaceAthPolarBlocks,
 } from './athPolars';
 
@@ -42,7 +42,7 @@ describe('ATH directivity config compatibility', () => {
   });
 
   it('reads old ATH H/V blocks, including the historical 270 degree vertical plane', () => {
-    const polar = polarUiFromAthBlocks({
+    const polar = athPolarOverrides({
       'ABEC.Polars:SPL_H': {
         items: { MapAngleRange: '0,180,37', Distance: '2', NormAngle: '10' },
         lines: [],
@@ -59,11 +59,7 @@ describe('ATH directivity config compatibility', () => {
       angleStep: 5,
       distance: 2,
       normAngle: 10,
-      diagonalAngle: 45,
       enabledAxes: ['horizontal', 'vertical'],
-      observationOrigin: 'mouth',
-      sphericalSampling: false,
-      fieldPlane: true,
     });
   });
 
@@ -122,7 +118,12 @@ describe('ATH directivity config compatibility', () => {
 
     // Classifying by inclination alone made this block vertical on reopening,
     // so the only enabled plane silently changed to one the user never picked.
-    expect(polarUiFromAthBlocks(written)).toMatchObject({
+    expect(athPolarOverrides(written)).toEqual({
+      angleStart: 0,
+      angleEnd: 180,
+      angleStep: 5,
+      distance: 2,
+      normAngle: 10,
       enabledAxes: ['diagonal'],
       diagonalAngle: 90,
     });
@@ -131,7 +132,7 @@ describe('ATH directivity config compatibility', () => {
   it('still reads an imported H block by its inclination, not its name', () => {
     // Only WG's own SPL_D settles a cardinal ambiguity. A hand-written file
     // that puts a real diagonal in an H-named block still means the diagonal.
-    expect(polarUiFromAthBlocks({
+    expect(athPolarOverrides({
       'ABEC.Polars:SPL_H': {
         items: { MapAngleRange: '0,180,37', Distance: '2', NormAngle: '10', Inclination: '35' },
         lines: [],

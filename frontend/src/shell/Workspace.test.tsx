@@ -7,6 +7,8 @@ import {
   createDefaultLayout,
   createResizeLayoutHandler,
   isTrustworthySize,
+  LAYOUT_KEY,
+  LAYOUT_MODE_KEY,
   layoutMode,
   nextLayoutAction,
   restoreDisposition,
@@ -77,8 +79,9 @@ describe('Workspace', () => {
     expect(api.removePanel).not.toHaveBeenCalled();
   });
 
-  it('ignores a stored old-key parameter layout and falls back to the new default', async () => {
-    localStorage.setItem('wg2.dockview.layout.v1', JSON.stringify({ panels: { parameters: { id: 'parameters', contentComponent: 'parameters', title: 'Parameters' } } }));
+  it('replaces an unreadable stored layout with the default, and saves that', async () => {
+    localStorage.setItem(LAYOUT_MODE_KEY, layoutMode(window.innerWidth));
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ panels: { parameters: { id: 'parameters', contentComponent: 'parameters', title: 'Parameters' } } }));
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     await act(async () => {
       root.render(<Workspace resetKey={0}/>);
@@ -87,6 +90,14 @@ describe('Workspace', () => {
     expect(host.textContent).toContain('Geometry');
     expect(host.textContent).toContain('Simulation');
     expect(host.textContent).not.toContain('Parameters');
+    // Gone before the default is written over it.
+    expect(localStorage.getItem(LAYOUT_KEY)).toBeNull();
+    expect(localStorage.getItem(LAYOUT_MODE_KEY)).toBeNull();
+    act(() => root.unmount());
+    expect(Object.keys(JSON.parse(localStorage.getItem(LAYOUT_KEY)!).panels)).toEqual(expect.arrayContaining(['geometry', 'simulation']));
+    root = createRoot(host);
+    await act(async () => { root.render(<Workspace resetKey={0}/>); await Promise.resolve(); });
+    expect(host.textContent).toContain('Geometry');
     expect(error).not.toHaveBeenCalled();
     error.mockRestore();
   });

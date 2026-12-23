@@ -5,7 +5,6 @@ from __future__ import annotations
 from copy import deepcopy
 
 import numpy as np
-import pytest
 
 from server.exports.cad_geometry import cad_mesher_config, resolve_cad_geometry
 from server.exports.sizing import _with_resolution
@@ -76,11 +75,12 @@ def test_cad_geometry_is_the_full_throat_centred_model_with_export_corners() -> 
     np.testing.assert_allclose(throat.mean(axis=0), [0.0, 0.0, 0.0], atol=1e-9)
 
 
-@pytest.mark.parametrize("mesh", [{}, {"mouth_resolution": 3, "throat_resolution": 1.5}])
-def test_cad_geometry_does_not_follow_the_solve(mesh) -> None:
+def test_cad_geometry_does_not_follow_the_solve() -> None:
     default = resolve_cad_geometry(_seed())
-    other = resolve_cad_geometry(_seed(**mesh))
-    np.testing.assert_array_equal(
-        np.asarray(default.resolved.geometry.inner_points),
-        np.asarray(other.resolved.geometry.inner_points),
-    )
+    for mesh in ({}, {"mouth_resolution": 3, "throat_resolution": 1.5}):
+        other = resolve_cad_geometry(_seed(**mesh))
+        np.testing.assert_array_equal(
+            np.asarray(default.resolved.geometry.inner_points),
+            np.asarray(other.resolved.geometry.inner_points),
+            err_msg=f"solve mesh {mesh}",
+        )

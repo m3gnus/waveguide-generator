@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import math
 import zipfile
 
 from fastapi import FastAPI
@@ -11,7 +12,8 @@ import numpy as np
 import pytest
 
 from server.jobs.api import FemFieldPresentation, create_jobs_router
-from server.jobs.fem_field import _pressure_slice
+from server.jobs.bem_traces import load_bem_traces
+from server.jobs.fem_field import FemFieldCorrupt, _pressure_slice, load_fem_field_payload
 from server.jobs.models import JobItem, JobStatusResponse
 from server.jobs.runtime import JobRuntime
 from server.jobs.store import JobStore
@@ -217,11 +219,25 @@ def test_pressure_skip_reads_are_bounded(tmp_path, monkeypatch):
 def test_fortran_pressure_is_subset_without_changing_the_wire_shape(field_app, field_arrays):
     app, store = field_app
     store.store_fem_field_arrays("field", {**field_arrays, "pressure": np.asfortranarray(field_arrays["pressure"])})
-    status, payload, _ = _get(app, query="frequency=1000&channel=rear")
+    status, payload, _ = _get(app, query="frequency=1000&channel=front")
     assert status == 200
-    np.testing.assert_array_equal(
-        np.frombuffer(base64.b64decode(payload["pressure_real"]), dtype="<f4"),
-        field_arrays["pressure"][1, 1].real)
+    # An off-diagonal entry: [1, 1] has the same place in either axis order.
+    for name, part in (("pressure_real", "real"), ("pressure_imag", "imag")):
+        np.testing.assert_array_equal(
+            np.frombuffer(base64.b64decode(payload[name]), dtype="<f4"),
+            getattr(field_arrays["pressure"][1, 0], part))
+
+
+def test_fortran_slice_continues_its_stride_across_read_blocks(tmp_path):
+    # Six entries per node, so the reader's 65536-entry block ends inside a node.
+    shape = (3, 2, 11000)
+    pressure = np.arange(math.prod(shape), dtype=np.float64).reshape(shape) * (1 - 2j)
+    path = tmp_path / "field.npz"
+    np.savez(path, pressure=np.asfortranarray(pressure))
+    with zipfile.ZipFile(path) as archive:
+        for frequency, channel in ((0, 1), (2, 0), (2, 1)):
+            np.testing.assert_array_equal(
+                _pressure_slice(archive, frequency, channel, shape), pressure[frequency, channel])
 
 
 @pytest.mark.parametrize("legacy_marker", [True, False])
@@ -261,6 +277,33 @@ def test_v2_refuses_invalid_normalization_axes_and_voltage(field_app, field_arra
         "drive_normalization": np.array(normalization), "transducer_reference_voltage_v": np.array(voltage)})
     status, payload, _ = _get(app)
     assert status == 500
+    assert payload["detail"] == "WG could not read this run’s field data. Solve the design again."
+
+
+@pytest.mark.parametrize("load", [load_fem_field_payload, load_bem_traces])
+def test_damaged_compressed_data_is_reported_as_a_damaged_file(tmp_path, field_arrays, load):
+    path = tmp_path / "field.npz"
+    np.savez_compressed(path, **field_arrays)
+    content = bytearray(path.read_bytes())
+    with zipfile.ZipFile(path) as archive:
+        for member in archive.infolist():
+            name, extra = content[member.header_offset + 26], content[member.header_offset + 28]
+            content[member.header_offset + 30 + name + extra] = 0xFF  # No deflate block starts so.
+    path.write_bytes(content)
+    with pytest.raises(FemFieldCorrupt):
+        load(path, 1000., "front")
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_each_of_two_nearly_equal_frequencies_shows_its_own_field(tmp_path, field_arrays, index):
+    """The frequencies lie closer together than the tolerance a request is matched with."""
+    frequencies = np.asarray([1000., 1000.0000005])
+    path = tmp_path / "field.npz"
+    np.savez(path, **{**field_arrays, "frequencies_hz": frequencies})
+    payload = load_fem_field_payload(path, float(frequencies[index]), "front")
+    assert payload["frequency_hz"] == frequencies[index]
+    np.testing.assert_array_equal(np.frombuffer(base64.b64decode(payload["pressure_real"]), "<f4"),
+                                  field_arrays["pressure"][index, 0].real)
 
 
 @pytest.mark.parametrize("old_voltage", [None, 0.])
@@ -275,3 +318,51 @@ def test_ideal_v2_field_accepts_missing_or_legacy_zero_voltage(field_app, field_
     assert status == 200
     assert payload["drive_normalization"] == "unit_acceleration"
     assert "transducer_reference_voltage_v" not in payload or payload["transducer_reference_voltage_v"] is None
+
+
+def test_reflected_surfaces_face_outward_and_stay_with_their_own_region(tmp_path):
+    """Each mirror image of a two-region quarter keeps winding, region and pressure."""
+
+    corner = np.array([[0., 0., 0.], [10., 0., 0.], [0., 10., 0.], [0., 0., 10.]])
+    outside, cap = [1, 2, 3], [0, 3, 2]  # the slanted face, and the one lying on x = 0
+    points = [corner, corner + [0., 0., 50.]]
+    values = np.arange(1., 9.) * (1 - 2j)
+    arrays = {
+        "schema": np.array("wg-fem-field-store-v1"), "phasor_convention": np.array("exp(-i omega t)"),
+        "drive_normalization": np.array("unit_acceleration_m_per_s2"), "frequencies_hz": np.array([100.]),
+        "channel_ids": np.array(["front"]), "region_ids": np.array(["lower", "upper"]),
+        "symmetry_planes": np.array(["x0", "y0"]), "pressure": values[None, None],
+    }
+    for index, xyz in enumerate(points):
+        arrays[f"points_mm_{index}"] = xyz
+        arrays[f"tetrahedra_{index}"] = np.array([[0, 1, 2, 3]])
+        arrays[f"surface_names_{index}"] = np.array([
+            f"wg-fem-v1|region={index}|group=walls|kind=rigid",
+            f"wg-fem-v1|region={index}|group=_symmetry|kind=rigid"])
+        arrays[f"surface_triangles_{index}_0"] = np.array([outside])
+        arrays[f"surface_triangles_{index}_1"] = np.array([cap])
+    path = tmp_path / "field.npz"
+    np.savez(path, **arrays)
+
+    payload = load_fem_field_payload(path, None, None)
+
+    def decode(encoded, dtype):
+        return np.frombuffer(base64.b64decode(encoded), dtype=dtype)
+
+    xyz = decode(payload["points_mm"], "<f4").reshape(-1, 3)
+    pressure = decode(payload["pressure_real"], "<f4") + 1j * decode(payload["pressure_imag"], "<f4")
+    assert [surface["name"] for surface in payload["surfaces"]] == [
+        f"wg-fem-v1|region={index}|group=walls|kind=rigid" for index in range(2)]
+    for index, surface in enumerate(payload["surfaces"]):
+        faces = decode(surface["triangles"], "<u4").reshape(-1, 3)
+        assert len(faces) == 4  # one per quadrant
+        corners = xyz[faces]
+        # The slanted face looks away from the axis and up, in every quadrant.
+        normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        quadrants = np.sign(corners.mean(axis=1)[:, :2])
+        assert {tuple(q) for q in quadrants} == {(1, 1), (-1, 1), (1, -1), (-1, -1)}
+        np.testing.assert_allclose(normals, 100. * np.column_stack([quadrants, np.ones(4)]))
+        # Every corner is the mirror image of its own region's node, with that node's pressure.
+        for corner_xyz, sample in zip(corners.reshape(-1, 3), pressure[faces].ravel()):
+            node, = np.flatnonzero((points[index] == np.abs(corner_xyz)).all(axis=1))
+            assert sample == values[4 * index + node]

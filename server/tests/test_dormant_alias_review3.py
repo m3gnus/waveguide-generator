@@ -20,7 +20,7 @@ def _source(prefix, coeff, top):
 
 @pytest.mark.parametrize("prefix", ["", "; MWG config\n"])
 @pytest.mark.parametrize("coeff", _DORMANT)
-def test_inactive_rosse_keeps_base_family(prefix, coeff, monkeypatch):
+def test_inactive_rosse_keeps_base_family(prefix, coeff):
     source = _source(prefix, coeff, "Length = 60\nThroat.Diameter = 12\n"
                      "Coverage.Angle = 30\nThroat.Angle = 5\nOS.k = 1")
     if not prefix:
@@ -42,8 +42,7 @@ def test_inactive_rosse_keeps_base_family(prefix, coeff, monkeypatch):
     assert reopened.formula == d.formula
     assert reopened.root.L.constant_value() == 60
     assert reopened.extra_blocks["ROSSE"].items == d.extra_blocks["ROSSE"].items
-    # An ignored legacy coefficient must never reach the old-pin refusal.
-    monkeypatch.setattr("server.design.throat_stretch.mesher_supports_stretch", lambda: False)
+    # An ignored legacy coefficient must never reach the mesher.
     config = design_to_mesher_config(d)
     assert config["formula"] == "OSSE"
     assert "s1" not in config["profile"] and "s2" not in config["profile"]

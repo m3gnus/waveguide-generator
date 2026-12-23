@@ -59,12 +59,32 @@ def test_cancelled_prefix_keeps_received_rms_rows_and_cleans_staging(runtime, bu
     assert all(not path.exists() for path in runtime.paths)
 
 
-def test_callback_error_closes_stream_and_preserves_exception(runtime, built):
+def test_status_callback_error_closes_stream_and_preserves_exception(runtime, built, tmp_path):
     def status(message):
         if "compiling solve" in message:
             raise LookupError("caller stopped")
     with pytest.raises(LookupError, match="caller stopped"):
         bridge.solve_transducer_compiled(built, status_callback=status)
+    # The error is held until the submission returns; its stream is closed then.
+    assert [stream.closed for stream in runtime.streams] == [True]
+    assert not list(tmp_path.glob("wg2-beat-solve-*"))
+
+
+def test_result_callback_error_closes_stream_and_preserves_exception(runtime, built):
+    stopped, received = LookupError("caller stopped at a result"), []
+
+    def on_result(sweep):
+        received.append(len(sweep.rows))
+        # The solve is under way: its stream is open and its files are staged.
+        assert [stream.closed for stream in runtime.streams] == [False]
+        assert runtime.paths and all(path.exists() for path in runtime.paths)
+        raise stopped
+
+    with pytest.raises(LookupError) as caught:
+        bridge.solve_transducer_compiled(built, on_frequency_result=on_result)
+    assert caught.value is stopped
+    assert received == [1]
+    assert [stream.closed for stream in runtime.streams] == [True]
     assert all(not path.exists() for path in runtime.paths)
 
 

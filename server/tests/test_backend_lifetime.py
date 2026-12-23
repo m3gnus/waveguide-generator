@@ -102,13 +102,20 @@ def test_predicate_error_keeps_hold():
     assert hold.held and "request_stop" not in events
 
 
-@pytest.mark.parametrize("scope, counted", [
-    ({"type": "http", "method": "GET", "path": "/health"}, False),
-    *[({"type": "http", "method": method, "path": path}, False) for method, path in QUIET_REQUEST_ROUTES],
-    ({"type": "http", "method": "POST", "path": "/api/solve"}, True),
+@pytest.mark.parametrize("method, path, counted, finish", [
+    # Every way a request can end, for a quiet read, a quiet write and real work.
+    *[(method, path, counted, finish)
+      for method, path, counted in (("GET", "/health", False),
+                                    ("POST", "/api/cadlink/fusion-status", False),
+                                    ("POST", "/api/solve", True))
+      for finish in ("normal", "exception", "disconnect")],
+    # The other quiet routes share that one path through the tracker.
+    *[(method, path, False, "normal") for method, path in sorted(
+        set(QUIET_REQUEST_ROUTES) - {("GET", "/health"), ("POST", "/api/cadlink/fusion-status")})],
 ])
-@pytest.mark.parametrize("finish", ["normal", "exception", "disconnect"])
-def test_http_activity_is_counted_until_finally(scope, counted, finish):
+def test_http_activity_is_counted_until_finally(method, path, counted, finish):
+    scope = {"type": "http", "method": method, "path": path}
+
     async def scenario():
         entered, release = asyncio.Event(), asyncio.Event()
         clock = [0.0]
@@ -195,21 +202,6 @@ def test_runtime_lanes_hold_work_without_store_reads(field):
     setattr(runtime, field, ("job",))
     tracker = ActivityTracker(SimpleNamespace(state=SimpleNamespace(jobs_runtime=runtime)))
     assert asyncio.run(tracker.holds_work())
-
-
-@pytest.mark.parametrize("delivery", ["absent", "idle", "active", "error"])
-def test_delivery_activity_holds_work(delivery):
-    state = SimpleNamespace(jobs_runtime=None)
-
-    def in_flight():
-        if delivery == "error":
-            raise RuntimeError("delivery state unavailable")
-        return delivery == "active"
-
-    if delivery != "absent":
-        state.cad_delivery_in_flight = in_flight
-    tracker = ActivityTracker(SimpleNamespace(state=state))
-    assert asyncio.run(tracker.holds_work()) is (delivery in {"active", "error"})
 
 
 @pytest.mark.parametrize("pass_fails", [False, True])
@@ -527,8 +519,11 @@ def test_retire_thread_does_not_release_hold_when_retiring(retire_thread_driver)
 
 
 @pytest.mark.parametrize("lifetime", ["headless", "contained"])
-@pytest.mark.parametrize("initially_set", [False, True])
-@pytest.mark.parametrize("failure", [None, "interface", "port", "temporary", "app", "thread start"])
+@pytest.mark.parametrize("failure, initially_set", [
+    *[(failure, initially_set) for failure in (None, "app", "thread start") for initially_set in (False, True)],
+    # These exits come before the signal exists, so its state cannot matter.
+    ("interface", False), ("port", False), ("temporary", False),
+])
 def test_serve_creates_and_passes_early_signal(tmp_path, monkeypatch, retire_event, initially_set, failure, lifetime):
     from launch import backend_lifetime, serve
     from server.solver.beat_runtime import retire

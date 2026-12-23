@@ -30,16 +30,50 @@ def test_absolute_launch_paths_required(launch, field, value):
     assert not children
 
 
-def test_accept_refreshes_idle_window_after_successful_hello(launch):
-    key, directory, children = launch
-    record = spawn.start_host(key, directory, idle_timeout=0.5)
-    time.sleep(0.3)
-    with record.endpoint.connect(1) as connection:
-        ipc.send_frame(connection, r.hello_message(record))
-        assert ipc.receive_frame(connection)['type'] == 'hello_ok'
-        time.sleep(0.3)
-        assert children[0].returncode is None
-        wait_until(lambda: children[0].returncode is not None)
+def test_accept_refreshes_idle_window_after_successful_hello(launch, monkeypatch):
+    """The accept alone restarts the idle window, once the peer has gone again."""
+    key, directory, _ = launch
+    now = [100.0]
+    monkeypatch.setattr(host, 'suspend_aware_monotonic', lambda: now[0])
+    owner = host.WorkerHost(key, directory, idle_timeout=0.5, engine_factory=EngineWorker)
+    owner.bind()
+    listener = owner._server
+
+    class PolledListener:
+        polls = 0
+
+        def settimeout(self, value):
+            listener.settimeout(value)
+
+        def accept(self):
+            self.polls += 1
+            return listener.accept()
+
+        def close(self):
+            listener.close()
+
+    polled = owner._server = PolledListener()
+
+    def idle_check_at(value):
+        now[0] = value
+        begun = polled.polls
+        # The second accept begun from here follows a whole check at this time.
+        wait_until(lambda: owner._stopping.is_set() or polled.polls >= begun + 2)
+
+    with serving(owner) as thread:
+        wait_until(lambda: polled.polls)
+        now[0] = 100.3
+        with owner.record.endpoint.connect(1) as connection:
+            ipc.send_frame(connection, r.hello_message(owner.record))
+            assert ipc.receive_frame(connection)['type'] == 'hello_ok'
+        # A pending peer keeps the host by itself, so let it leave first.
+        wait_until(lambda: not owner._pending)
+        idle_check_at(100.6)
+        assert not owner._stopping.is_set()
+        now[0] = 100.81
+        thread.join()  # Ends on its own, or pytest's own timeout reports it.
+        assert owner._stopping.is_set()
+        assert 'idle exit' in r.log_path(owner.identifier, directory).read_text()
 
 
 def test_close_unpublishes_before_slow_engine_retirement(launch):

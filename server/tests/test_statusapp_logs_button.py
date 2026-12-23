@@ -25,30 +25,23 @@ def test_the_logs_directory_sits_under_the_data_directory(tmp_path: Path) -> Non
 def test_opening_the_logs_folder_creates_it_first(tmp_path: Path, monkeypatch) -> None:
     """A user who has never had a log still gets a window, not an error."""
 
-    launched: list[list[str]] = []
-    monkeypatch.setattr(
-        "launchers.statusapp.controller.subprocess.Popen",
-        lambda command, **_kwargs: launched.append(list(command)),
-    )
     controller = controller_for(tmp_path)
+    launched: list[list[str]] = []
+
+    def popen(command, **_kwargs):
+        # The file manager may look at once, so the folder must already be there.
+        assert controller.logs_dir.is_dir()
+        launched.append(list(command))
+
+    monkeypatch.setattr("launchers.statusapp.controller.subprocess.Popen", popen)
     assert not controller.logs_dir.exists()
 
-    target = controller.open_logs_folder()
+    assert controller.open_logs_folder() == controller.logs_dir
 
-    assert target.is_dir()
-    assert launched and str(target) in launched[0]
-
-
-def test_the_file_manager_command_matches_the_platform(tmp_path: Path, monkeypatch) -> None:
-    launched: list[list[str]] = []
-    monkeypatch.setattr(
-        "launchers.statusapp.controller.subprocess.Popen",
-        lambda command, **_kwargs: launched.append(list(command)),
-    )
-    controller_for(tmp_path).open_logs_folder()
-
-    expected = {"win32": "explorer", "darwin": "open"}.get(sys.platform, "xdg-open")
-    assert launched[0][0] == expected
+    file_manager = {"win32": "explorer", "darwin": "open"}.get(sys.platform, "xdg-open")
+    ((program, *arguments),) = launched
+    assert program == file_manager
+    assert arguments[-1] == str(controller.logs_dir)
 
 
 def test_a_missing_file_manager_is_reported_and_not_raised(tmp_path: Path, monkeypatch) -> None:

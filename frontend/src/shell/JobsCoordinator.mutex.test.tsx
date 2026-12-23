@@ -59,6 +59,7 @@ import { toWire } from '../results/crossoverSpec';
 import { CrossoverAdvanced } from '../design/CrossoverAdvanced';
 import { expandLegacy } from '../results/crossoverSpec';
 import { JobsPanel } from './JobsPanel';
+import { RunNameField } from './RunNameField';
 import { workspaceNavigation } from './workspaceNavigation';
 import { ResultsPanel } from './ResultsPanel';
 import { resetSolveAttentionForTests, solveAttention } from './solveAttention';
@@ -2744,6 +2745,21 @@ describe('solve invocation mutex', () => {
 
     expect(mocks.submitDesign.mock.calls.map((call) => call[3].label)).toEqual(['horn1', 'horn2', 'horn3']);
     expect(useDocumentStore.getState().designName).toBe('horn');
+  });
+
+  it('uses a rename committed by the same keyboard-submit event', async () => {
+    mocks.submitDesign.mockResolvedValue('job');
+    await act(async () => { root.render(<JobsCoordinator now={() => new Date(2026, 7, 12, 12)}><RunNameField/></JobsCoordinator>); });
+    const field = host.querySelector<HTMLInputElement>('[aria-label="Design name"]')!;
+    act(() => field.focus());
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'fresh');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(useDocumentStore.getState().designName).toBe('horn');
+    await act(async () => { field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })); });
+    await vi.waitFor(() => expect(mocks.submitDesign).toHaveBeenCalledOnce());
+    expect(mocks.submitDesign.mock.calls[0][3]).toMatchObject({ designName: 'fresh', label: 'fresh1' });
   });
 
   it('does not overwrite a rename made while a submission was in flight', async () => {

@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -387,17 +388,29 @@ def test_all_generators_together_are_held_under_a_total(tmp_path) -> None:
         cache.close()
 
 
-def test_use_refreshes_the_folder_at_most_hourly(tmp_path) -> None:
+def test_use_refreshes_the_folder_at_most_hourly(tmp_path, monkeypatch) -> None:
+    from server.mesh import cache as cache_module
+
+    clock = [1_000_000.0]
+    monkeypatch.setattr(cache_module, "time", SimpleNamespace(
+        **{**{name: getattr(time, name) for name in dir(time)}, "monotonic": lambda: clock[0]}))
     cache = SolverMeshDiskCache(tmp_path, {"mesher": "1"})
     cache.open()
     cache.flush()
-    old = time.time() - 3 * 24 * 3600
-    os.utime(cache.folder, (old, old))
-    cache.touch()  # opened moments ago: not yet
-    assert cache.folder.stat().st_mtime == pytest.approx(old)
-    cache._touched -= cache.TOUCH_SECONDS + 1
-    cache.touch()
-    assert time.time() - cache.folder.stat().st_mtime < 60
+
+    def refreshed(seconds_later: float) -> bool:
+        old = time.time_ns() - 3 * 24 * 3600 * 10**9
+        os.utime(cache.folder, ns=(old, old))
+        before = cache.folder.stat().st_mtime_ns
+        clock[0] += seconds_later
+        cache.touch()
+        return cache.folder.stat().st_mtime_ns != before
+
+    assert not refreshed(3599.0)  # since it was opened
+    assert refreshed(1.0)  # the hour is up
+    assert not refreshed(0.0)
+    assert not refreshed(3599.0)  # counted from that refresh
+    assert refreshed(1.0)
     cache.close()
 
 

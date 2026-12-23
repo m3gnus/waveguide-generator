@@ -37,17 +37,9 @@ def test_terminal_mode_refuses_a_missing_interface(monkeypatch, capsys, tmp_path
     assert entrypoint.main(["--no-gui"]) == 1
     message = capsys.readouterr().err
     assert "frontend/dist missing" in message
+    # The status window's own words: two wordings would be a drift bug.
+    assert missing_frontend_reason() in message
     assert "Traceback" not in message
-
-
-def test_terminal_mode_and_the_status_window_give_the_same_reason(monkeypatch, capsys, tmp_path: Path) -> None:
-    """One condition, one explanation. Two wordings would be a drift bug."""
-
-    monkeypatch.setenv("WG2_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr(entrypoint, "FRONTEND_INDEX", tmp_path / "index.html")
-    monkeypatch.setattr("launch.serve.main", lambda _arguments: 0)
-    entrypoint.main(["--no-gui"])
-    assert missing_frontend_reason() in capsys.readouterr().err
 
 
 def test_terminal_mode_starts_the_server_when_the_interface_exists(monkeypatch, tmp_path: Path) -> None:
@@ -120,18 +112,10 @@ def test_help_prints_usage_and_starts_nothing(monkeypatch, capsys) -> None:
     assert entrypoint.main(["--help"]) == 0
     printed = capsys.readouterr().out
     assert printed.startswith("usage: waveguide-generator")
+    # argparse derives ``prog`` from ``sys.argv[0]``, which under the installed
+    # launcher is a file in the bundle, not a command anyone ran.
+    assert "desktop.py" not in printed
     assert "display mode" in printed
-
-
-def test_usage_is_titled_by_the_command_users_type(capsys) -> None:
-    """It said ``desktop.py``: a file in the bundle, not a command anyone ran.
-
-    argparse derives ``prog`` from ``sys.argv[0]``, which under the installed
-    launcher is whichever module the interpreter was handed.
-    """
-
-    assert entrypoint.main(["--help"]) == 0
-    assert "desktop.py" not in capsys.readouterr().out
 
 
 def test_an_unknown_flag_is_named_and_refused(monkeypatch, capsys) -> None:
@@ -263,15 +247,13 @@ def window_station(monkeypatch: pytest.MonkeyPatch, real_startup_dialogs: None) 
 
 
 @pytest.mark.parametrize("platform", ["darwin", "win32", "linux"])
-@pytest.mark.parametrize(
-    "stderr", [None, _Stderr(tty=False)], ids=["no-stderr", "redirected-stderr"]
-)
+@pytest.mark.parametrize("redirected", [False, True], ids=["no-stderr", "redirected-stderr"])
 def test_no_gui_refuses_a_missing_interface_without_opening_anything(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     window_station: _WindowStation,
     platform: str,
-    stderr: object,
+    redirected: bool,
 ) -> None:
     """``--no-gui`` says "opening no window of our own". Refusals included.
 
@@ -286,6 +268,8 @@ def test_no_gui_refuses_a_missing_interface_without_opening_anything(
     stream at all must still get it in the log. Neither may open anything.
     """
 
+    # A stream of its own per case: a shared one keeps an earlier platform's text.
+    stderr = _Stderr(tty=False) if redirected else None
     monkeypatch.setenv("WG2_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setattr(sys, "stderr", stderr)
@@ -354,4 +338,7 @@ def test_a_graphical_start_still_puts_its_failure_on_screen(
 
     entrypoint._report_startup_failure("the interface is missing")
 
-    assert [kind for kind, _payload in window_station.calls] == [transport]
+    ((kind, payload),) = window_station.calls
+    assert kind == transport
+    # The message arrives whole, as the dialog's text or its last argument.
+    assert (payload if kind == "MessageBoxW" else payload[-1]) == "the interface is missing"

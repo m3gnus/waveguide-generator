@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { DecodedFrame, FrameSurface } from '../api/frame';
 import { curvatureColors, frameToScene, hasRenderableSurfaces, materialClassForSurface, MAX_EDGE_TRIANGLES, sourceRoleForSurface, surfaceBoundaryPositions } from './frameScene';
@@ -168,16 +169,20 @@ function randomSource(seed: number): () => number {
 
 describe('surfaceBoundaryPositions equals the string-keyed implementation it replaced', () => {
   it('agrees on the hand-built cases: seams, tangent breaks, open boundaries, degenerates', () => {
-    const cases: Array<[number[], number[]]> = [
-      // a quad split into two triangles: one internal diagonal
-      [[0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], [0, 1, 2, 0, 2, 3]],
-      // two quads meeting on an unwelded but coplanar seam
+    const cases: Array<[number[], number[], ((lines: Float32Array) => void)?]> = [
+      // a quad split into two triangles: four borders, no internal diagonal
+      [[0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], [0, 1, 2, 0, 2, 3],
+        (lines) => expect(lines).toHaveLength(4 * 2 * 3)],
+      // two quads meeting on an unwelded but coplanar seam, which is not drawn
       [[0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 2, 0, 0, 2, 1, 0, 1, 1, 0],
-        [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]],
-      // a welded 90-degree fold
-      [[0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 0, 0, 1, 0, 1, 1], [0, 3, 2, 0, 2, 1, 0, 1, 5, 0, 5, 4]],
+        [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7],
+        (lines) => { expect(lines).toHaveLength(6 * 2 * 3); expect(hasSegment(lines, [1, 0, 0], [1, 1, 0])).toBe(false); }],
+      // a welded 90-degree fold, which is drawn
+      [[0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 0, 0, 1, 0, 1, 1], [0, 3, 2, 0, 2, 1, 0, 1, 5, 0, 5, 4],
+        (lines) => expect(hasSegment(lines, [0, 0, 0], [0, 1, 0])).toBe(true)],
       // a lone triangle: every edge is an open boundary
-      [[0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2]],
+      [[0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2],
+        (lines) => expect(lines).toHaveLength(3 * 2 * 3)],
       // a zero-area triangle contributes nothing at all
       [[0, 0, 0, 1, 0, 0, 2, 0, 0, 0, 1, 0], [0, 1, 2, 0, 1, 3]],
       // repeated indices, and an index past the end of the position array
@@ -187,9 +192,11 @@ describe('surfaceBoundaryPositions equals the string-keyed implementation it rep
       // an empty surface
       [[], []],
     ];
-    for (const [positions, indices] of cases) {
+    for (const [positions, indices, check] of cases) {
       const surface = { positions: new Float32Array(positions), indices: new Uint32Array(indices) };
-      expect([...surfaceBoundaryPositions(sceneSurface(positions, indices))]).toEqual([...boundaryPositionsOracle(surface)]);
+      const lines = surfaceBoundaryPositions(sceneSurface(positions, indices));
+      check?.(lines);
+      expect([...lines]).toEqual([...boundaryPositionsOracle(surface)]);
     }
   });
 
@@ -252,38 +259,6 @@ describe('frameToScene', () => {
     }
   });
 
-  it('extracts only topology borders and omits the internal triangle diagonal', () => {
-    expect(surfaceBoundaryPositions(sceneSurface(
-      [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0],
-      [0, 1, 2, 0, 2, 3],
-    ))).toHaveLength(4 * 2 * 3);
-  });
-
-  it('welds a coplanar unwelded seam while retaining the true open boundary', () => {
-    const lines = surfaceBoundaryPositions(sceneSurface(
-      [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 2, 0, 0, 2, 1, 0, 1, 1, 0],
-      [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7],
-    ));
-    expect(lines).toHaveLength(6 * 2 * 3);
-    expect(hasSegment(lines, [1, 0, 0], [1, 1, 0])).toBe(false);
-  });
-
-  it('draws a welded 90-degree tangent break', () => {
-    const lines = surfaceBoundaryPositions(sceneSurface(
-      [0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 0, 0, 1, 0, 1, 1],
-      [0, 3, 2, 0, 2, 1, 0, 1, 5, 0, 5, 4],
-    ));
-    expect(hasSegment(lines, [0, 0, 0], [0, 1, 0])).toBe(true);
-  });
-
-  it('draws a true open boundary', () => {
-    const lines = surfaceBoundaryPositions(sceneSurface(
-      [0, 0, 0, 1, 0, 0, 0, 1, 0],
-      [0, 1, 2],
-    ));
-    expect(lines).toHaveLength(3 * 2 * 3);
-  });
-
   it('maps non-finite curvature samples to the finite neutral color', () => {
     const colors = curvatureColors(new Float32Array([Number.NaN, Number.POSITIVE_INFINITY, -2, 2]));
     expect([...colors].every(Number.isFinite)).toBe(true);
@@ -293,8 +268,12 @@ describe('frameToScene', () => {
 
   it('bounds edge extraction before allocating per-edge storage', () => {
     const sceneSurface = frameToScene(fixture()).surfaces[0];
-    sceneSurface.indices = new Uint32Array((MAX_EDGE_TRIANGLES + 1) * 3);
-    expect(surfaceBoundaryPositions(sceneSurface)).toHaveLength(0);
+    expect(surfaceBoundaryPositions(sceneSurface).length).toBeGreaterThan(0);
+    const oversized = new Uint32Array((MAX_EDGE_TRIANGLES + 1) * 3);
+    oversized.set([0, 1, 2]);
+    // Reading one coordinate is already too late to have refused.
+    const positions = new Proxy(new Float32Array(9), { get: () => { throw new Error('read the mesh before refusing it'); } });
+    expect(surfaceBoundaryPositions({ ...sceneSurface, indices: oversized, positions })).toHaveLength(0);
   });
 
   it('keeps over-cap fill geometry and marks edge mode unavailable', () => {

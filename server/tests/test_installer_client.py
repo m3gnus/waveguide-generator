@@ -484,9 +484,67 @@ def test_malformed_cache_shapes_are_ignored_safely(tmp_path, release, field):
     else:
         cache["responses"] = {ROOT + "/latest": []}
     path.write_text(json.dumps(cache))
-    instance = client(tmp_path, release)
-    assert checked(instance)["availability"] == "available"
-    instance.close()
+    entered, unblock, etags = threading.Event(), threading.Event(), []
+    def fetcher(url, etag):
+        etags.append(etag)
+        entered.set()
+        assert unblock.wait(5)
+        return ReleaseResponse(release[0], '"two"')
+    instance = client(tmp_path, release, fetcher=fetcher)
+    try:
+        # Before any fetch can answer, only the cache decides what is offered.
+        first = instance.get_status(force=field == "responses")
+        assert entered.wait(3) and first["checking"] is True
+        for status in (first, instance.get_status()):
+            if field == "responses":
+                assert status["availability"] == "available" and status["release"]["version"] == "0.3.4"
+                assert status["action"] is not None and status["canInstall"] is True
+            else:
+                assert status["availability"] == "unknown" and status["release"] is None
+                assert status["action"] is None and status["canInstall"] is False
+        unblock.set()
+        instance._worker.join(3)
+        assert not instance._worker.is_alive()
+        assert etags == [None], "a malformed stored response must not supply an ETag"
+        recovered = instance.get_status()
+        assert recovered["availability"] == "available" and recovered["canInstall"] is True
+    finally:
+        unblock.set()
+        instance.close()
+
+
+def _signed_beta_cache(tmp_path, monkeypatch):
+    """A cache a beta client really wrote, and the release behind it."""
+    monkeypatch.setattr(manifest, "UPDATE_SIGNING_PUBLIC_KEYS_HEX", (PUBLIC_HEX,))
+    beta = make_release("0.3.4-beta.1")
+    writer = client(tmp_path, beta, settings=SimpleNamespace(get=lambda name: {"channel": "beta"}),
+                    fetcher=lambda url, etag: ReleaseResponse([beta[0]]))
+    assert checked(writer)["release"]["tag"] == "v0.3.4-beta.1"
+    writer.close()
+    return beta, writer._cache_path
+
+
+@pytest.mark.parametrize("channel,offered", [("beta", True), ("stable", False)])
+def test_a_cached_prerelease_is_never_offered_on_the_stable_channel(tmp_path, monkeypatch, channel, offered):
+    beta, path = _signed_beta_cache(tmp_path, monkeypatch)
+    cache = json.loads(path.read_text())
+    assert cache["channel"] == "beta"
+    cache["channel"] = channel  # the label alone must not make it a stable release
+    path.write_text(json.dumps(cache))
+    unblock = threading.Event()
+    def fetcher(url, etag):
+        unblock.wait(5)
+        return ReleaseResponse(None)
+    reopened = client(tmp_path, beta, settings=SimpleNamespace(get=lambda name: {"channel": channel}), fetcher=fetcher)
+    try:
+        status = reopened.get_status()
+        assert status["channel"] == channel
+        assert (status["release"] is not None) is offered
+        assert (status["action"] is not None) is offered
+        assert status["canInstall"] is offered
+    finally:
+        reopened.close()
+        unblock.set()
 
 
 def test_cached_display_metadata_is_normalized_from_the_verified_tag(tmp_path, release):

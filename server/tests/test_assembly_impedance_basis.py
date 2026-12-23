@@ -12,12 +12,18 @@ import numpy as np
 import pytest
 
 from server.solver import metal
+from server.solver.acoustics import reference_air_density_kg_per_m3, reference_sound_speed_m_per_s
 from server.solver.result_mapping import specific_impedance_z_over_rho_c
 from server.tests.test_engines_adapters import _cabinet_msh
 from server.tests.test_imported_jobs import _native_result as imported_result, _request, _roled_record
 
 FREQUENCIES = np.array([100.0, 200.0])
 RAW = np.array([0.3 + 2.0j, 0.5 + 1.0j])  # pressure per unit normal acceleration, as the native helper returns
+# Z/(rho*c) worked out here, not with the production helper, so an error in that helper shows.
+# Acceleration is -j*omega times velocity in the solver's exp(-j*omega*t) phasor, and the shown
+# value is the conjugate of the solver's.
+RHO_C = reference_air_density_kg_per_m3() * reference_sound_speed_m_per_s()
+SPECIFIC_IMPEDANCE = np.conj(-2j * np.pi * FREQUENCIES * RAW) / RHO_C
 
 
 def _solve(monkeypatch, tmp_path, normalization):
@@ -60,6 +66,7 @@ def test_assembly_impedance_is_converted_to_velocity_once(monkeypatch, tmp_path,
     once = np.asarray(specific_impedance_z_over_rho_c(SimpleNamespace(frequencies_hz=FREQUENCIES, impedance=RAW)))
     # The basis is bookkeeping: Z/(rho*c) is p/v whichever basis the replay decodes.
     np.testing.assert_allclose(shown, once, rtol=1e-12)
+    np.testing.assert_allclose(shown, SPECIFIC_IMPEDANCE, rtol=1e-12)
 
 
 def _normalize_before_the_fix(result, geometry, *, engine=None):
@@ -96,6 +103,7 @@ def test_the_old_double_conversion_was_off_by_j_omega(monkeypatch, tmp_path):
     assert ratio[0] == pytest.approx(628.3185307179587j)
     once = np.asarray(specific_impedance_z_over_rho_c(SimpleNamespace(frequencies_hz=FREQUENCIES, impedance=RAW)))
     np.testing.assert_allclose(fixed, once, rtol=1e-12)
+    np.testing.assert_allclose(fixed, SPECIFIC_IMPEDANCE, rtol=1e-12)
 
 
 def test_an_assembly_channel_can_never_carry_a_driver():

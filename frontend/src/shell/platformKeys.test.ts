@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { commandShortcutLabel, isApplePlatform } from './platformKeys';
+// @vitest-environment node
+import { describe, expect, it, vi } from 'vitest';
+import { commandShortcutLabel } from './platformKeys';
 
 describe('command modifier labels', () => {
   it.each([
@@ -20,9 +21,15 @@ describe('command modifier labels', () => {
     expect(commandShortcutLabel('↵', 'Win32')).toBe('Ctrl+↵');
   });
 
-  it('reads a user-agent string, which is the fallback when platform is empty', () => {
-    expect(isApplePlatform('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)')).toBe(true);
-    expect(isApplePlatform('Mozilla/5.0 (Windows NT 10.0; Win64; x64)')).toBe(false);
+  it('reads the user agent only when the browser names no platform', () => {
+    const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)';
+    const shown = (platform: string, userAgent: string) => {
+      vi.stubGlobal('navigator', { platform, userAgent });
+      try { return commandShortcutLabel('K'); } finally { vi.unstubAllGlobals(); }
+    };
+    expect(shown('', mac)).toBe('⌘K');
+    expect(shown('', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)')).toBe('Ctrl+K');
+    expect(shown('Win32', mac)).toBe('Ctrl+K');
   });
 
   // A host that says nothing is not a Mac, and the shortcut still works there:

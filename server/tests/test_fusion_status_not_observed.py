@@ -57,16 +57,6 @@ def test_a_quiet_command_driven_add_in_is_reported_as_not_observed(tmp_path: Pat
     assert not user_text_violations(explanation)
 
 
-def test_the_same_report_while_fresh_is_an_ordinary_current_status(tmp_path: Path) -> None:
-    """Positive control on the classification: fresh, it is simply current."""
-
-    workspace = tmp_path / "workspace"
-    _with_activation(_write_status(workspace, links=[_link()]), coordinating=False)
-    status = _read(workspace, process_running=True)
-    assert status["state"] == "current"
-    assert "statusObserved" not in status
-
-
 @pytest.mark.parametrize("coordinating", [True, None], ids=["coordinating", "older-addin"])
 def test_a_quiet_add_in_that_coordinates_is_still_offline(tmp_path: Path, coordinating: bool | None) -> None:
     workspace = tmp_path / "workspace"
@@ -104,7 +94,9 @@ def test_a_fresh_answer_carries_its_observation_policy_and_the_inbox_declaration
     workspace = tmp_path / "workspace"
     _with_activation(_write_status(workspace, links=[_link()]), coordinating=coordinating)
     status = _read(workspace, process_running=True)
+    # The control for the quiet reports above: while fresh, any is simply current.
     assert status["state"] == "current"
+    assert "statusObserved" not in status
     assert status["observationPolicy"] == policy
     assert status["addinInboxTransfer"] is inbox
     assert status["statusTtlSeconds"] == FUSION_STATUS_TTL.total_seconds()

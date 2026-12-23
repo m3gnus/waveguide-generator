@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getUpdateChannel, getUpdateDiagnostics, getUpdateStatus, installApplicationUpdate, setUpdateChannel, type UpdateStatus } from './updates';
 
@@ -84,6 +85,8 @@ describe('full-installer API', () => {
     ['idle active version', (v: Record<string, unknown>) => { v.activeVersion = '2.0.1'; }],
     ['unsigned action', (v: Record<string, unknown>) => { (v.release as UpdateStatus['release'])!.assetsReady = false; }],
     ['mismatched action', (v: Record<string, unknown>) => { (v.action as UpdateStatus['action'])!.tag = 'v2.0.2'; }],
+    ['installer of another release', (v: Record<string, unknown>) => { Object.assign(v.action as object, { version: '2.0.2', tag: 'v2.0.2' }); }],
+    ['installer the release does not name', (v: Record<string, unknown>) => { (v.action as UpdateStatus['action'])!.name += '.other'; }],
     ['wrong download size', (v: Record<string, unknown>) => { (v.action as UpdateStatus['action'])!.size += 1; }],
     ['unsafe release link', (v: Record<string, unknown>) => { (v.release as UpdateStatus['release'])!.url = 'javascript:alert(1)'; }],
     ['missing digest', (v: Record<string, unknown>) => { (v.release as UpdateStatus['release'])!.installer!.sha256 = ''; }],

@@ -1343,31 +1343,6 @@ def test_search_route_passes_the_type_breakdown_through(tmp_path: Path) -> None:
     assert result["matches_by_kind"]["lf"] == 1
 
 
-def test_the_shipped_library_reports_its_one_compression_driver(tmp_path: Path) -> None:
-    """The fact behind the reported bug, pinned.
-
-    A user searched the shipped library for a compression driver, found nothing,
-    and concluded it was empty. It is not: it contains cone drivers and one
-    compression driver, and the breakdown is what lets the picker say so.
-    """
-
-    folder = bundled_library_dir()
-    assert folder is not None, "server/drivers/bundled is missing from this checkout"
-    library = DriverLibrary(tmp_path / "empty-user-folder", bundled=folder)
-    kinds = _kinds(library.rescan())
-    assert kinds["cd"][0] >= 1
-    assert kinds["lf"][0] > 900
-    # Every shipped driver has a complete parameter set: a row without Sd, Bl,
-    # Re, a mass and a compliance cannot drive a channel, so none ships.
-    assert sum(total - complete for total, complete in kinds.values()) == 0
-
-    # And the query that started this reports zero of its own type while the
-    # library plainly holds another thousand.
-    page = library.search_page(q="DE250", kind="cd", limit=40, complete=True)
-    assert page["items"] == []
-    assert page["matches_by_kind"]["cd"] == 0
-
-
 def test_the_library_that_actually_ships_is_readable_and_carries_ratings(tmp_path: Path) -> None:
     """The real file in this repo, not a fixture: it is a shipped artifact."""
 
@@ -1379,8 +1354,18 @@ def test_the_library_that_actually_ships_is_readable_and_carries_ratings(tmp_pat
     assert info["files"] == [{"name": "hornlab-drivers.csv", "rows": 7087, "bundled": True}]
     hits = library.search(q="", kind="all", z=None, limit=info["total_drivers"])
     assert sum(len(hit["variants"]) for hit in hits) == 7087
-    # Everything shipped has a complete parameter set.
+    # Every shipped driver has a complete parameter set: a row without Sd, Bl,
+    # Re, a mass and a compliance cannot drive a channel, so none ships.
     assert info["total_drivers"] == info["complete_drivers"]
+    kinds = _kinds(info)
+    assert sum(total - complete for total, complete in kinds.values()) == 0
+    # Mostly cone drivers, with some compression drivers: the breakdown is what
+    # lets the picker say so when a search by type finds nothing.
+    assert kinds["cd"][0] >= 1
+    assert kinds["lf"][0] > 900
+    page = library.search_page(q="DE250", kind="cd", limit=40, complete=True)
+    assert page["items"] == []
+    assert page["matches_by_kind"]["cd"] == 0
     assert all(entry["bundled"] for entry in info["files"])
 
     # The compression driver whose AES rating this work was built around.

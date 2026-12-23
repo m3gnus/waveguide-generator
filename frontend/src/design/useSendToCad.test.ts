@@ -12,7 +12,10 @@ describe('fusionDeliveryWords', () => {
   it('keeps every delivery line to the CAD wording rules', () => {
     for (const kind of ['insert_link', 'update_link']) {
       for (const state of ['waiting', 'claimed', 'applied', 'refused', 'expired', 'uncertain', 'cancelled'] as const) {
-        expectNoJargon(fusionDeliveryWords({ operation: operation(state, kind) }).text);
+        const { text } = fusionDeliveryWords({ operation: operation(state, kind) });
+        expectNoJargon(text);
+        // Shown as written, not swapped for a general sentence.
+        if (kind === 'insert_link' && state !== 'cancelled') expect(readsPlain(text)).toBe(true);
       }
     }
     for (const fusion of [{ processRunning: false }, { processRunning: true, wgRequestPickup: 1 },
@@ -42,19 +45,14 @@ describe('fusionDeliveryWords', () => {
   });
 
   it('points at Fusion for a refusal, never repeating its text', () => {
-    expect(fusionDeliveryWords({ operation: operation('refused') })).toEqual({
+    const refused = { ...operation('refused'), message: 'The body named Horn is locked.', reason: 'target_locked' };
+    expect(fusionDeliveryWords({ operation: refused })).toEqual({
       tone: 'error', text: 'Fusion could not open this model. Read the reason in Fusion, then send it again from WG.' });
   });
 
   it('treats expiry and an unknown result as something to act on', () => {
     expect(fusionDeliveryWords({ operation: operation('expired') }).tone).toBe('error');
     expect(fusionDeliveryWords({ operation: operation('uncertain') }).tone).toBe('error');
-  });
-
-  it('keeps every line plain', () => {
-    for (const delivery of ['waiting', 'claimed', 'applied', 'refused', 'expired', 'uncertain'] as const) {
-      expect(readsPlain(fusionDeliveryWords({ operation: operation(delivery) }).text)).toBe(true);
-    }
   });
 
   it('tells the user how to finish a send no request was published for', () => {

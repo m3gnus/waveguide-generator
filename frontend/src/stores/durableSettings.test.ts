@@ -45,13 +45,20 @@ describe('whether a draft is kept anywhere', () => {
   });
 
   it('counts either copy as kept', async () => {
-    const localOnly = new DurableSettings({ storage: memoryStorage(), fetcher: answer(false), writeDelayMs: () => 0 });
+    const refusedStorage = memoryStorage();
+    const localOnly = new DurableSettings({ storage: refusedStorage, fetcher: answer(false), writeDelayMs: () => 0 });
+    const refused = vi.fn(); localOnly.subscribeKept(refused);
     localOnly.set('designDraft', 'draft');
-    await new Promise(resolve => setTimeout(resolve, 20));
+    await vi.waitFor(() => expect(refused).toHaveBeenCalled());
     expect(localOnly.isNotKept('designDraft')).toBe(false);
-    const serverOnly = new DurableSettings({ storage: fullStorage(), fetcher: answer(true), writeDelayMs: () => 0 });
+    expect(refusedStorage.getItem(SETTINGS_NAMESPACES.designDraft)).toBe('draft');
+
+    const full = fullStorage(); const settled = vi.spyOn(full, 'removeItem');
+    const fetcher = answer(true);
+    const serverOnly = new DurableSettings({ storage: full, fetcher, writeDelayMs: () => 0 });
     serverOnly.set('designDraft', 'draft');
-    await new Promise(resolve => setTimeout(resolve, 20));
+    await vi.waitFor(() => expect(settled).toHaveBeenCalledWith(`${SETTINGS_NAMESPACES.designDraft}.local-newer`));
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith('/api/settings/designDraft', expect.objectContaining({ method: 'PUT', body: JSON.stringify('draft') }));
     expect(serverOnly.isNotKept('designDraft')).toBe(false);
   });
 });

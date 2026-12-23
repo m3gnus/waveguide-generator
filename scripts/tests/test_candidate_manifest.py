@@ -19,6 +19,11 @@ from scripts.tests.candidate_fixtures import (
     ASSETS, RUNTIME, SOURCE_SHA, VERSION, _runtime_zip, _write, make_inputs,
 )
 
+PROMOTION_GAPS = (
+    (("macos", names.app_manifest_name(VERSION)), False),
+    (("linux", names.runtime_layer_name(names.LINUX_PLATFORM, RUNTIME)), True),
+)
+
 
 @pytest.fixture
 def inputs(tmp_path):
@@ -217,9 +222,10 @@ def test_promotion_verifies_all_subjects_and_preserves_exact_release_bytes(promo
             assert (tmp_path / directory / name).read_bytes() == source.read_bytes()
 
 
-@pytest.mark.parametrize("asset", ASSETS, ids=[name for _, name in ASSETS])
-@pytest.mark.parametrize("sidecar", [False, True])
-def test_promotion_requires_every_asset_and_sidecar_before_staging(promotion, tmp_path, asset, sidecar):
+# One file per refusal: the app identity read before the inventory, and the
+# inventory itself. The staging tests above remove every asset and sidecar.
+@pytest.mark.parametrize("asset,sidecar", PROMOTION_GAPS, ids=["app-identity", "runtime-sidecar"])
+def test_promotion_refuses_an_incomplete_candidate_before_staging(promotion, tmp_path, asset, sidecar):
     root, _, _, verified = promotion
     directory, name = asset
     (root / directory / (names.checksum_name(name) if sidecar else name)).unlink()

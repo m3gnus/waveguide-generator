@@ -593,9 +593,11 @@ def test_a_worker_whose_session_is_gone_makes_nothing(monkeypatch, tmp_path):
     assert not probe._active_channels
 
 
-@pytest.mark.parametrize("mode", ["inventory", "smoke"])
-@pytest.mark.parametrize("loss", [
-    "no_session", "before_adoption", "during_resolution", "before_creation", "startup_failure",
+@pytest.mark.parametrize(("mode", "loss"), [
+    *(("inventory", loss) for loss in (
+        "no_session", "before_adoption", "during_resolution", "before_creation", "startup_failure")),
+    # The mode only matters once a session directory exists.
+    ("smoke", "no_session"),
 ])
 def test_a_probe_refuses_missing_sessions_without_falling_back_to_system_temp(monkeypatch, tmp_path, mode, loss):
     from server.platform import temp_session

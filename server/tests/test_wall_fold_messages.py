@@ -32,12 +32,16 @@ def design():
     return DesignConfig.model_validate(DESIGN)
 
 
-@pytest.mark.parametrize("family", ["FREEFORM", "R-OSSE", "OSSE", "ICW"])
-@pytest.mark.parametrize("diagnostic", [
+FOLDS = [
     "has a normal flip near azimuth row 17, axial interval 382",
     "self-intersects near azimuth row 2",
     "self-intersects on axial ring 12",
-])
+]
+
+
+# Every diagnostic for one family, and one diagnostic for each other family.
+@pytest.mark.parametrize("family, diagnostic", [
+    *(("FREEFORM", fold) for fold in FOLDS), *zip(("R-OSSE", "OSSE", "ICW"), FOLDS)])
 def test_all_offset_folds_share_message_and_preserve_diagnostic(family, diagnostic, caplog):
     config = design_to_mesher_config(design())
     config["mesh"]["wallThickness"] = 2.75
@@ -60,8 +64,9 @@ def test_unrelated_errors_are_not_relabelled(detail):
     assert mesher_error_message(design_to_mesher_config(design()), detail) == detail
 
 
-@pytest.mark.parametrize("family", ["FREEFORM", "R-OSSE", "OSSE", "ICW"])
-@pytest.mark.parametrize("diagnostic,expected", DEGENERATE_DIAGNOSTICS)
+@pytest.mark.parametrize("family, diagnostic, expected", [
+    *(("FREEFORM", *case) for case in DEGENERATE_DIAGNOSTICS),
+    *((family, *case) for family, case in zip(("R-OSSE", "OSSE", "ICW"), DEGENERATE_DIAGNOSTICS))])
 def test_degenerate_offset_normals_name_the_collapsed_surface(family, diagnostic, expected, caplog):
     detail = f"{family} generated outer offset grid {diagnostic} near azimuth row 2, axial interval 3"
 

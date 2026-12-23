@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SETTINGS_NAMESPACES } from './durableSettings';
-import { SETTINGS_NAMESPACE_EFFECTS } from './settingsClassification';
 import {
   driverLibraryHasFiles,
   resetDriverLibraryStore,
@@ -80,12 +79,8 @@ describe('the driverLibrary durable namespace', () => {
     vi.unstubAllGlobals();
   });
 
-  it('is registered and classified like every other namespace', () => {
-    // Both records are exhaustive over `SettingsNamespace`, so a namespace
-    // added to one and not the other does not compile. This asserts the pair
-    // an installation actually reads: the storage key and its effect.
+  it('keeps the storage key existing installations read', () => {
     expect(SETTINGS_NAMESPACES.driverLibrary).toBe('waveguide-v2-g3-driver-library');
-    expect(SETTINGS_NAMESPACE_EFFECTS.driverLibrary).toBe('inert');
   });
 
   it('saves a driver under the namespace and reads it back', () => {

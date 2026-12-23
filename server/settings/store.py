@@ -190,8 +190,17 @@ class SettingsStore:
 
     def _ensure_writable(self) -> None:
         if self._load_error is not None:
+            logger.warning(
+                "Could not %s settings file %s: %s", self._load_error_action, self.settings_path, self._load_error
+            )
+            if self._load_error_action == "write":
+                raise SettingsError(
+                    f"WG could not save its settings file, {SETTINGS_NAME}. Check that the disk has space and "
+                    "that your account can change the file in WG's data folder, then try again."
+                ) from self._load_error
             raise SettingsError(
-                f"Could not {self._load_error_action} settings file {self.settings_path}: {self._load_error}"
+                f"WG could not read its settings file, {SETTINGS_NAME}. Close any other program that has it open and "
+                "check that your account can read and change it in WG's data folder, then try again."
             ) from self._load_error
 
     def all(self) -> dict[str, Any]:

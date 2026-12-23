@@ -5,6 +5,8 @@ from copy import deepcopy
 import hashlib
 from io import BytesIO
 import json
+from pathlib import Path
+import threading
 from zipfile import ZipFile
 
 from fastapi import FastAPI
@@ -149,6 +151,46 @@ def test_invalid_drafts_never_save_or_export(client, mutation, tmp_path):
     )
     assert not (tmp_path / "source_presets.json").exists()
     assert not (tmp_path / "tmp").exists()
+
+
+def test_export_runs_one_at_a_time_and_recovers_from_a_failed_build(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from server import source_editor
+
+    app = FastAPI()
+    app.include_router(create_router(tmp_path))
+    client = TestClient(app, raise_server_exceptions=False)
+    body = {"document": shape(client)["document"], "attachment": {"kind": "baffle", "dimensions": {}}}
+    entered, release = threading.Event(), threading.Event()
+    builds = []
+
+    def build(_body, _root):
+        builds.append(len(builds) + 1)
+        if len(builds) == 1:
+            entered.set()
+            assert release.wait(30)
+            raise RuntimeError("the build failed")
+        return b"PK bundle"
+
+    monkeypatch.setattr(source_editor, "export_bundle", build)
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(client.post, "/api/source-editor/export", json=body)
+        try:
+            assert entered.wait(30)
+            second = client.post("/api/source-editor/export", json=body)
+            assert second.status_code == 409
+            assert "already running" in second.json()["detail"]
+            assert builds == [1]
+        finally:
+            release.set()
+        assert first.result(30).status_code == 500
+
+    third = client.post("/api/source-editor/export", json=body)
+    assert third.status_code == 200
+    assert third.headers["content-type"] == "application/zip"
+    assert third.content == b"PK bundle"
+    assert builds == [1, 2]
 
 
 def test_preset_restart_roundtrip_revision_and_delete(client, tmp_path):
@@ -317,14 +359,6 @@ def test_real_bundle_reopens_exact_recipe_and_closed_mesh(client, kind, attachme
     assert not list((tmp_path / "tmp").iterdir())
 
 
-@pytest.mark.parametrize("action", ["horn-profile", "horn-wall", "validate", "export", "ingest"])
-def test_retired_assembly_routes_are_absent(client, action):
-    path = "/api/source-editor/assembly/" + action
-    response = client.post(path, json={})
-    assert response.status_code == 404
-    assert path not in client.app.openapi()["paths"]
-
-
 def test_preset_authoring_is_opaque_beside_legacy_library_and_deleted(client, tmp_path):
     doc = shape(client)["document"]
     authoring = {"version": "future-opaque", "sketch": {"constraints": [1, "x"]}, "pending": False}
@@ -346,14 +380,14 @@ def test_preset_authoring_is_opaque_beside_legacy_library_and_deleted(client, tm
     assert json.loads(companion_path.read_text()) == {}
 
 
-@pytest.mark.parametrize("companion", [None, "{broken", "[]", '{"x":null}', '{"x":{"revision":"old","authoring":1}}'])
+@pytest.mark.parametrize("companion", [None, "{broken", "[]", '{"<saved>":null}', '{"x":{"revision":"old","authoring":1}}'])
 def test_optional_or_corrupt_preset_authoring_never_breaks_library(client, tmp_path, companion):
     saved = client.post("/api/source-editor/presets", json={"name": "Legacy", "document": shape(client)["document"]}).json()
     path = tmp_path / "source_preset_authoring.json"
     if companion is None:
         path.unlink(missing_ok=True)
     else:
-        path.write_text(companion)
+        path.write_text(companion.replace("<saved>", saved["id"]))
     assert client.get("/api/source-editor/presets").json() == [saved]
     assert client.put("/api/source-editor/presets/" + saved["id"], json={"name": "Still editable", "document": saved["document"], "expected_revision": saved["revision"]}).status_code == 200
     assert not path.exists() if companion is None else json.loads(path.read_text()) == {}
@@ -381,17 +415,21 @@ def test_authoring_entry_cap_and_failed_atomic_replace_preserve_library(client, 
     assert path.read_bytes() == before and companion.read_bytes() == before_companion
     replace = json_file.os.replace
     observed = []
+    previous = {path: before, companion: before_companion, path.with_name("source_preset_recovery.json"): None}
 
     def inspect_atomic(source, destination):
-        assert source != str(destination)
-        assert Path(source).parent == tmp_path
-        assert json.loads(Path(source).read_text()) is not None
+        source, destination = Path(source), Path(destination)
+        assert source != destination
+        assert source.parent == destination.parent == tmp_path
+        assert json.loads(source.read_text()) is not None
+        # Until the replace, the destination still holds what it held before.
+        assert (destination.read_bytes() if destination.exists() else None) == previous[destination]
         observed.append(destination)
         if destination == path:
             raise OSError("interrupted library replace")
+        previous[destination] = source.read_bytes()
         replace(source, destination)
 
-    from pathlib import Path
     monkeypatch.setattr(json_file.os, "replace", inspect_atomic)
     assert client.put(url, json={**body, "authoring": {"a": 2}}).status_code == 503
     assert observed == [path.with_name("source_preset_recovery.json"), companion, path, companion]

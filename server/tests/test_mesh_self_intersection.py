@@ -9,6 +9,7 @@ impossible. These tests pin the detector's classification and the three-way
 from __future__ import annotations
 
 import asyncio
+import functools
 import math
 import sys
 from types import ModuleType, SimpleNamespace
@@ -137,6 +138,11 @@ def test_adjacency_does_not_mask_a_foldover() -> None:
     A fold-over shares an edge or a vertex with the surface it folds onto, so
     skipping adjacent pairs -- the obvious way to suppress the shared edge --
     would blind the detector to exactly the defect it exists to find.
+
+    Skipping every edge-sharing coplanar pair is tempting too -- a flat cap is
+    thousands of them. But two such triangles tile only when their free corners
+    fall on opposite sides of the shared edge ("shared edge, coplanar
+    neighbours" above); a fold-over lands on top of its neighbour.
     """
 
     # Flat fold: the second triangle lies inside the first, hinged on an edge.
@@ -302,8 +308,11 @@ def test_a_fold_alone_is_not_a_warning() -> None:
     )
 
 
-def test_the_strict_refusal_and_the_warning_give_the_same_remedy() -> None:
-    """They drifted apart once; sharing the text is what stops it recurring."""
+def test_the_warning_gives_the_shared_remedy() -> None:
+    """The warning and the strict refusal drifted apart once.
+
+    ``test_solver_mesh_api.py`` holds the strict refusal to the same text.
+    """
 
     from server.mesh.builder import SELF_INTERSECTION_REMEDY
 
@@ -507,23 +516,6 @@ def test_a_t_junction_is_contact_not_a_crossing() -> None:
     )
 
 
-def test_a_coplanar_foldover_survives_the_shared_edge_shortcut() -> None:
-    """Sharing an edge does not prove two coplanar triangles are disjoint.
-
-    Skipping every edge-sharing coplanar pair is tempting -- a flat cap is
-    thousands of them -- but a fold-over hinges on a shared edge and lands on
-    top of its neighbour. They tile only when their free corners fall on
-    opposite sides of the shared edge.
-    """
-
-    tiled = _report([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]], [[0, 1, 2], [1, 3, 2]])
-    assert tiled["coplanar_overlap_count"] == 0
-    folded = _report(
-        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0.2, 0.2, 0]], [[0, 1, 2], [1, 3, 2]]
-    )
-    assert folded["coplanar_overlap_count"] == 1
-
-
 def test_duplicate_faces_do_not_exhaust_the_candidate_budget() -> None:
     """Repeated faces pair combinatorially and would spend the whole budget.
 
@@ -601,10 +593,11 @@ def test_batched_coplanar_clip_preserves_area_contacts_and_winding(axis, scale):
     ], dtype=float)
     first3 = np.insert(np.broadcast_to(first, seconds.shape), axis, 0.0, axis=2) * scale
     second3 = np.insert(seconds, axis, 0.0, axis=2) * scale
-    expected = np.array([1, 0, 0, 1], dtype=float) * scale**2
     for a in (first3, first3[:, ::-1]):
         for b in (second3, second3[:, ::-1]):
-            assert _coplanar_overlaps(a, b, np.full(4, axis)) == pytest.approx(expected)
+            # Per unit scale: approx's absolute tolerance alone would accept a zero area at 1e-6.
+            areas = _coplanar_overlaps(a, b, np.full(4, axis)) / scale**2
+            assert areas == pytest.approx([1.0, 0.0, 0.0, 1.0], rel=1e-6, abs=1e-12)
 
 
 def _looped_sweep_and_prune(lower: np.ndarray, upper: np.ndarray, limit: int) -> np.ndarray | None:
@@ -666,6 +659,7 @@ def _boxes(points: np.ndarray, triangles: np.ndarray) -> tuple[np.ndarray, np.nd
     return corners.min(axis=1), corners.max(axis=1)
 
 
+@functools.cache
 def _broadphase_cases() -> dict[str, tuple[np.ndarray, np.ndarray]]:
     rng = np.random.default_rng(261113)
     horn_points, horn_triangles = _graded_horn(151, 100)  # 30,000 triangles
@@ -674,7 +668,7 @@ def _broadphase_cases() -> dict[str, tuple[np.ndarray, np.ndarray]]:
     # Snapped to a coarse grid, many boxes share their sweep-axis start, which
     # is where the order of equal keys decides the pair order.
     ties = np.round(rng.uniform(0.0, 4.0, size=(1_500, 3, 3)))
-    return {
+    cases = {
         "graded-horn-30k": _boxes(horn_points, horn_triangles),
         "pole-collapsed-sphere": _boxes(sphere_points, sphere_triangles),
         "random-soup": (soup.min(axis=1), soup.max(axis=1)),
@@ -682,9 +676,15 @@ def _broadphase_cases() -> dict[str, tuple[np.ndarray, np.ndarray]]:
         "single-box": (np.zeros((1, 3)), np.ones((1, 3))),
         "disjoint": (np.arange(30.0)[:, None] * np.ones(3), np.arange(30.0)[:, None] * np.ones(3) + 0.5),
     }
+    for boxes in cases.values():
+        for bound in boxes:
+            bound.flags.writeable = False  # shared by every test below
+    return cases
 
 
-@pytest.mark.parametrize("name", list(_broadphase_cases()))
+@pytest.mark.parametrize("name", [
+    "graded-horn-30k", "pole-collapsed-sphere", "random-soup", "tied-starts", "single-box", "disjoint",
+])
 def test_vectorised_broadphase_returns_the_looped_sweeps_pairs_in_its_order(name, monkeypatch) -> None:
     from server.mesh import integrity
 

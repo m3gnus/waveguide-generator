@@ -137,10 +137,11 @@ def test_every_native_consumer_preserves_qualification(monkeypatch, host, state)
         assert all(context == [host.cpu] for context in host.contexts)
 
 
-@pytest.mark.parametrize("state", ["qualified_cpu", "failed_cpu_smoke", "gpu_only"])
 @pytest.mark.parametrize("backend,device", [(None, None), ("auto", "cpu"), ("opencl", "gpu"), ("numba", "gpu")])
-def test_lowest_native_boundary_refuses_implicit_gpu_and_unqualified(monkeypatch, host, state, backend, device):
-    qualify(monkeypatch, host, state)
+def test_lowest_native_boundary_refuses_implicit_and_gpu_execution(monkeypatch, host, backend, device):
+    """Refused on the request alone, even on a host whose CPU is qualified."""
+    qualify(monkeypatch, host, "qualified_cpu")
+    monkeypatch.setattr(probe, "execution_route", lambda: pytest.fail("asked the host about a refused request"))
     with pytest.raises(RuntimeError, match="refuses"):
         probe.native_call(lambda **_kwargs: pytest.fail("unsafe native call ran"),
                           assembly_backend=backend, opencl_device=device)

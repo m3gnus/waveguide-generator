@@ -35,6 +35,18 @@ def _disc(sector: tuple[float, float], *, centre_x: float = 0.0, segments: int =
     return points, triangles
 
 
+#: One worker builds the whole horn once for every test that compares with it.
+WHOLE_HORN = pytest.mark.xdist_group("split-driver-whole-horn")
+
+
+@pytest.fixture(scope="module")
+def whole_horn(tmp_path_factory) -> dict:
+    """The uncut horn's record, read only: its mesh files stay for the module."""
+
+    root = tmp_path_factory.mktemp("whole-horn")
+    return _ingest(_bundle(root, "whole", _horn, HORN_THROAT), root / "data")
+
+
 HALF = (-np.pi / 2, np.pi / 2)
 QUARTER = (0.0, np.pi / 2)
 
@@ -65,14 +77,15 @@ def test_completion_factor_weighs_a_whole_driver_and_a_cut_one_by_area() -> None
     assert completion_factor(points, triangles, (0,), 1e-6) == pytest.approx(2.0 / 1.5, rel=1e-2)
 
 
+@WHOLE_HORN
 @pytest.mark.parametrize(
     ("geometry", "domain"),
     [(_open_half, "automatic"), (_open_half, ("x0",)), (_open_quarter, "automatic"), (_open_quarter, ("x0", "y0"))],
     ids=["half", "declared-half", "quarter", "declared-quarter"],
 )
-def test_a_cut_return_drives_the_area_of_the_whole_return(tmp_path: Path, geometry, domain) -> None:
-    whole = _ingest(_bundle(tmp_path / "whole", "whole", _horn, HORN_THROAT), tmp_path / "whole" / "data")
-    cut = _ingest(_bundle(tmp_path / "cut", "cut", geometry, HORN_THROAT, domain=domain), tmp_path / "cut" / "data")
+def test_a_cut_return_drives_the_area_of_the_whole_return(tmp_path: Path, whole_horn, geometry, domain) -> None:
+    whole = whole_horn
+    cut = _ingest(_bundle(tmp_path, "cut", geometry, HORN_THROAT, domain=domain), tmp_path / "data")
 
     assert cut["domain_decision"]["cad_cuts"]
     assert decision_problem(cut) is None
@@ -94,8 +107,9 @@ def test_a_half_holding_a_whole_driver_keeps_that_drivers_area(tmp_path: Path) -
     assert record_source_area_m2(record, source_id) == pytest.approx(observed * 1e-6)
 
 
-def test_a_wg_cut_never_completes_the_area_a_return_already_reports_whole(tmp_path: Path) -> None:
-    record = _ingest(_bundle(tmp_path, "whole", _horn, HORN_THROAT), tmp_path / "data")
+@WHOLE_HORN
+def test_a_wg_cut_never_completes_the_area_a_return_already_reports_whole(whole_horn) -> None:
+    record = whole_horn
 
     assert record["domain_decision"]["wg_cut_planes"] and not record["domain_decision"]["cad_cuts"]
     (source_id,) = record["source_tags"]

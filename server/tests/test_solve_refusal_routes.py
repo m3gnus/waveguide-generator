@@ -36,10 +36,9 @@ CASES = [
 ]
 
 
-@pytest.mark.parametrize("route", ["planning", "submission", "retry", "model"])
 @pytest.mark.parametrize(("exc", "status", "code", "imported_code", "common"), CASES,
                          ids=["unknown", "removed", "unavailable", "symmetry", "frame", "prepared", "findings"])
-def test_refusal_envelope_and_shared_classifier(tmp_path, monkeypatch, route, exc, status, code, imported_code, common):
+def test_refusal_envelope_and_shared_classifier(tmp_path, monkeypatch, exc, status, code, imported_code, common):
     async def scenario():
         store = CadLinkStore.for_data_dir(tmp_path)
         app, runtime = app_for(tmp_path, store)
@@ -61,26 +60,27 @@ def test_refusal_envelope_and_shared_classifier(tmp_path, monkeypatch, route, ex
         monkeypatch.setattr(runtime, "retry", refuse)
         paths = {"planning": "/api/solve/plan", "submission": "/api/solve", "retry": "/api/jobs/old/retry",
                  "model": f'/api/models/mesh-file:{record["artifact_sha256"]}/solve'}
-        body = {**SOLVE_BODY, "client_request_id": "press-1"} if route != "model" else {
-            "prepared_id": record["ingest_id"], "client_request_id": "press-1", "setup": setup_for(record),
-        }
-        expected_status, expected_code = status, code
-        if imported_code and route in {"planning", "submission"}:
-            expected_status, expected_code = 422, imported_code
-        if isinstance(exc, SymmetryValidationError) and route == "planning":
-            expected_code = "invalid_solve_plan"
         try:
-            actual_status, raw = await _request(app, "POST", paths[route], body=body)
-            expected = {"detail": str(exc), "error": {
-                "schema_version": 1, "code": expected_code,
-                "stage": "submission" if route == "model" else route,
-                "message": str(exc), "retryable": False, "details": getattr(exc, "details", {}),
-                "client_request_id": None if route == "retry" else "press-1",
-            }}
-            assert actual_status == expected_status
-            assert json.loads(raw) == expected
-            if common:
-                assert calls == [exc], "every common refusal must use the existing classifier"
+            for route, path in paths.items():
+                body = {**SOLVE_BODY, "client_request_id": "press-1"} if route != "model" else {
+                    "prepared_id": record["ingest_id"], "client_request_id": "press-1", "setup": setup_for(record),
+                }
+                expected_status, expected_code = status, code
+                if imported_code and route in {"planning", "submission"}:
+                    expected_status, expected_code = 422, imported_code
+                if isinstance(exc, SymmetryValidationError) and route == "planning":
+                    expected_code = "invalid_solve_plan"
+                calls.clear()
+                actual_status, raw = await _request(app, "POST", path, body=body)
+                expected = {"detail": str(exc), "error": {
+                    "schema_version": 1, "code": expected_code,
+                    "stage": "submission" if route == "model" else route,
+                    "message": str(exc), "retryable": False, "details": getattr(exc, "details", {}),
+                    "client_request_id": None if route == "retry" else "press-1",
+                }}
+                assert (route, actual_status, json.loads(raw)) == (route, expected_status, expected)
+                if common:
+                    assert calls == [exc], f"{route}: every common refusal must use the existing classifier"
         finally:
             await runtime.shutdown()
             store.close()

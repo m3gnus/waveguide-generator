@@ -9,7 +9,6 @@ from multiprocessing.connection import Connection
 import json
 import os
 from pathlib import Path
-import signal
 import sys
 import threading
 import time
@@ -52,10 +51,6 @@ def abort_build(*_args: Any) -> None:
     os.abort()
 
 
-def segfault_build(*_args: Any) -> None:
-    os.kill(os.getpid(), signal.SIGSEGV)
-
-
 def exit_build(*_args: Any) -> None:
     os._exit(7)
 
@@ -64,8 +59,7 @@ def hang_build(*_args: Any) -> None:
     time.sleep(120)
 
 
-def marked_hang_build(marker: str, startup_delay: float = 0) -> None:
-    time.sleep(startup_delay)
+def marked_hang_build(marker: str) -> None:
     Path(marker).write_text("building", encoding="utf-8")
     hang_build()
 
@@ -204,18 +198,8 @@ def test_an_export_function_loads_on_submission_to_a_cold_child(host) -> None:
     assert len(result) == 84 + 50
 
 
-@pytest.mark.parametrize(
-    "crash",
-    [
-        abort_build,
-        exit_build,
-        pytest.param(
-            segfault_build,
-            marks=pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals"),
-        ),
-    ],
-)
-def test_a_crashing_child_is_a_named_error_and_the_next_build_works(host, crash) -> None:
+@pytest.mark.parametrize("crash", [abort_build, exit_build])
+def test_a_crashing_child_is_a_named_error_and_the_next_build_works(host, caplog, crash) -> None:
     async def scenario() -> None:
         with pytest.raises(MesherCrashError) as caught:
             await host.run(crash)
@@ -224,20 +208,13 @@ def test_a_crashing_child_is_a_named_error_and_the_next_build_works(host, crash)
         assert "shrinkage" in text and "surface fit" not in text
         # The server (this process) is alive and the host serves again.
         assert (await host.run(ok_build, "after"))["value"] == "after"
-
-    asyncio.run(scenario())
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
-def test_the_signal_is_logged_not_shown(host, caplog) -> None:
-    async def scenario() -> None:
-        with pytest.raises(MesherCrashError) as caught:
-            await host.run(abort_build)
-        assert "SIGABRT" not in str(caught.value)
+        # A signal's name is for the log, not for the user.
+        assert "SIGABRT" not in text
 
     with caplog.at_level("ERROR", logger="wg.mesh"):
         asyncio.run(scenario())
-    assert "SIGABRT" in caplog.text
+    if crash is abort_build and sys.platform != "win32":
+        assert "SIGABRT" in caplog.text
 
 
 def test_a_hang_is_stopped_at_the_deadline(host) -> None:
@@ -631,11 +608,10 @@ def failing_warmup_target(connection, session_root) -> None:
     child_module._child_main(connection, session_root)
 
 
-@pytest.mark.parametrize("startup_delay", [0, 2])
-def test_close_does_not_wait_for_a_running_build(host, tmp_path, startup_delay) -> None:
+def test_close_does_not_wait_for_a_running_build(host, tmp_path) -> None:
     async def scenario() -> None:
         marker = tmp_path / "building"
-        task = asyncio.create_task(host.run(marked_hang_build, str(marker), startup_delay))
+        task = asyncio.create_task(host.run(marked_hang_build, str(marker)))
         try:
             await _wait_for_child_marker(marker)
             assert marker.exists(), "shutdown must exercise an active child build"
@@ -650,13 +626,12 @@ def test_close_does_not_wait_for_a_running_build(host, tmp_path, startup_delay) 
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("startup_delay", [0, 2])
-def test_shutdown_returns_promptly_during_a_viewport_build(shared_child, tmp_path, startup_delay) -> None:
+def test_shutdown_returns_promptly_during_a_viewport_build(shared_child, tmp_path) -> None:
     from server.mesh.gmsh_worker import shutdown_gmsh_worker
 
     async def scenario() -> None:
         marker = tmp_path / "building"
-        task = asyncio.create_task(run_mesh_build(marked_hang_build, str(marker), startup_delay))
+        task = asyncio.create_task(run_mesh_build(marked_hang_build, str(marker)))
         try:
             await _wait_for_child_marker(marker)
             assert marker.exists(), "shutdown must exercise an active child build"

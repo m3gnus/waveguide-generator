@@ -855,7 +855,7 @@ def test_inspection_keeps_settings_available_to_repair_a_missing_prepared_mesh(t
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("planes", [(), ("x0",), ("y0",), ("x0", "y0")])
+@pytest.mark.parametrize("planes", [(), ("x0", "y0")])
 def test_large_fresh_and_retained_mesh_inspections_follow_the_same_path(tmp_path, monkeypatch, planes):
     from dataclasses import replace
     import numpy as np

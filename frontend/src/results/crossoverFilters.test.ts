@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { channelWeight, complexAbs, sectionResponse } from './crossoverFilters';
 import type { FilterFamily } from './crossoverSpec';
@@ -83,6 +84,7 @@ describe('crossover filter families', () => {
     const expectedHp = sectionResponse(hp, 'hp', 700);
     const expectedLp = sectionResponse(lp, 'lp', 700);
     expect(band[0]).toBeCloseTo(expectedHp[0] * expectedLp[0] - expectedHp[1] * expectedLp[1], 12);
+    expect(band[1]).toBeCloseTo(expectedHp[0] * expectedLp[1] + expectedHp[1] * expectedLp[0], 12);
     expect(channelWeight(null, null, 700)).toEqual([1, 0]);
   });
 });

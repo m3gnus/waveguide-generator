@@ -90,8 +90,12 @@ def _claims(data_dir: Path) -> list[Path]:
 
 
 def _fail_reads(monkeypatch: pytest.MonkeyPatch, *, claims: bool, times: int | None) -> dict[str, int]:
-    """Make reads of claims (or of unclaimed request files) raise, ``times`` times or for ever."""
+    """Make reads of claims (or of unclaimed request files) raise, ``times`` times or for ever.
 
+    The retries themselves run as they are; only the wait between them is dropped.
+    """
+
+    monkeypatch.setattr(solve_command, "_HELD_RETRY_SECONDS", 0)
     real = os.open
     count = {"n": 0}
 
@@ -114,23 +118,6 @@ def _fail_reads(monkeypatch: pytest.MonkeyPatch, *, claims: bool, times: int | N
 
 
 # -- F1 -------------------------------------------------------------------------
-
-
-def test_a_claim_whose_read_fails_once_is_not_lost(env, monkeypatch) -> None:
-    """The review's probe: one sharing violation on the first read of the claim."""
-
-    data_dir, workspace, store = env
-    bundle_path, manifest = _write_return(workspace)
-    _drop(data_dir, _request("cmd-held", bundle_path, manifest))
-    count = _fail_reads(monkeypatch, claims=True, times=1)
-    refused: list[dict[str, Any]] = []
-
-    collect_solve_deliveries(data_dir, store, refuse=refused.append)
-    collect_solve_deliveries(data_dir, store, refuse=refused.append)
-
-    assert count["n"] == 1
-    assert store.get_operation("cmd-held") is not None, f"request lost; refusals={refused}"
-    assert refused == []
 
 
 def test_an_unclaimed_file_whose_read_fails_is_taken_on_a_later_pass(env, monkeypatch) -> None:
@@ -255,6 +242,7 @@ def test_a_refused_claim_that_cannot_be_deleted_is_reported_once(env, monkeypatc
         return real(path, *args, **kwargs)
 
     monkeypatch.setattr(solve_command.os, "unlink", unlink)
+    monkeypatch.setattr(solve_command, "_HELD_RETRY_SECONDS", 0)
     refused: list[dict[str, Any]] = []
     for _ in range(5):
         collect_solve_deliveries(data_dir, store, refuse=refused.append)
@@ -342,13 +330,14 @@ def test_a_brief_hold_on_the_claim_is_ridden_out_in_the_same_pass(env, monkeypat
     _drop(data_dir, _request("cmd-brief", bundle_path, manifest))
     count = _fail_reads(monkeypatch, claims=True, times=2)
     admitted: list[str] = []
+    refused: list[dict[str, Any]] = []
 
     def admit(operation_id: str) -> bool:
         admitted.append(operation_id)
         record_outcome(store, operation_id, state="accepted", job_id="job-brief")
         return True
 
-    collect_solve_deliveries(data_dir, store, accept_solve=admit)
+    collect_solve_deliveries(data_dir, store, accept_solve=admit, refuse=refused.append)
     assert count["n"] == 2 and admitted == ["cmd-brief"]
     assert store.get_operation("cmd-brief") is not None
     assert _claims(data_dir) == []
@@ -356,3 +345,6 @@ def test_a_brief_hold_on_the_claim_is_ridden_out_in_the_same_pass(env, monkeypat
     assert (ack["outcome"], ack["jobId"]) == (
         "accepted", "job-brief",
     )
+    # The next pass finds nothing left to take or refuse.
+    collect_solve_deliveries(data_dir, store, accept_solve=admit, refuse=refused.append)
+    assert refused == [] and admitted == ["cmd-brief"]

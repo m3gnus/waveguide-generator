@@ -1,4 +1,4 @@
-"""Design file endpoint and real v1 corpus round-trip contracts."""
+"""Design file endpoint and committed design-file round-trip contracts."""
 
 from __future__ import annotations
 
@@ -19,13 +19,10 @@ from server.jobs.design_reader import read_design
 from server.design_io import api
 from server.design_io.api import import_report, open_design, serialize_design
 from server.tests._asgi import _post
+from server.tests.test_corpus import CORPUS, corpus_id
 
 
 ROOT = Path(__file__).resolve().parents[2]
-V1 = ROOT.parent / "Waveguide Generator"
-CORPUS = sorted((V1 / "output").glob("*/script.snapshot.mwg")) + sorted(
-    (V1 / "tests/fixtures/ath").glob("*")
-)
 
 
 @pytest.mark.parametrize("route", ["choose", "serialize", "open", "import-report"])
@@ -44,29 +41,21 @@ def test_worker_responses_keep_the_committed_object_schema(route):
         store.close()
 
 
-@pytest.mark.skipif(
-    not any(path.suffix == ".mwg" for path in CORPUS),
-    reason="the v1 checkout is not beside this one",
-)
-def test_open_real_legacy_mwg_reports_dialect_and_passthrough() -> None:
-    path = next(path for path in CORPUS if path.suffix == ".mwg")
+def test_open_an_old_wg_text_design_reports_dialect_and_passthrough() -> None:
+    path = next(path for path in CORPUS if path.stem == "FF22-cfg-legacy-controls")
     result = asyncio.run(open_design(path.read_text()))
     assert result["dialect"] == "mwg"
-    assert result["design"]["formula"] in {"OSSE", "R-OSSE", "ICW", "FREEFORM"}
+    assert result["design"]["formula"] == "FREEFORM"
     assert set(result["passthrough"]) == {
         "keysPreserved", "blocksPreserved", "keyCount", "blockCount"
     }
 
 
-@pytest.mark.parametrize("path", CORPUS, ids=lambda path: str(path.relative_to(V1)))
-def test_open_reuses_batch_a_round_trip_law_on_the_real_corpus(path: Path) -> None:
+@pytest.mark.parametrize("path", CORPUS, ids=corpus_id)
+def test_open_returns_what_the_text_reader_read(path: Path) -> None:
     source = path.read_text()
-    parsed = parse(source)
     opened = asyncio.run(open_design(source))
-    assert opened["design"] == parsed.semantic_data()
-    emitted = serialize(parsed)
-    assert emitted == source
-    assert parse(emitted).semantic_data() == parsed.semantic_data()
+    assert opened["design"] == parse(source).semantic_data()
 
 
 def test_serialize_bare_design_json_uses_cfg_and_v1_header() -> None:

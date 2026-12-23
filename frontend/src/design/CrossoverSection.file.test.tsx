@@ -15,6 +15,12 @@ import { CadCrossover } from './CrossoverSection';
 import { CadSimulationSections } from './ParamPanel';
 import { fileSetupControls } from '../stores/meshImport';
 
+const recombineMocks = vi.hoisted(() => ({ recombine: vi.fn() }));
+vi.mock('../api/results', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  recombineJobResults: recombineMocks.recombine,
+}));
+
 let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
@@ -26,7 +32,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   latestCombine.reset(); resetImportedModelStore(); workspaceModeStore.setImportedInput('cad');
-  vi.restoreAllMocks(); host.remove();
+  vi.restoreAllMocks(); vi.useRealTimers(); host.remove();
 });
 
 it('extends the file sweep through the file adapter when re-solving', () => {
@@ -86,7 +92,11 @@ it('shows one crossover branch per driver group and excludes the passive opening
   expect(separate.drive_channels.map(channel => channel.id)).toEqual(['source:left', 'source:right', 'source:high', 'source:port']);
 });
 
-it('does not apply a crossover edit to a run with different group membership', () => {
+it('does not apply a crossover edit to a run with different group membership', async () => {
+  vi.useFakeTimers();
+  const answer = {} as Awaited<ReturnType<typeof import('../api/results').recombineJobResults>>;
+  recombineMocks.recombine.mockReset().mockResolvedValue(answer);
+  const onApplied = vi.fn();
   const record = { source_tags: { left: 1, right: 2, high: 3 },
     sources: [{ id: 'left', role: 'MF' }, { id: 'right', role: 'MF' }, { id: 'high', role: 'HF' }] } as unknown as RegisteredMesh;
   useImportedModelStore.setState({ input: 'file', prepared: record, fileSimulation: seedFileSimulation(record, null) });
@@ -94,10 +104,20 @@ it('does not apply a crossover edit to a run with different group membership', (
   const members = importedSimulationSetup().driverGroups.map(group => group.id);
   const combine = { ...toWire(expandLegacy(members, [1000])), member_roles: ['MF', 'HF'], crossovers_hz: [1000],
     member_channels: { [members[0]]: ['source:left'], [members[1]]: ['source:high'] } } as unknown as CombineMetadata;
+  const publish = (shown: CombineMetadata) => act(() => latestCombine.publish({ jobId: 'job-1', channelId: 'combined', combine: shown, canApply: true,
+    blockedReason: null, recall: null, onApplied, solvedBandHz: [200, 20_000] }));
   act(() => root.render(<CadCrossover/>));
-  act(() => latestCombine.publish({ jobId: 'job-1', channelId: 'combined', combine, canApply: true,
-    blockedReason: null, recall: null, onApplied: vi.fn(), solvedBandHz: [200, 20_000] }));
+  publish(combine);
   act(() => importedSimulationSetup().setCombineSpec(expandLegacy(members, [1200])));
   expect(host.textContent).toContain('The shown run combines MF + HF');
   expect(host.textContent).not.toContain('group:source');
+  await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+  expect(recombineMocks.recombine).not.toHaveBeenCalled();
+  expect(onApplied).not.toHaveBeenCalled();
+
+  // The same edit does reach a run whose groups hold the same drivers.
+  publish({ ...combine, member_channels: { [members[0]]: ['source:left', 'source:right'], [members[1]]: ['source:high'] } } as CombineMetadata);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+  expect(recombineMocks.recombine).toHaveBeenCalledExactlyOnceWith('job-1', { id: 'combined', ...toWire(expandLegacy(members, [1200])) });
+  expect(onApplied).toHaveBeenCalledExactlyOnceWith('job-1', answer);
 });

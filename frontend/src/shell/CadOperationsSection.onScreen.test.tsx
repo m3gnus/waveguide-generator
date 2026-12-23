@@ -235,9 +235,11 @@ describe('operation cards for the model on screen', () => {
     expect(cards()[0].textContent).not.toContain('Engines that can: bempp, beat-cpu.');
   });
 
-  it('names an engine that cannot solve the return by what it is, not as unavailable', async () => {
+  it('leaves an engine that cannot solve the return to Results, and keeps the card', async () => {
     await show([solve({ reason: 'engine_cannot_solve_return', message: 'BEAT · CUDA solves CAD returns only in Accurate. Choose Accurate, or Metal / AUTO.' })]);
     const text = cards()[0].textContent ?? '';
+    expect(text).toContain('BoxHorn v10');
+    expect([...cards()[0].querySelectorAll('button')].map(button => button.textContent)).toEqual(['Dismiss']);
     expect(text).not.toContain('the selected engine cannot solve this model');
     expect(cards()[0].querySelector('.solve-readiness')).toBeNull(); // Engine remedies belong to Results solve progress.
     expect(text).not.toContain('Choose Accurate, or Metal / AUTO.');

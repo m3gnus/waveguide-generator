@@ -7,9 +7,14 @@ the alignment or the level match drifted.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+from typing import get_args
+
 import numpy as np
 import pytest
 
+from server import solve_request
 from server.solver import filters
 
 
@@ -51,11 +56,13 @@ def _db_at_fc(values: np.ndarray) -> float:
     return 20.0 * np.log10(max(abs(_at_fc(values)), 1.0e-30))
 
 
-def test_the_registry_states_the_offered_orders() -> None:
-    assert filters.FAMILY_ORDERS["lr"] == (2, 4, 6, 8)
-    assert filters.FAMILY_ORDERS["butterworth"] == (1, 2, 3, 4, 5, 6, 7, 8)
-    assert filters.FAMILY_ORDERS["bessel"] == (2, 3, 4)
-    assert filters.FAMILY_ORDERS["linear_phase"] == (2, 4, 8)
+def test_the_solver_and_the_wire_offer_the_shared_families_and_orders() -> None:
+    # crossoverSpec.test.ts holds the interface's table to the same file.
+    fixture = Path(__file__).parent / "fixtures" / "crossover-families.json"
+    offered = {family: tuple(orders) for family, orders in json.loads(fixture.read_text(encoding="utf-8")).items()}
+    assert filters.FAMILY_ORDERS == offered
+    assert solve_request._FILTER_FAMILY_ORDERS == offered
+    assert set(get_args(solve_request.FilterFamily)) == set(offered)
 
 
 @pytest.mark.parametrize(
@@ -143,6 +150,35 @@ def test_linear_phase_has_lr_magnitude_and_no_phase(order: int) -> None:
         np.abs(low), np.abs(filters.lowpass(freqs, "lr", order, FC)), atol=1e-12
     )
     assert np.allclose(np.abs(low + high), 1.0, atol=1e-9)
+
+
+@pytest.mark.parametrize(
+    ("family", "order"),
+    [(family, order) for family in ("butterworth", "lr") for order in filters.FAMILY_ORDERS[family]],
+)
+def test_the_slope_away_from_the_corner_is_the_familys_own(family: str, order: int) -> None:
+    ratio = np.asarray([0.5, 2.0])
+    # A Linkwitz-Riley section is a Butterworth of half its order, squared.
+    expected = (1.0 / np.sqrt(1.0 + ratio ** (2 * order)) if family == "butterworth"
+                else 1.0 / (1.0 + ratio**order))
+    low = np.abs(filters.lowpass(ratio * FC, family, order, FC))
+    high = np.abs(filters.highpass(ratio * FC, family, order, FC))
+    assert low == pytest.approx(expected, rel=1e-12)
+    assert high == pytest.approx(expected[::-1], rel=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("order", "expected"),
+    [
+        (2, [0.717502434 - 0.577764619j, -0.153610038 - 0.284163622j]),
+        (3, [0.590246094 - 0.710535337j, -0.248064677 - 0.039440249j]),
+    ],
+)
+def test_bessel_response_an_octave_either_side_of_the_corner(order: int, expected: list[complex]) -> None:
+    """The complex values the frontend's copy of these filters is held to as well."""
+
+    low = filters.lowpass(np.asarray([0.5, 2.0]) * FC, "bessel", order, FC)
+    assert np.allclose(low, expected, rtol=0.0, atol=1e-8)
 
 
 def test_highpass_is_the_lowpass_at_the_reciprocal_variable() -> None:

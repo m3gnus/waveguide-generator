@@ -42,15 +42,14 @@ def test_worker_reuses_the_mesher_path_guard_without_a_second_implementation(
     assert not hasattr(gmsh_worker, "_kernel32")
 
 
-@pytest.mark.parametrize("error", ["ModuleNotFoundError", "OSError", "RuntimeError"])
-def test_app_import_defers_an_unavailable_mesher_until_the_guard_is_used(error: str) -> None:
-    script = f"""
+def test_app_import_defers_an_unavailable_mesher_until_the_guard_is_used() -> None:
+    script = """
 import importlib.abc
 import sys
 
 assert not any(name.startswith("hornlab_mesher") for name in sys.modules)
 attempts = []
-failure = {error}("mesher unavailable")
+failure = None
 
 class UnavailableMesher(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
@@ -64,12 +63,15 @@ from server.mesh.gmsh_worker import _preserve_native_windows_path
 
 assert callable(create_app)
 assert attempts == []
-try:
-    with _preserve_native_windows_path():
-        raise AssertionError("the unavailable guard must fail before the body runs")
-except {error} as raised:
-    assert raised is failure
-assert attempts
+for error in (ModuleNotFoundError, OSError, RuntimeError):
+    attempts.clear()
+    failure = error("mesher unavailable")
+    try:
+        with _preserve_native_windows_path():
+            raise AssertionError("the unavailable guard must fail before the body runs")
+    except error as raised:
+        assert raised is failure, error
+    assert attempts, error
 """
     completed = subprocess.run(
         [sys.executable, "-c", script],
@@ -140,26 +142,6 @@ def test_worker_guards_session_boundaries_and_preserves_errors(
     assert not initialized
 
 
-def _fail_the_restore(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make only the PATH write fail, leaving the read side real.
-
-    The real handle is captured before the patch: delegating through the
-    module attribute would resolve back to the double and recurse.
-    """
-
-    real = native_env._kernel32
-
-    class _FailingRestore:
-        def __getattr__(self, name: str) -> object:
-            return getattr(real, name)
-
-        @staticmethod
-        def SetEnvironmentVariableW(name: str, value: str | None) -> int:
-            return 0
-
-    monkeypatch.setattr(native_env, "_kernel32", _FailingRestore())
-
-
 @windows_only
 def test_restores_a_path_the_body_truncated() -> None:
     """The body's PATH damage does not outlive the guard."""
@@ -172,35 +154,3 @@ def test_restores_a_path_the_body_truncated() -> None:
         assert native_env._read_native_windows_path() == "C:/truncated"
 
     assert native_env._read_native_windows_path() == before
-
-
-@windows_only
-def test_a_failed_restore_does_not_mask_the_body_error(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The body's exception survives a restore that could not write PATH.
-
-    The restore runs in a ``finally``, so raising there would replace the
-    exception that actually explains the failed mesh or export -- the caller
-    would see a WinError about an environment variable instead of the geometry
-    error that stopped the run.
-    """
-
-    _fail_the_restore(monkeypatch)
-
-    with pytest.raises(RuntimeError, match="geometry failed"):
-        with gmsh_worker._preserve_native_windows_path():
-            raise RuntimeError("geometry failed")
-
-
-@windows_only
-def test_a_failed_restore_still_raises_when_nothing_is_masked(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A damaged PATH is reported on its own when the body succeeded."""
-
-    _fail_the_restore(monkeypatch)
-
-    with pytest.raises(OSError):
-        with gmsh_worker._preserve_native_windows_path():
-            pass

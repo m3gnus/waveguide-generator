@@ -16,7 +16,7 @@ import { expandLegacy, toWire, withDelayMode, withPair } from '../results/crosso
 import { cadRecoveryNoticesStore } from '../stores/cadRecoveryNotices';
 import { useCadConnectionStore } from '../stores/cadConnection';
 import { cadReceiptsStore } from '../stores/cadReceipts';
-import { combineSpecEffective, resetCadReturnStore, useCadReturnStore } from '../stores/cadReturn';
+import { cadPreparationKey, combineSpecEffective, resetCadReturnStore, useCadReturnStore } from '../stores/cadReturn';
 import { resetDocumentStore, useDocumentStore } from '../stores/document';
 import { resetDesignStore, useDesignStore } from '../stores/design';
 import { resetSolveOptionsStore, useImportedSolveOptionsStore } from '../stores/solveOptions';
@@ -72,7 +72,9 @@ const closedFusion: FusionCadStatus = {
 };
 const currentFusion: FusionCadStatus = {
   ...closedFusion,
-  state: 'current', processRunning: true, running: true, updatedAt: new Date().toISOString(), documentName: 'Tritonia V', documentId: 'fusion:doc-a', fusionFormula: 'osse',
+  // Read anew by every use: a report counts as current for 20 s, and this file can run longer.
+  get updatedAt() { return new Date().toISOString(); },
+  state: 'current', processRunning: true, running: true, documentName: 'Tritonia V', documentId: 'fusion:doc-a', fusionFormula: 'osse',
   link: {
     instanceId: 'instance-a', bundlePath: '/cad/wglink/horn.wglink', designId: 'wgd_a', lineageId: 'wgl_a', editVersion: '2',
     designHash: 'sha256:current', designName: 'Tritonia-V', formula: 'osse', configPresent: true, parameterCount: 13,
@@ -847,6 +849,11 @@ describe('CadLinkPanel', () => {
       if (path.includes('/receipts?')) return json({ feed_id: 'panel', receipts: [], cursor: 0, has_more: false });
       if (path.endsWith('/recovery-notices')) return json({ notices: [] });
       if (path.endsWith('/viewport-mesh')) return new Response(meshFixture, { status: 200 });
+      // No engine here can solve it: said only once a solve has been asked for.
+      if (path.endsWith('/api/capabilities')) return json({
+        engines: ['metal', 'beat-metal'].map(name => (
+          { name, available: false, reason: 'No Metal device', version: null, fast_paths: [], geometry_sources: ['parametric'] })),
+      });
       return json({ ...record, project: { lineage_id: 'wgl_speaker' } });
     }));
     await renderAndSelect(true);
@@ -893,7 +900,9 @@ describe('CadLinkPanel', () => {
       }));
     });
     expect(results.querySelector('.solve-readiness')?.textContent).toContain('Choose an available engine, then press Solve.');
-    expect(host.querySelector('.cad-solve-card .solve-readiness')).toBeNull();
+    // Said once, in Results: the CAD rail repeats neither the view nor its words.
+    expect(host.querySelectorAll('.solve-readiness')).toHaveLength(1);
+    expect(host.querySelector('.cadlink-panel')!.textContent).not.toContain('Choose an available engine');
     expect(operationCard('op-fusion')).toBeNull();
     expect(host.querySelector<HTMLButtonElement>('.topbar .solve-button')?.disabled).toBe(false);
     expect([...host.querySelectorAll('button')].some(button => button.textContent === 'Solve now')).toBe(false);
@@ -2352,54 +2361,21 @@ describe('CadLinkPanel', () => {
   });
 
   it('states a stale model once, in its line, with no second notice or error', async () => {
-    await act(async () => { root.render(<CadLinkTestSurface/>); await Promise.resolve(); await Promise.resolve(); });
-    act(() => useCadReturnStore.setState({ ingestStaleReason: 'The return changed after preparation.' }));
+    await renderAndSelect(); await clickIngest();
+    expect(useCadReturnStore.getState().ingestRecord).not.toBeNull();
+    // Already attempted with these settings, so WG does not prepare it again by itself.
+    act(() => {
+      const state = useCadReturnStore.getState();
+      useCadReturnStore.setState({
+        needsIngest: true, ingestStaleReason: 'The return changed after preparation.',
+        attemptedPreparationKey: cadPreparationKey(state, useDocumentStore.getState().identity?.designId ?? null),
+      });
+    });
+    const stale = 'Speaker changed since it was prepared.';
+    expect(host.querySelector('[aria-label="Results"]')!.textContent).toContain(stale);
+    expect(host.textContent!.split(stale)).toHaveLength(2);
     expect(host.textContent).not.toContain('return changed');
     expect(host.querySelector('.notice-error')).toBeNull();
-    expect(host.querySelector('.cad-solver-unavailable')).toBeNull();
-  });
-
-  it('does not claim no engine can solve a CAD model when BEAT · Metal is offered', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const path = String(input);
-      if (path.endsWith('/returns')) return json(listing);
-      if (path.endsWith('/fusion-status')) return json(closedFusion);
-      if (path.includes('/receipts?')) return json({ feed_id: 'panel', receipts: [], cursor: 0, has_more: false });
-      if (path.endsWith('/recovery-notices')) return json({ notices: [] });
-      if (path.endsWith('/api/capabilities')) return json({
-        engines: [
-          { name: 'metal', available: false, reason: 'No Metal device', version: null, fast_paths: [], geometry_sources: ['parametric'] },
-          { name: 'beat-metal', available: true, reason: null, version: null, fast_paths: [], geometry_sources: ['parametric'] },
-        ],
-      });
-      return json(record);
-    }));
-    await renderAndSelect();
-    await clickIngest();
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
-    expect(host.querySelector('.cad-solver-unavailable')).toBeNull();
-    expect(host.textContent).not.toContain('No engine here');
-  });
-
-  it('leaves engine availability to Results when no CAD engine is available', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const path = String(input);
-      if (path.endsWith('/returns')) return json(listing);
-      if (path.endsWith('/fusion-status')) return json(closedFusion);
-      if (path.includes('/receipts?')) return json({ feed_id: 'panel', receipts: [], cursor: 0, has_more: false });
-      if (path.endsWith('/recovery-notices')) return json({ notices: [] });
-      if (path.endsWith('/api/capabilities')) return json({
-        engines: [
-          { name: 'metal', available: false, reason: 'No Metal device', version: null, fast_paths: [], geometry_sources: ['parametric'] },
-          { name: 'beat-metal', available: false, reason: 'No Metal device', version: null, fast_paths: [], geometry_sources: ['parametric'] },
-        ],
-      });
-      return json(record);
-    }));
-    await renderAndSelect();
-    await clickIngest();
-    expect(host.querySelector('.cad-solver-unavailable')).toBeNull();
-    expect(host.textContent).not.toContain('No engine here');
   });
 
   it('shows the connection state with its settings link and the symmetric outbound action', async () => {
@@ -2471,10 +2447,17 @@ describe('CadLinkPanel', () => {
       fusionChangesAvailable: true,
       link: { ...currentFusion.link!, localBodyState: 'modified' as const },
     };
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    let reported = both;
+    const exports: Array<Record<string, unknown>> = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input);
-      if (path.endsWith('/fusion-status')) return json(both);
+      if (path.endsWith('/fusion-status')) return json(reported);
       if (path.endsWith('/returns')) return json(listing);
+      if (path.endsWith('/cad-workspace/path')) return json({ selected: true, path: '/cad' });
+      if (path.endsWith('/export/wglink')) {
+        exports.push(JSON.parse(String(init!.body)));
+        return json({ sequence: 3, bundlePath: 'wglink/horn.wglink', identity: { designId: 'wgd_a', lineageId: 'wgl_a', baseEditVersion: 3 } });
+      }
       return json(record);
     }));
     await act(async () => { root.render(<CadLinkTestSurface/>); await Promise.resolve(); await Promise.resolve(); });
@@ -2487,7 +2470,19 @@ describe('CadLinkPanel', () => {
       .find((button) => button.textContent === 'Send WG changes to Fusion')!;
     await act(async () => { send.click(); await Promise.resolve(); });
     expect(host.textContent).toContain('Both WG and Fusion changed');
-    expect(host.textContent).toContain('Continue: send WG changes');
+    const proceed = () => [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Continue: send WG changes');
+    const press = () => act(async () => { proceed()!.click(); await new Promise((resolve) => setTimeout(resolve, 20)); });
+
+    // Fusion changed again while the question was open: it is asked again.
+    reported = { ...both, link: { ...both.link, documentSignatureHash: 'sha256:changed-again' } };
+    await press();
+    expect(exports).toEqual([]);
+    expect(proceed()).toBeDefined();
+
+    await press();
+    await vi.waitFor(() => expect(exports).toHaveLength(1));
+    expect(exports[0]).toMatchObject({ expectedFusionDocumentId: 'fusion:doc-a', expectedFusionInstanceId: 'instance-a' });
+    await vi.waitFor(() => expect(proceed()).toBeUndefined());
   });
 
   it('tells the user to send Fusion changes from Fusion, with no control that asks Fusion for them', async () => {

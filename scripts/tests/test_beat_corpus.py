@@ -77,9 +77,9 @@ def test_corpus_fast_production_meshing_is_deterministic(case, tmp_path):
             assert vector[2] < 0 and vector[0] > 0
 
 
-@pytest.mark.parametrize("case", [c for c in corpus.CASES.values() if c.geometry.startswith("imported")],
-                         ids=lambda c: c.name)
-def test_corpus_freeze_closes_ingestion_connections_before_directory_removal(case, tmp_path, monkeypatch):
+def test_corpus_freeze_closes_ingestion_connections_before_directory_removal(tmp_path, monkeypatch):
+    # Every imported case ingests through the same store; one shows it is closed.
+    case = corpus.CASES["imported-two-sources"]
     pytest.importorskip("gmsh")
     pytest.importorskip("hornlab_mesher")
     import shutil

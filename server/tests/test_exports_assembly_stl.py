@@ -7,6 +7,7 @@ it). The ordinary STL export is covered, unchanged, by its own tests.
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 import copy
 import importlib.util
 import struct
@@ -59,27 +60,43 @@ def _facets(data: bytes) -> np.ndarray:
     assert len(data) == 84 + 50 * count
     records = np.frombuffer(data, dtype=np.dtype(
         [("n", "<f4", 3), ("v", "<f4", (3, 3)), ("attr", "<u2")]), count=count, offset=84)
-    return records["v"].astype(float)
+    corners = records["v"].astype(float)
+    # Every stored normal is the unit normal of the corners written beside it.
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    lengths = np.linalg.norm(normals, axis=1)
+    assert np.all(lengths > 0)
+    np.testing.assert_allclose(records["n"], normals / lengths[:, None], atol=1e-3)
+    return corners
 
 
-def _keys(corners: np.ndarray) -> set[frozenset]:
-    """Triangles as unordered float32 corner sets: the STL reverses winding."""
-    return {frozenset(map(tuple, triangle)) for triangle in np.asarray(corners, dtype=np.float32).tolist()}
+def _oriented(corners: np.ndarray) -> Counter:
+    """How often each float32 triangle occurs, whichever corner is written first.
+
+    Reversing a triangle's winding gives a different key.
+    """
+    turned = (
+        min(triangle[start:] + triangle[:start] for start in range(3))
+        for triangle in ([tuple(corner) for corner in t] for t in np.asarray(corners, dtype=np.float32).tolist())
+    )
+    return Counter(map(tuple, turned))
 
 
 def _expected_mm(mesh, triangles: np.ndarray) -> np.ndarray:
-    # The same (x, vertical, axial) -> (x, -vertical, axial) millimetres as the STL export.
+    # The same (x, vertical, axial) -> (x, -vertical, axial) millimetres as the
+    # STL export. That is a reflection, so the last two corners swap to keep the
+    # mesh's normal side.
     points = np.column_stack((mesh.points[:, 0] * 1000.0, -mesh.points[:, 1] * 1000.0, mesh.points[:, 2] * 1000.0))
-    return points[triangles]
+    return points[triangles[:, [0, 2, 1]]]
 
 
 def _check_every_surface(built, data: bytes) -> None:
     mesh = parse_file_mesh(built["msh_text"])
     facets = _facets(data)
     assert len(facets) == len(mesh.triangles)
-    written = _keys(facets)
+    written = _oriented(facets)
     for tag in {int(tag) for tag in np.unique(mesh.tags)}:
-        assert _keys(_expected_mm(mesh, mesh.triangles[mesh.tags == tag])) <= written, tag
+        assert _oriented(_expected_mm(mesh, mesh.triangles[mesh.tags == tag])) <= written, tag
+    assert written == _oriented(_expected_mm(mesh, mesh.triangles))
     # Millimetres, not the mesher's metres: the box alone is hundreds of mm.
     assert np.ptp(facets.reshape(-1, 3), axis=0).max() > 100.0
 
@@ -90,7 +107,7 @@ def test_every_tag_is_written_in_millimetres_with_the_notice() -> None:
     assert result.data[:3] == b"asm"
     assert len(facets) == 3
     # Tag 2 (the throat) and tag 7 (a woofer patch) are not dropped, as the horn STL drops them.
-    assert _keys(facets) == _keys(np.asarray([
+    assert _oriented(facets) == _oriented(np.asarray([
         [[0, 0, 0], [0, -20, 0], [10, 0, 0]],
         [[0, 0, 0], [0, 0, 30], [0, -20, 0]],
         [[10, 0, 0], [0, 0, 30], [0, -20, 0]],

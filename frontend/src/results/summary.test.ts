@@ -603,7 +603,8 @@ describe('what a CAD run solved', () => {
   });
 
   it('states the recorded domain decision in the run details', () => {
-    const groups = summaryGroups({ result, job: job({ cad_source: cadSource(summaryOf(RECOVERED_NEGATIVE_HALF)) }) });
+    const solved = { ...result, metadata: { engine: 'hornlab-metal-bem' } } as ResultPayload;
+    const groups = summaryGroups({ result: solved, job: job({ cad_source: cadSource(summaryOf(RECOVERED_NEGATIVE_HALF)) }) });
     const domain = groups.find(({ title }) => title === 'Domain');
     expect(domain?.tone).toBeUndefined();
     expect(row(groups, 'Domain', 'Reading')?.value).toBe('Cut in CAD at x = 0 — recovered by mirroring (the x ≤ 0 side reflected)');
@@ -612,7 +613,7 @@ describe('what a CAD run solved', () => {
     expect(row(groups, 'Domain', 'Frame')?.value).toBe('+z forward, +y up');
     // The Domain group sits before Solve: what was solved, then how.
     const titles = groups.map(({ title }) => title);
-    expect(titles.indexOf('Domain')).toBeLessThan(titles.indexOf('Solve') < 0 ? Infinity : titles.indexOf('Solve'));
+    expect(titles.filter(title => title === 'Domain' || title === 'Solve')).toEqual(['Domain', 'Solve']);
 
     const quarter = summaryGroups({ result, job: job({ cad_source: cadSource(summaryOf(WG_QUARTER)) }) });
     expect(row(quarter, 'Domain', 'Reading')?.value).toBe('Full model — solved as a quarter (x = 0 and y = 0)');

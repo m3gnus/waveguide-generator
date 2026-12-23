@@ -296,7 +296,7 @@ def _member_presence(evidence: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 def write_zip(evidence: Mapping[str, Any], destination: Path) -> Path:
-    """Write the evidence to ``destination`` as one zip. Never overwrites silently."""
+    """Write the evidence to ``destination`` as one zip. Raises FileExistsError rather than overwrite."""
 
     members: dict[str, bytes] = {
         "fusion-status.json": _json_member(evidence["ipc"]["fusionStatus"]),
@@ -322,9 +322,15 @@ def write_zip(evidence: Mapping[str, Any], destination: Path) -> Path:
     members["manifest.json"] = _json_member(manifest)
 
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
-        for name, payload in sorted(members.items()):
-            archive.writestr(name, payload)
+    with destination.open("xb") as target:  # Never replaces an archive that is already there.
+        try:
+            with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+                for name, payload in sorted(members.items()):
+                    archive.writestr(name, payload)
+        except BaseException:
+            target.close()  # Windows cannot delete an open file.
+            destination.unlink(missing_ok=True)
+            raise
     return destination
 
 
@@ -352,7 +358,11 @@ def main(argv: list[str] | None = None) -> int:
 
     evidence = collect_evidence(args.data_dir, operation_id=args.operation_id)
     destination = args.output or Path(default_output_name(args.operation_id))
-    write_zip(evidence, destination)
+    try:
+        write_zip(evidence, destination)
+    except FileExistsError:
+        print(f"Nothing was written: {destination} already exists. Choose another name with --output, or move that file away.", file=sys.stderr)
+        return 1
     print(f"Wrote {destination}")
     return 0
 

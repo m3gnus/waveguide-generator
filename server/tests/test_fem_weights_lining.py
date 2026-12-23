@@ -139,8 +139,12 @@ def test_imported_patch_weights_reach_both_exterior_build_paths(monkeypatch, int
     system = request.wire["compiled_system"]
     paint = next(c for c in system["components"] if c["name"] == "paint")
     weights = paint["parameters"]["boundary_motion_weights"]
-    assert sorted(weights.values()) == [.25, 2.5]
     assert set(weights) == set(paint["boundary_ids"])
+    # Each painted source keeps its own weight, by the name its boundary carries.
+    names = {boundary["id"]: boundary["name"] for boundary in system["boundaries"]}
+    assert {names[boundary_id]: weight for boundary_id, weight in weights.items()} == (
+        {"wg-import-v1|source_id=one": .25, "wg-import-v1|source_id=two": 2.5} if interfaces
+        else {"exterior:101": .25, "exterior:102": 2.5})
     assert request.drive_normalization == {"fem": "unit_acceleration", "paint": "unit_acceleration"}
     # Port velocity and radiation remain engine outputs; source weights are not applied a second time.
     assert sum(o["quantity"] == "interface_average_normal_velocity" for o in request.wire["outputs"]) == int(interfaces)

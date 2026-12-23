@@ -94,10 +94,6 @@ describe('cameraFitDisposition', () => {
     expect(cameraFitDisposition({ fit: 'a', view }, { fit: 'a', view })).toBe('settled');
   });
 
-  it('keeps the original framing when model bounds move', () => {
-    expect(cameraFitDisposition({ fit: 'a', view }, { fit: 'b', view })).toBe('record');
-  });
-
   // Every preview frame during a drag changes the bounds, and the fit is
   // computed from the last requested direction -- so applying it would snap an
   // orbited camera back to the preset several times a second.

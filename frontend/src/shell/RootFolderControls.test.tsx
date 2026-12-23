@@ -46,12 +46,20 @@ describe('WG folder', () => {
   it('refuses editing an unsupported future schema', async () => {
     vi.mocked(getFolderRoot).mockResolvedValue({ ...folder, readOnly: true });
     await act(async () => root.render(<RootFolderControls/>));
-    expect(button('Choose WG folder…').disabled).toBe(true);
-    expect(button('Use this path').disabled).toBe(true);
+    const input = host.querySelector('input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '/replacement');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    for (const label of ['Choose WG folder…', 'Use this path', 'Use the WG folder instead']) {
+      expect(button(label).disabled, label).toBe(true);
+      await act(async () => button(label).click());
+    }
+    expect(selectFolderRoot).not.toHaveBeenCalled();
   });
 
-  it.each(['folders.json', 'cadlink_settings.json', 'workspace_settings.json'])('shows the %s recovery note and enables folder actions', async file => {
-    const notice = `${file} is corrupt. Choosing a WG folder will replace it.`;
+  it('shows the folders.json recovery note and enables folder actions', async () => {
+    const notice = 'folders.json is corrupt. Choosing a WG folder will replace it.';
     vi.mocked(getFolderRoot).mockResolvedValue({ ...folder, readOnly: false, notice });
     await act(async () => root.render(<RootFolderControls/>));
     expect(host.textContent).toContain(notice);

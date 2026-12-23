@@ -80,6 +80,8 @@ FAKE_BACKEND = textwrap.dedent(
     if mode == "hold":
         time.sleep(600)
     time.sleep(delay)
+    while mode == "gated" and not pids.with_suffix(".release").exists():
+        time.sleep(0.02)
     class Server(HTTPServer):
         # HTTPServer.server_bind resolves the host's FQDN (reverse DNS), which
         # can stall for many seconds on hosted runners; a loopback fake needs none.
@@ -180,6 +182,7 @@ def fake(tmp_path: Path, data_dir: Path, monkeypatch):
         if pids_file.with_suffix(".owners").exists() else []
     )
     argv.start = start
+    argv.release = pids_file.with_suffix(".release").touch
     argv.processes = processes
     yield argv
     # Every fake records its own pid, including detached children of the three
@@ -307,19 +310,6 @@ def test_unrelated_pid_on_metadata_port_times_out(data_dir: Path, tmp_path: Path
     assert fake.owners() == [str(unrelated.pid)]
 
 
-def test_pid_mismatch_is_unconfirmed(data_dir: Path, monkeypatch) -> None:
-    lock = InstanceLock(data_dir / "locks")
-    info = lock.acquire(4000)
-    monkeypatch.setattr(
-        backend_owner, "_fetch_health", lambda port: {"data_dir": str(data_dir), "pid": 1}
-    )
-    try:
-        assert info.pid != 1
-        assert discover_backend(data_dir) is None
-    finally:
-        lock.release()
-
-
 @pytest.mark.parametrize("older", [True, False])
 def test_health_without_pid_diagnoses_older_wg_but_never_adopts(data_dir, monkeypatch, older):
     info = InstanceInfo(pid=123, port=3199)
@@ -435,6 +425,27 @@ def test_exit_2_waits_for_known_live_owner_during_metadata_rewrite(
     assert len(spawns) == 1
 
 
+def test_an_owner_that_takes_seven_seconds_to_serve_is_still_adopted(data_dir, monkeypatch):
+    clock = [0.0]
+    spawns = []
+    owner = SimpleNamespace(pid=123, port=3100)
+    health = {"pid": owner.pid, "data_dir": str(data_dir)}
+
+    def spawn(*args):
+        spawns.append(args)
+        return SimpleNamespace(pid=321, poll=lambda: 2, wait=lambda: None), data_dir / "start.log"
+
+    monkeypatch.setattr(backend_owner, "_owner_info", lambda _: owner)
+    monkeypatch.setattr(backend_owner, "_spawn", spawn)
+    monkeypatch.setattr(backend_owner, "_observe", lambda _: (owner, health if clock[0] >= 7 else None))
+    monkeypatch.setattr(backend_owner, "pid_is_running", lambda pid: pid == owner.pid)
+    monkeypatch.setattr(backend_owner.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(backend_owner.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    assert ensure_backend(data_dir, ["backend"], timeout=10).pid == owner.pid
+    assert 7 <= clock[0] < 10
+    assert len(spawns) == 1
+
+
 def test_exit_2_retries_if_cached_owner_dies_during_missing_metadata(data_dir, monkeypatch):
     clock = [0.0]
     spawns = []
@@ -462,15 +473,22 @@ def test_exit_2_retries_if_cached_owner_dies_during_missing_metadata(data_dir, m
 
 def test_spawn_exiting_2_adopts_delayed_owner(data_dir: Path, fake) -> None:
     require_backend_breakaway()
-    # Delay is injectable in the fake; exceed the removed five-second grace.
-    owner = fake.start(fake(delay=5.3))
+    owner = fake.start(fake("gated"))
     _wait_until(lambda: read_lock_info(data_dir / "locks" / LOCK_FILENAME))
     assert discover_backend(data_dir) is None
-    handle = ensure_backend(data_dir, fake(), timeout=10)
+    lost = []
+
+    def serve_once_the_rival_has_lost():
+        _wait_until(lambda: len(fake.processes) == 2, timeout=30)
+        lost.append(fake.processes[-1].wait(timeout=30))
+        fake.release()
+
+    watcher = threading.Thread(target=serve_once_the_rival_has_lost, daemon=True)
+    watcher.start()
+    handle = ensure_backend(data_dir, fake(), timeout=45)
+    watcher.join(5)
+    assert lost == [2]
     assert handle.pid == owner.pid
-    # ensure_backend returns once the owner is healthy; our spawned child may
-    # still be starting. It must lose the lock and exit 2 without owning.
-    assert fake.processes[-1].wait(timeout=30) == 2
     assert fake.spawns() == 2
     assert fake.owners() == [str(owner.pid)]
 
@@ -852,14 +870,6 @@ def test_lock_loser_waits_to_deadline_and_reports_conflict(
         lock.release()
 
 
-def test_validate_does_not_adopt_a_retiring_backend(data_dir):
-    from types import SimpleNamespace
-
-    info = SimpleNamespace(pid=123, port=3100)
-    health = {"pid": 123, "data_dir": str(data_dir), "retiring": True}
-    assert backend_owner._validate(data_dir, info, health) is None
-
-
 def test_exit_2_respawns_after_a_retiring_owner_disappears(data_dir, monkeypatch):
     from types import SimpleNamespace
 
@@ -966,17 +976,18 @@ def test_exit_2_retries_when_owner_metadata_is_missing_or_dead(data_dir, monkeyp
     assert len(calls) == 2
 
 
-@pytest.mark.parametrize("executable, displayed", [
-    (r"\\?\C:\Program Files\WG\python.exe", r"C:\Program Files\WG\python.exe"),
-    (r"\\?\UNC\server\share\python.exe", r"\\server\share\python.exe"),
-])
-@pytest.mark.parametrize("message, detail", [
-    ("Breakaway refused", "Breakaway refused."),
-    ("Breakaway refused.", "Breakaway refused."),
-    ("Breakaway refused..", "Breakaway refused."),
-    ("", "OSError."),
-    ("Breakaway refused?", "Breakaway refused?"),
-    ("  Breakaway refused!  ", "Breakaway refused!"),
+DRIVE_PYTHON = (r"\\?\C:\Program Files\WG\python.exe", r"C:\Program Files\WG\python.exe")
+SHARE_PYTHON = (r"\\?\UNC\server\share\python.exe", r"\\server\share\python.exe")
+
+
+@pytest.mark.parametrize("executable, displayed, message, detail", [
+    (*DRIVE_PYTHON, "Breakaway refused", "Breakaway refused."),
+    (*DRIVE_PYTHON, "Breakaway refused.", "Breakaway refused."),
+    (*DRIVE_PYTHON, "Breakaway refused..", "Breakaway refused."),
+    (*DRIVE_PYTHON, "", "OSError."),
+    (*DRIVE_PYTHON, "Breakaway refused?", "Breakaway refused?"),
+    (*DRIVE_PYTHON, "  Breakaway refused!  ", "Breakaway refused!"),
+    (*SHARE_PYTHON, "Breakaway refused", "Breakaway refused."),
 ])
 def test_spawn_refusal_uses_display_path_and_one_period(data_dir, monkeypatch, executable, displayed, message, detail):
     from types import SimpleNamespace

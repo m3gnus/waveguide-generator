@@ -747,12 +747,13 @@ def run(engines: Sequence[str], report: Callable[[str], None] = print) -> dict[s
     # split into two hemisphere tags, solved as one merged channel and as two
     # channels whose bases must sum to it.
     level_errors: dict[tuple[str, str, int], np.ndarray] = {}
+    ladder_worst: dict[tuple[str, str, str], list[float]] = {}
+    cases = (("one channel", ONE_CHANNEL), ("two channels", TWO_CHANNELS))
     for level in range(len(LADDER)):
         for kind in ("pulsating",):
             points, triangles, tags = sphere_mesh(level, split=True)
             text = gmsh22(points, triangles, tags)
             record = record_for(text, HEMISPHERE_TAGS)
-            cases = (("one channel", ONE_CHANNEL), ("two channels", TWO_CHANNELS))
             for engine in engines:
                 solved_cases = {}
                 for label, channels in cases:
@@ -760,7 +761,8 @@ def run(engines: Sequence[str], report: Callable[[str], None] = print) -> dict[s
                     solved_cases[label] = solved
                     timings[f"{kind}-L{level}-{label}-{engine}"] = solved.wall_seconds
                     errors = relative_error(solved.observations(), analytic_observations(solved, kind))
-                    level_errors[(kind, engine, level)] = errors
+                    ladder_worst.setdefault((kind, engine, label), []).append(float(np.max(errors)))
+                    level_errors[(kind, engine, level)] = np.maximum(level_errors.get((kind, engine, level), 0.0), errors)
                     record_row(Row(f"{kind} sphere L{level} ({len(triangles)} tri), {label}", engine, "analytic", "complex, all points", errors.tolist(), tolerance=ANALYTIC_CEILINGS[kind][level], note="fixed ceiling, from the recorded Metal ladder"))
                 if kind == "pulsating":
                     split = relative_error(
@@ -770,13 +772,14 @@ def run(engines: Sequence[str], report: Callable[[str], None] = print) -> dict[s
                     record_row(Row(f"pulsating sphere L{level}, two-channel sum", engine, "one channel", "complex, all points", split.tolist(), tolerance=EXACT_TOLERANCE, note="linearity: the bases of two tags sum to their merged tag"))
 
     # Convergence, judged: each engine's worst analytic error must fall with
-    # the mesh at the least order. The ceilings bound it at each level; this
+    # the mesh at the least order, for one and for two channels on their own. The ceilings bound it at each level; this
     # catches an error that sits under them without falling.
     last = len(LADDER) - 1
     for engine in engines:
         for kind in ANALYTIC_CEILINGS:
-            series = [float(np.max(level_errors[(kind, engine, level)])) for level in range(len(LADDER))]
-            record_row(Row(f"{kind} sphere: observed order, L0 to L{last}", engine, "refinement", "order in element size", [observed_order(series)], minimum=MINIMUM_ORDER, note="worst errors " + ", ".join(f"{value:.3e}" for value in series)))
+            for label, _channels in cases:
+                series = ladder_worst[(kind, engine, label)]
+                record_row(Row(f"{kind} sphere: observed order, L0 to L{last}, {label}", engine, "refinement", "order in element size", [observed_order(series)], minimum=MINIMUM_ORDER, note="worst errors " + ", ".join(f"{value:.3e}" for value in series)))
     for level in range(len(LADDER)):
         report(f"same-mesh tolerance at L{level}: {SAME_MESH_TOLERANCE[level]:.3e} (twice the larger fixed ceiling)")
 
@@ -937,13 +940,13 @@ TILT_ROTATION = rotation_matrix([1.0, -0.4, 0.7], 131.0)
 def axial_axes_row(fixture: str, engine: str, solved: Solved, expected: Mapping[str, Sequence[float]], *, tolerance: float = 1.0e-9) -> Row:
     """The contract version and axes an engine recorded, against the ones inferred here."""
 
-    worst = 0.0
+    errors = []
     for channel, axis in expected.items():
         recorded = solved.metadata.get("axial", {}).get(channel)
         if not recorded or recorded.get("axial_contract") != AXIAL_CONTRACT or len(recorded["source_axes"]) != 1:
             raise EngineAnswerMismatch(f"{engine} records no {AXIAL_CONTRACT} axis for channel {channel!r}: {recorded}")
-        worst = max(worst, float(np.max(np.abs(np.asarray(recorded["source_axes"][0]["axis"]) - np.asarray(axis)))))
-    return Row(fixture, engine, "inferred axes", "resolved axis vector", [worst], tolerance=tolerance, note=f"{AXIAL_CONTRACT}; axes recorded in the result metadata")
+        errors.append(np.max(np.abs(np.asarray(recorded["source_axes"][0]["axis"]) - np.asarray(axis))))
+    return Row(fixture, engine, "inferred axes", "resolved axis vector", [float(np.max(errors))], tolerance=tolerance, note=f"{AXIAL_CONTRACT}; axes recorded in the result metadata")
 
 
 def run_axial(engines: Sequence[str], report: Callable[[str], None] = print) -> dict[str, Any]:

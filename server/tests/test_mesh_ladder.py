@@ -102,6 +102,15 @@ def test_band_scale_keeps_the_band_amplitude_valid_at_its_own_top() -> None:
         ) >= band.upper_hz - 1e-6
 
 
+def test_the_valid_frequency_of_an_edge_is_the_wavelength_rule(monkeypatch) -> None:
+    from server.solver import acoustics
+
+    monkeypatch.setattr(acoustics, "reference_sound_speed_m_per_s", lambda: 343.0)
+    # Six 21 mm elements span one 126 mm wavelength.
+    assert valid_frequency_hz(21.0, 6.0) == pytest.approx(343_000.0 / 126.0)
+    assert valid_frequency_hz(0.0, 6.0) == math.inf
+
+
 def test_there_is_no_ladder_when_nothing_can_be_coarsened() -> None:
     """A mesh already too coarse for its sweep has nothing to give back."""
 

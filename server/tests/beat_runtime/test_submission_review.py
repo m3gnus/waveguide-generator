@@ -142,8 +142,10 @@ def test_recovery_remaining_time_timeout_retains_live_host(launch, monkeypatch):
     assert len(children) == 1
 
 
-@pytest.mark.parametrize('operation', ['submit', 'ensure_started'])
-@pytest.mark.parametrize('disconnect', [True, False])
+# Each case waits out the real retirement timeout, so each operation and each way
+# of cancelling is taken once.
+@pytest.mark.parametrize(('operation', 'disconnect'), [('submit', True), ('ensure_started', False)],
+                         ids=['submit-disconnect', 'ensure_started-cancel'])
 def test_cancel_during_cold_start_retains_fifo_until_stream_returns(launch, tmp_path, operation, disconnect):
     key, directory, children = launch
     gate = tmp_path / 'startup'

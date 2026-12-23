@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from dataclasses import replace
 import json
 from pathlib import Path
@@ -168,20 +169,8 @@ def _stl_through_build(monkeypatch, formula: str) -> bytes:
     return asyncio.run(core.build_stl(design, "disk")).data
 
 
-def test_source_disk_stl_keeps_rigid_and_source_disc_triangles(monkeypatch) -> None:
-    data = _stl_through_build(monkeypatch, "SOURCE-DISK")
-    assert struct.unpack_from("<I", data, 80)[0] == 2
-    assert len(data) == 84 + 2 * 50
-
-
-def test_ordinary_horn_stl_stays_tag_one_only(monkeypatch) -> None:
-    data = _stl_through_build(monkeypatch, "R-OSSE")
-    assert struct.unpack_from("<I", data, 80)[0] == 1
-    assert len(data) == 84 + 50
-
-
-@pytest.mark.parametrize("formula", ["SOURCE-DISK", "R-OSSE"])
-def test_stl_export_uses_mesher_printable_surface_tags(monkeypatch, formula) -> None:
+@pytest.mark.parametrize(("formula", "facets"), [("SOURCE-DISK", 2), ("R-OSSE", 1)])
+def test_stl_export_uses_mesher_printable_surface_tags(monkeypatch, formula, facets) -> None:
     import hornlab_mesher
     from hornlab_mesher import printable_surface_tags
 
@@ -193,12 +182,71 @@ def test_stl_export_uses_mesher_printable_surface_tags(monkeypatch, formula) -> 
         return serialize(*args, keep_tags=keep_tags)
 
     monkeypatch.setattr(core, "binary_stl", capture_tags)
-    _stl_through_build(monkeypatch, formula)
+    data = _stl_through_build(monkeypatch, formula)
+    # The disk keeps its rigid and source triangles; a horn keeps tag 1 only.
+    assert struct.unpack_from("<I", data, 80)[0] == facets
+    assert len(data) == 84 + facets * 50
     assert selected == [printable_surface_tags({"formula": formula})]
     selected.clear()
     monkeypatch.setattr(hornlab_mesher, "printable_surface_tags", lambda config: (3,))
     _stl_through_build(monkeypatch, formula)
     assert selected == [(3,)]
+
+
+def test_a_real_horn_stl_is_one_consistently_oriented_surface(monkeypatch) -> None:
+    """No holes, no overlaps, open only at the throat and the mouth, normals as meshed."""
+
+    built = []
+    export = core._export_child
+
+    async def keep(*args):
+        built.append(await export(*args))
+        return built[-1]
+
+    monkeypatch.setattr(core, "_export_child", keep)
+    design = DesignConfig.model_validate(
+        {"formula": "OSSE", "L": 60, "a": 45, "a0": 10, "r0": 12.7, "mesh": {"wall_thickness": 0}}
+    )
+    data = asyncio.run(core.build_stl(design)).data
+    records = np.frombuffer(data, offset=84, dtype=np.dtype(
+        [("n", "<f4", 3), ("v", "<f4", (3, 3)), ("attr", "<u2")]))
+    assert len(records) == struct.unpack_from("<I", data, 80)[0]
+
+    # Join the facets by equal corner coordinates, as a slicer does.
+    points, corner = np.unique(records["v"].reshape(-1, 3), axis=0, return_inverse=True)
+    facets = corner.reshape(-1, 3)
+    corners = points[facets].astype(float)
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    assert np.all(np.linalg.norm(normals, axis=1) > 0)
+    assert np.all(np.einsum("ij,ij->i", normals, records["n"]) > 0)
+
+    edges = Counter((int(a), int(b)) for facet in facets for a, b in zip(facet, np.roll(facet, -1)))
+    assert set(edges.values()) == {1}, "two facets run along an edge in the same direction"
+    rim = {a: b for a, b in edges if (b, a) not in edges}
+    loops = []
+    while rim:
+        start, following = rim.popitem()
+        loop = [start]
+        while following != start:
+            loop.append(following)
+            following = rim.pop(following)
+        loops.append(points[loop])
+    radii = sorted(float(np.hypot(loop[:, 0], loop[:, 1]).mean()) for loop in loops)
+    assert len(radii) == 2
+    assert radii[0] == pytest.approx(12.7, abs=0.01)
+    assert radii[1] == pytest.approx(float(np.hypot(points[:, 0], points[:, 1]).max()), abs=0.01)
+    for loop in loops:
+        assert np.ptp(loop[:, 2]) == pytest.approx(0, abs=1e-3)
+
+    # Consistent orientation can still be consistently inside out: every facet
+    # keeps the side its solver triangle faces, seen through the export's (x, -y, z).
+    [mesh] = built
+    vertices = np.asarray(mesh["vertices"], dtype=float).reshape(-1, 3)
+    triangles = np.asarray(mesh["indices"]).reshape(-1, 3)[np.asarray(mesh["surfaceTags"]) == 1]
+    a, b, c = np.moveaxis(vertices[triangles], 1, 0)
+    facing = np.cross(b - a, c - a) * (1, -1, 1)
+    assert len(facing) == len(normals)
+    assert np.all(np.einsum("ij,ij->i", facing, normals) > 0)
 
 
 def test_profile_csv_axes_units_rows_and_closed_slices() -> None:

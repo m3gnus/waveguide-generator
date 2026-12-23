@@ -1003,7 +1003,7 @@ export class JobsSocketManager {
     this.helloSeen = false;
     socket.onopen = () => { if (this.socket === socket) this.armHeartbeat(); };
     socket.onmessage = (event) => this.onMessage(socket, event.data);
-    socket.onerror = () => this.update({ error: 'Jobs connection error' });
+    socket.onerror = () => { if (this.socket === socket) this.update({ error: 'Jobs connection error' }); };
     socket.onclose = () => {
       if (this.socket !== socket) return;
       this.socket = null;

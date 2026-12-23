@@ -14,7 +14,7 @@ from server.tests.fem_validation import (
     comparison_evidence, helmholtz_frequency, monopole_pressure, resonance_from_compliance,
     resonance_from_admittance, sealed_compliance_pressure, stiffness_from_chamber_pressure,
     surface_average, surface_centroid, tube_input_impedance, tube_pressure_ratio,
-    validation_bundle, validation_request, ingest_validation_bundle, write_evidence,
+    validation_request, ingest_validation_bundle, write_evidence,
 )
 from server.tests.test_official_beat_bridge import runtime as runtime_fixture
 
@@ -275,11 +275,34 @@ def test_ported_qualification_rejects_pressure_scaling_and_pressure_release_tuni
     assert evidence["checks"]["bulk_stiffness_pa_per_m3"]["passed"] is (pressure_scale == 1.)
 
 
-@pytest.mark.parametrize("case", ["sealed", "open", "ported", "tube", "closed-tube"])
-def test_synthetic_validation_return_passes_real_ingest(tmp_path, monkeypatch, case):
-    monkeypatch.setenv("WG2_FEM_REGIONS", "1")
-    bundle, manifest = validation_bundle(tmp_path / "returns", case)
-    record = ingest_validation_bundle(bundle, tmp_path, case)
+@pytest.mark.parametrize("interior,passes", [(10., True), (.5, False), (1e8, False)])
+def test_open_box_qualification_rejects_an_implausible_interior_pressure(tmp_path, monkeypatch, interior, passes):
+    from server.solver.beat_adapter.results import acceleration_scale
+    from server.tests import test_fem_validation_pipeline_live as live
+
+    monkeypatch.setenv("WG2_FEM_VALIDATION_DIR", str(tmp_path))
+    scale = acceleration_scale(100.)
+    # The far field is exactly right, 2 m from the opening, in every case.
+    far = monopole_pressure(RHO, 100., .040 * .030 * abs(scale), 2.)
+    channel = {"metadata": {"spl_on_axis": {"plane_reference_spl_db": {"horizontal": [20 * math.log10(abs(far) / 20e-6)]}},
+                            "observation_frame_basis": {"origin_m": [0, 0, 0], "axis": [0, 0, 1],
+                                                        "u": [1, 0, 0], "v": [0, 1, 0]}},
+               "directivity": {"horizontal": [[[0., 0.], [90., 0.]]]}}
+    field = {"pressure": np.full((1, 1, 4), interior * scale)}
+    monkeypatch.setattr(live, "_pipeline", lambda *_args: ({"fem_regions": []}, {"channels": {"drive-lf": channel}}, field, {}))
+    monkeypatch.setattr(live, "surface_centroid", lambda *_args: np.zeros(3))
+    if passes:
+        live.test_f11_open_box_monopole(None, tmp_path)
+    else:
+        with pytest.raises(AssertionError):
+            live.test_f11_open_box_monopole(None, tmp_path)
+    evidence = json.loads((tmp_path / "open.json").read_text())
+    assert max(evidence["relative_error"]) < 1e-12
+    assert evidence["passed"] is passes
+    assert evidence["checks"]["interior_pressure_range"]["passed"] is passes
+
+
+def _assert_ingested_validation_return(record, manifest, case):
     region, = record["fem_regions"]
     assert region["stats"]["tetrahedra"] > 0
     domain = read_fem_region_domain(read_verified_fem_region_mesh(record, region["region_id"]), region["region_id"])
@@ -322,12 +345,12 @@ def test_synthetic_validation_return_passes_real_ingest(tmp_path, monkeypatch, c
 
 
 @pytest.mark.parametrize("case", ["sealed", "open", "ported", "tube", "closed-tube"])
-def test_pipeline_harness_reads_real_job_envelope_and_sidecar_with_fake_worker(runtime, tmp_path, monkeypatch, case):
-    """Check harness plumbing without invoking native acoustic qualification."""
+def test_synthetic_return_passes_real_ingest_and_the_job_harness_with_fake_worker(runtime, tmp_path, monkeypatch, case):
+    """Check each fixture's intake and the harness plumbing without native acoustic qualification."""
     from server.engines.registry import EngineInfo, EngineRegistry
     from server.solver.beat_adapter.results import acceleration_scale
     from server.tests.beat_runtime.fake_host_worker import coupled_result
-    from server.tests.test_fem_validation_pipeline_live import _pipeline
+    from server.tests import test_fem_validation_pipeline_live as live
 
     monkeypatch.setenv("WG2_FEM_REGIONS", "1")
     registry = EngineRegistry(detector=lambda: [EngineInfo(
@@ -339,7 +362,18 @@ def test_pipeline_harness_reads_real_job_envelope_and_sidecar_with_fake_worker(r
         raw.update(coupled_result(runtime.requests[-1], 100.))
 
     runtime.mutate = mutate
-    record, envelope, field, details = _pipeline(tmp_path, case, [100.], engine_registry=registry)
+    ingested = []
+
+    def checked_ingest(bundle, root, ingest_case):
+        record = ingest_validation_bundle(bundle, root, ingest_case)
+        manifest = json.loads((bundle / "wgreturn.json").read_text())
+        _assert_ingested_validation_return(record, manifest, ingest_case)
+        ingested.append(ingest_case)
+        return record
+
+    monkeypatch.setattr(live, "ingest_validation_bundle", checked_ingest)
+    record, envelope, field, details = live._pipeline(tmp_path, case, [100.], engine_registry=registry)
+    assert ingested == [case]
     assert record["ingest_id"] == envelope["metadata"]["ingest_id"]
     np.testing.assert_allclose(field["pressure"], (2 + 3j) * acceleration_scale(100.))
     assert details["job_id"] and details["job_elapsed_s"] > 0

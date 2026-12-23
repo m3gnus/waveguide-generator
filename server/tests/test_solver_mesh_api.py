@@ -190,6 +190,7 @@ def test_strict_crossing_refusal_keeps_guidance_in_http_and_job_failures(monkeyp
 
 def test_overlapping_mesh_misses_share_build_but_keep_request_validation(monkeypatch):
     calls = []
+    monkeypatch.setattr(mesh_builder, "_preview_wall_advisory", _no_advisory)
 
     async def scenario():
         entered, release = asyncio.Event(), asyncio.Event()
@@ -553,12 +554,15 @@ def test_disconnect_flag_abandons_the_build_as_499(monkeypatch) -> None:
 def test_real_build_returns_a_parseable_reduced_artifact() -> None:
     pytest.importorskip("gmsh")
     pytest.importorskip("hornlab_mesher")
+    from server.solver.beat_adapter.mesh import read_surface
+
     clear_solver_mesh_cache()
 
     async def scenario() -> None:
         response = await _preview_response(_rosse(), "auto")
-        assert response["msh_text"].lstrip().startswith("$MeshFormat")
-        assert response["stats"]["triangle_count"] > 0
+        surface = read_surface(response["msh_text"])
+        assert len(surface.faces) == response["stats"]["triangle_count"] > 0
+        assert 2 in surface.tags  # the driven throat
         assert response["cut_planes"] == ["x0", "y0"]
         # The artifact entered the shared cache under the solve's own key.
         again = await _preview_response(_rosse(), "auto")
@@ -566,6 +570,7 @@ def test_real_build_returns_a_parseable_reduced_artifact() -> None:
         assert (
             again["stats"]["mesh_cache_key"] == response["stats"]["mesh_cache_key"]
         )
+        assert again["msh_text"] == response["msh_text"]
 
     try:
         asyncio.run(scenario())
@@ -793,7 +798,6 @@ def test_geometry_refusals_still_preview_mesh_and_reason(monkeypatch, design_ext
         clear_solver_mesh_cache()
 
 
-@pytest.mark.parametrize("path", ["/api/solve", "/api/solve/plan"])
 @pytest.mark.parametrize("options", [
     {"engine": "auto", "ground_plane": {"enabled": True}},
     {"engine": "bempp", "ground_plane": {"enabled": True}},
@@ -803,7 +807,7 @@ def test_geometry_refusals_still_preview_mesh_and_reason(monkeypatch, design_ext
     {"engine": "beat-metal", "accuracy": "accurate", "symmetry": "half_xz"},
     {"engine": "dryrun"},
 ])
-def test_unavailable_engine_plan_solve_and_mesh_preview_share_the_blocker(tmp_path, path, options):
+def test_unavailable_engine_plan_solve_and_mesh_preview_share_the_blocker(tmp_path, options):
     from server.jobs.api import create_jobs_router
     from server.jobs.runtime.core import JobRuntime
     from server.jobs.store import JobStore
@@ -816,15 +820,15 @@ def test_unavailable_engine_plan_solve_and_mesh_preview_share_the_blocker(tmp_pa
     preview = asyncio.run(resolve_submission(request, registry, preview=True))
     blocker = preview.symmetry_metadata["solver_plan"]["readiness"]
     with TestClient(app) as client:
-        response = client.post(path, json=request.model_dump(mode="json"))
-    if path.endswith("/plan"):
-        assert response.status_code == 200
-        assert response.json()["readiness"] == blocker
-        assert response.json()["engine_substitution"] is None
-    else:
-        assert response.status_code == 503
-        assert response.json()["error"]["details"]["blocker"] == blocker
-        assert response.json()["detail"] == blocker["message"]
+        body = request.model_dump(mode="json")
+        solve = client.post("/api/solve", json=body)
+        plan = client.post("/api/solve/plan", json=body)
+    assert solve.status_code == 503
+    assert solve.json()["error"]["details"]["blocker"] == blocker
+    assert solve.json()["detail"] == blocker["message"]
+    assert plan.status_code == 200
+    assert plan.json()["readiness"] == blocker
+    assert plan.json()["engine_substitution"] is None
     assert blocker["code"] == "engine_unavailable"
     assert preview.symmetry_metadata["solver_plan"]["refusal"] == blocker["message"]
 

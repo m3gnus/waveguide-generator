@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import json
 from types import SimpleNamespace
 
@@ -321,9 +322,11 @@ def test_recompute_uses_saved_bases_and_joins_side_frequency_jobs_without_prepar
 
 
 @pytest.mark.parametrize('problem', ['missing-side', 'overlap', 'changed-mesh', 'changed-request'])
-def test_recompute_refuses_incomplete_or_inconsistent_retained_evidence(tmp_path, monkeypatch, problem):
+def test_recompute_refuses_incomplete_or_inconsistent_retained_evidence(tmp_path, monkeypatch, capsys, problem):
     source, output = tmp_path / 'saved', tmp_path / 'compared'
-    _save_chunk(source / 'one' / 'test', 'A', [0, 1])
+    # The changed mesh comes with the other half of the frequencies, so the
+    # overlap refusal cannot answer for it.
+    _save_chunk(source / 'one' / 'test', 'A', [1] if problem == 'changed-mesh' else [0, 1])
     if problem != 'missing-side':
         _save_chunk(source / 'one' / 'test', 'B', [0, 1])
     if problem in {'overlap', 'changed-mesh'}:
@@ -340,6 +343,10 @@ def test_recompute_refuses_incomplete_or_inconsistent_retained_evidence(tmp_path
     monkeypatch.setattr(parity, 'charts', lambda *a, **kw: pytest.fail('invalid evidence reached charts'))
     assert parity.main(['--recompute', str(source), '--out', str(output)]) == 1
     assert not (output / 'summary.json').exists()
+    printed = capsys.readouterr()
+    assert {'missing-side': 'both A and B retained bases are required', 'overlap': 'repeat a frequency',
+            'changed-mesh': 'chunks have different meshes', 'changed-request': 'basis frequencies differ',
+            }[problem] in printed.out + printed.err
 
 
 def test_charts_use_classic_theme_and_write_pngs(tmp_path, monkeypatch):
@@ -357,7 +364,12 @@ def test_charts_use_classic_theme_and_write_pngs(tmp_path, monkeypatch):
             "drives": [{"radiator": "HF", "weight": 1, "delay_ms": 0}]}
     groups = parity.grouped_bases(_bases(), plan)
     files = parity.charts(tmp_path, groups, groups, parity.compare_groups(groups, groups), mesh_valid_hz=800)
-    assert len(files) == 19  # HF + combined detail plots, plus one case summary.
+    # Each group's details, and one summary of the case: a repeated name would
+    # mean that one chart overwrote another.
+    details = {f"{group}-{chart}.png" for group in ("HF", "combined") for chart in (
+        "on-axis", "phase-difference", "difference-vs-frequency",
+        *(f"{plane}-{side}" for plane in ("horizontal", "vertical") for side in ("A", "B", "B-minus-A")))}
+    assert len(files) == len(set(files)) == 19 and details < set(files)
     assert all((tmp_path / filename).read_bytes().startswith(b"\x89PNG") for filename in files)
     assert len(axes) == 12
     assert all(ax.patches and all(patch.get_zorder() == 4 and patch.get_alpha() == .65 for patch in ax.patches) for ax in axes)
@@ -434,7 +446,7 @@ def test_result_hook_reuses_the_job_runner_and_receives_the_original_request(tmp
     assert solved["test/beat-cpu"]["measurement"] == {"captured": True}
 
 
-def test_reference_import_maps_arbitrary_physical_ids_and_omits_only_virtual_interface(tmp_path):
+def _reference(tmp_path):
     folder = tmp_path / "corpus" / "example"
     folder.mkdir(parents=True)
     (folder / "example.cfg").write_text("// unchanged input")
@@ -451,11 +463,32 @@ def test_reference_import_maps_arbitrary_physical_ids_and_omits_only_virtual_int
     measured = tmp_path / "ath-runs" / "example" / "measured.json"
     measured.parent.mkdir(parents=True)
     measured.write_text(json.dumps({"mesh_extents_mm": [[0, 0, 0], [1, 1, 1]], "woofers": []}))
+    return folder
+
+
+def test_reference_import_maps_arbitrary_physical_ids_and_omits_only_virtual_interface(tmp_path):
+    _reference(tmp_path)
     reference = parity.read_reference(tmp_path, "example")
     assert [drive["tag"] for drive in reference["drives"]] == [73, 82]
     assert reference["boundary"].tags.tolist() == [73, 82]
     assert reference["interface_triangles_omitted"] == 1
-    assert all(len(digest) == 64 for digest in reference["provenance"].values())
+    used = ["corpus/example/" + name for name in ("example.cfg", "Project.abec", "case.msh", "bem_mesh.geo",
+                                                  "solving.txt", "observation.txt")] + ["ath-runs/example/measured.json"]
+    assert reference["provenance"] == {
+        name: hashlib.sha256((tmp_path / name).read_bytes()).hexdigest() for name in used}
+
+
+def test_a_changed_reference_is_refused_by_its_retained_checksums_whatever_its_bounds(tmp_path):
+    folder = _reference(tmp_path)
+    retained = {name: {"sha256": hashlib.sha256((folder / name).read_bytes()).hexdigest()}
+                for name in ("example.cfg", "case.msh")}
+    (folder / "expected.json").write_text(json.dumps({"files": retained}))
+    reference = parity.read_reference(tmp_path, "example")
+    assert "corpus/example/expected.json" in reference["provenance"]
+    # The mesh, its bounds and the older measured.json all still agree.
+    (folder / "example.cfg").write_text("// edited after it was measured")
+    with pytest.raises(parity.EvidenceRefusal, match="example.cfg changed since measurement"):
+        parity.read_reference(tmp_path, "example")
 
 
 def test_same_full_observation_grid_negotiates_assembly_velocity_normalisation():

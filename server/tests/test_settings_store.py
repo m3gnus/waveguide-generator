@@ -115,7 +115,7 @@ def test_a_transient_read_error_cannot_wipe_existing_namespaces(
     monkeypatch.setattr(Path, "read_text", fail_first_read)
     store = SettingsStore(tmp_path, settings_path=path)
 
-    with pytest.raises(SettingsError, match="Could not read settings"):
+    with pytest.raises(SettingsError, match="could not read its settings file"):
         store.put("theme", "dark")
     assert json.loads(real_read_text(path, encoding="utf-8")) == original
 
@@ -135,12 +135,30 @@ def test_entries_with_unusable_names_are_dropped_on_read(tmp_path: Path) -> None
     assert SettingsStore(tmp_path, settings_path=path).all() == {"theme": "dark"}
 
 
-def test_a_failed_write_leaves_the_previous_settings_readable(tmp_path: Path) -> None:
+@pytest.mark.parametrize("operation", ["put", "delete"])
+def test_a_failed_write_leaves_the_previous_settings_readable(tmp_path: Path, monkeypatch, operation) -> None:
+    from server.settings import store as settings_store
+
     store = store_for(tmp_path)
-    store.put("theme", "dark")
-    with pytest.raises(SettingsError):
-        store.put("theme", "x" * (MAX_NAMESPACE_BYTES + 1))
-    assert store_for(tmp_path).get("theme") == "dark"
+    before = store.put("theme", "dark", writer="page-1", sequence=1)
+
+    def write(sequence):
+        if operation == "put":
+            return store.put("theme", "light", writer="page-1", sequence=sequence)
+        return store.delete("theme", writer="page-1", sequence=sequence)
+
+    def full_disk(*_args):
+        raise OSError("no space left")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(settings_store, "_write_json_atomic", full_disk)
+        with pytest.raises(OSError, match="no space left"):
+            write(2)
+    assert store.envelope() == store_for(tmp_path).envelope() == before
+    # The failed write was never accepted, so the page can send it again.
+    write(2)
+    expected = None if operation == "delete" else "light"
+    assert store.get("theme") == store_for(tmp_path).get("theme") == expected
 
 
 def test_routes_read_and_write_the_same_store(tmp_path: Path) -> None:
@@ -154,13 +172,24 @@ def test_routes_read_and_write_the_same_store(tmp_path: Path) -> None:
     write = routes[("/api/settings/{namespace}", ("PUT",))]
     read = routes[("/api/settings", ("GET",))]
 
+    # A plain string, and a nested value the server has no schema for.
+    library = {
+        "drivers": [
+            {
+                "id": "manual-1",
+                "based_on": "manual",
+                "overrides": {"sd_cm2": 210.0, "bl_t_m": 10.5, "re_ohm": 5.3},
+            }
+        ]
+    }
     asyncio.run(write.endpoint(namespace="theme", value="light"))
+    asyncio.run(write.endpoint(namespace="driverLibrary", value=library))
     assert asyncio.run(read.endpoint()) == {
         "schemaVersion": SCHEMA_VERSION,
-        "namespaces": {"theme": "light"},
+        "namespaces": {"theme": "light", "driverLibrary": library},
         "deleted": [],
     }
-    assert store_for(tmp_path).get("theme") == "light"
+    assert store_for(tmp_path).all() == {"theme": "light", "driverLibrary": library}
 
 
 def test_a_deleted_namespace_is_recorded_rather_than_merely_absent(tmp_path: Path) -> None:
@@ -258,6 +287,10 @@ def test_a_write_its_own_successor_overtook_is_refused(tmp_path: Path) -> None:
         store.delete("theme", writer="page-1", sequence=2)
     assert store_for(tmp_path).get("theme") == "B"
 
+    # Neither refusal moved the order: the page's next write is accepted.
+    store.put("theme", "C", writer="page-1", sequence=3)
+    assert store_for(tmp_path).get("theme") == "C"
+
 
 def test_another_page_is_never_refused(tmp_path: Path) -> None:
     """Sequence numbers are only comparable within the page that issued them.
@@ -277,15 +310,6 @@ def test_a_client_that_sends_no_ordering_hints_is_written_as_before(tmp_path: Pa
     # The old client cleared the order, so its successor's numbering stands.
     store.put("theme", "D", writer="page-1", sequence=1)
     assert store_for(tmp_path).get("theme") == "D"
-
-
-def test_a_refused_write_leaves_the_ordering_state_alone(tmp_path: Path) -> None:
-    store = store_for(tmp_path)
-    store.put("theme", "B", writer="page-1", sequence=2)
-    with pytest.raises(StaleWriteError):
-        store.put("theme", "A", writer="page-1", sequence=1)
-    store.put("theme", "C", writer="page-1", sequence=3)
-    assert store_for(tmp_path).get("theme") == "C"
 
 
 def test_routes_carry_the_ordering_headers_and_the_tombstone(tmp_path: Path) -> None:
@@ -329,37 +353,69 @@ def test_routes_carry_the_ordering_headers_and_the_tombstone(tmp_path: Path) -> 
     assert envelope["deleted"] == ["theme"]
 
 
-def test_driver_library_namespace_round_trips(tmp_path: Path) -> None:
-    """CADLINK-CROSSOVER-DRIVERS.md §4: saved drivers live in their own opaque
-    namespace, with no server-side schema of their own to keep in step."""
+@pytest.mark.parametrize("method, body", [("PUT", b'"light"'), ("DELETE", b"")])
+def test_a_save_the_disk_refuses_is_reported_and_changes_nothing(tmp_path, monkeypatch, method, body) -> None:
+    from server.settings import store as settings_store
+    from server.settings.api import SEQUENCE_HEADER, WRITER_HEADER, create_settings_router
+    from server.tests.test_app_batch_e import TestClient
 
-    from server.settings.api import create_settings_router
+    from fastapi import FastAPI
 
     store = store_for(tmp_path)
-    routes = {
-        (route.path, tuple(sorted(route.methods - {"HEAD", "OPTIONS"}))): route
-        for route in create_settings_router(store).routes
-    }
-    write = routes[("/api/settings/{namespace}", ("PUT",))]
-    read = routes[("/api/settings", ("GET",))]
+    before = store.put("theme", "dark")
+    application = FastAPI()
+    application.include_router(create_settings_router(store))
+    client = TestClient(application)
 
-    payload = {
-        "drivers": [
-            {
-                "id": "manual-1",
-                "based_on": "manual",
-                "overrides": {"sd_cm2": 210.0, "bl_t_m": 10.5, "re_ohm": 5.3},
-            }
-        ]
-    }
-    asyncio.run(write.endpoint(namespace="driverLibrary", value=payload))
-    assert asyncio.run(read.endpoint()) == {
-        "schemaVersion": SCHEMA_VERSION,
-        "namespaces": {"driverLibrary": payload},
-        "deleted": [],
-    }
-    assert store_for(tmp_path).get("driverLibrary") == payload
+    def send():
+        headers = {"content-type": "application/json", WRITER_HEADER: "page-1", SEQUENCE_HEADER: "1"}
+        return client.request(method, "/api/settings/theme", headers=headers, body=body)
 
+    def full_disk(*_args):
+        raise OSError("no space left on private-volume/ui_settings.json")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(settings_store, "_write_json_atomic", full_disk)
+        refused = send()
+    assert refused.status_code == 500
+    assert refused.json() == {
+        "detail": "WG could not save this setting. Check that the disk has space, then try again."
+    }
+    assert client.get("/api/settings").json() == store_for(tmp_path).envelope() == before
+    # The same request, sent again once there is space, is not stale.
+    assert send().status_code == 200
+    assert store_for(tmp_path).get("theme") == ("light" if method == "PUT" else None)
+
+
+@pytest.mark.parametrize("method, body", [("PUT", b'"light"'), ("DELETE", b"")])
+def test_a_change_to_settings_that_cannot_be_read_is_refused_and_changes_nothing(tmp_path, monkeypatch, method, body):
+    from server.settings.api import create_settings_router
+    from server.tests.test_app_batch_e import TestClient
+
+    from fastapi import FastAPI
+
+    store_for(tmp_path).put("theme", "dark")
+    store = store_for(tmp_path)  # A new process, which has not read the file yet.
+    original = store.settings_path.read_bytes()
+    application = FastAPI()
+    application.include_router(create_settings_router(store))
+    client = TestClient(application)
+
+    def send():
+        return client.request(method, "/api/settings/theme", headers={"content-type": "application/json"}, body=body)
+
+    def unreadable(*_args, **_kwargs):
+        raise OSError("transient failure")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "read_text", unreadable)
+        refused = send()
+    assert refused.status_code == 400
+    detail = refused.json()["detail"]
+    assert "could not read its settings file, ui_settings.json" in detail and "try again" in detail
+    assert str(tmp_path) not in detail and "transient failure" not in detail
+    assert store.settings_path.read_bytes() == original
+    assert send().status_code == 200
 
 
 def draft_key(model: str) -> str:
@@ -475,7 +531,7 @@ def test_migration_write_error_reports_write_failure_and_retries_without_losing_
     monkeypatch.setattr(settings_store, "_write_json_atomic", fail_write)
     store = store_for(tmp_path)
     for _ in range(2):
-        with pytest.raises(SettingsError, match="Could not write settings file.*migration disk failure"):
+        with pytest.raises(SettingsError, match="could not save its settings file.*disk has space"):
             store.put("designDraft", "new")
         assert json.loads(path.read_text()) == original
     monkeypatch.setattr(settings_store, "_write_json_atomic", real_write)

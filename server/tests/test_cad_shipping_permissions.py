@@ -167,7 +167,7 @@ print(result.reason)
         check=True,
         capture_output=True,
         text=True,
-        timeout=2,
+        timeout=30,  # a blocked open never ends; this also covers starting Python
     )
 
     assert "not a regular file" in completed.stdout
@@ -288,20 +288,6 @@ def test_private_directory_tightening_does_not_repeat_chmod_or_warning(
     assert caplog.text.count("Could not tighten permissions") == 1
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX directory modes")
-def test_recreated_directory_is_tightened(tmp_path: Path) -> None:
-    data_dir = tmp_path / "data"
-    path = data_dir / "ipc" / "wglink"
-    ensure_private_directory(path, parents=True, data_root=data_dir)
-    path.rmdir()
-    path.mkdir(mode=0o755)
-    path.chmod(0o755)
-
-    ipc.ipc_folder(data_dir, create=True)
-
-    assert stat.S_IMODE(path.stat().st_mode) == 0o700
-
-
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX directory descriptors")
 def test_parent_swap_is_not_followed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -394,12 +380,10 @@ def test_a_database_under_a_symlinked_data_root_is_not_tightened(tmp_path: Path)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX directory modes")
-@pytest.mark.parametrize("error", [errno.EPERM, errno.EROFS, errno.ENOTSUP])
 def test_chmod_failure_does_not_abort_startup_fusion_recovery(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    error: int,
 ) -> None:
     application = create_app(data_dir=tmp_path)
     db = tmp_path / "db"
@@ -414,7 +398,7 @@ def test_chmod_failure_does_not_abort_startup_fusion_recovery(
 
     def fail_db_chmod(path: Path, *args: Any, **kwargs: Any) -> None:
         if path == db:
-            raise OSError(error, "injected chmod failure")
+            raise OSError(errno.EROFS, "injected chmod failure")
         real_chmod(path, *args, **kwargs)
 
     monkeypatch.setattr(Path, "chmod", fail_db_chmod)
@@ -428,6 +412,7 @@ def test_chmod_failure_does_not_abort_startup_fusion_recovery(
             asyncio.run(startup())
         assert application.state.cadlink_store.get_operation("missing") is None
         assert (db / "cadlink.db").is_file()
+        assert list(staged.iterdir()) == []
     finally:
         application.state.cadlink_store.close()
 
@@ -487,6 +472,6 @@ def test_a_folder_loosened_after_it_was_tightened_is_tightened_again(tmp_path: P
     assert stat.S_IMODE(path.stat().st_mode) == 0o700
 
     path.chmod(0o755)
-    ensure_private_directory(path, data_root=data_dir)
+    ipc.ipc_folder(data_dir, create=True)
 
     assert stat.S_IMODE(path.stat().st_mode) == 0o700

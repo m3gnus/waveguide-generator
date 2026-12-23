@@ -131,7 +131,10 @@ describe('live design dimensions', () => {
   });
   it('labels values last valid beside an invalid uncommitted NumberField draft', async () => {
     act(() => useDesignStore.getState().updateValue('morph.target_shape', 1));
-    render(); valid();
+    const revision = useDesignStore.getState().designRevision;
+    render();
+    publish({ frame: frame(metadata, revision), displayedRevision: revision, lastValidRevision: revision, stale: false });
+    expect(dimensions()?.getAttribute('title')).toContain('Current preview');
     const input = host.querySelector<HTMLInputElement>('[data-parameter-id="morph.corner_radius"] input')!;
     await act(async () => {
       input.focus();
@@ -139,7 +142,10 @@ describe('live design dimensions', () => {
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
     expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(useDesignStore.getState().designRevision).toBe(revision);
     expect(dimensions()?.getAttribute('title')).toContain('Last valid preview');
+    await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    expect(dimensions()?.getAttribute('title')).toContain('Current preview');
   });
   it('observes only mounted parameter panels and reattaches after tab replacement', async () => {
     const observe = vi.spyOn(MutationObserver.prototype, 'observe');
@@ -194,8 +200,11 @@ describe('live design dimensions', () => {
     expect(dimensions()?.textContent).not.toContain('NaN');
   });
   it('keeps the readouts in the parametric viewport beside either tab', () => {
-    render('simulation'); valid(); expect(dimensions()?.closest('.wg2-viewport')).not.toBeNull();
-    expect(host.querySelector('.param-panel [data-testid="design-dimensions"]')).toBeNull();
+    for (const tab of ['geometry', 'simulation'] as const) {
+      render(tab); valid();
+      expect(host.querySelectorAll('[data-testid="design-dimensions"]')).toHaveLength(1);
+      expect(host.querySelector('.param-panel [data-testid="design-dimensions"]')).toBeNull();
+    }
     act(() => workspaceModeStore.setMode('cad')); render(); expect(dimensions()).toBeNull();
   });
   it('shows overall width and height only beyond the 0.05 mm difference threshold', () => {

@@ -1623,7 +1623,6 @@ def test_a_poll_that_activates_is_not_undone_by_the_startup_retry(
 
     monkeypatch.setenv("WG2_WGLINK_REFRESH", "1")
     monkeypatch.setattr(addin_update, "CONFIRMATION_POLL_FIRST", 0.001)
-    monkeypatch.setattr(addin_update, "ACTIVATION_RETRY_SECONDS", 0.3)
     monkeypatch.setattr(addin_update, "startup_confirmed", lambda *_args: (True, "confirmed"))
     root = _populate(tmp_path / "wg")
     addins = tmp_path / "AddIns"
@@ -1646,29 +1645,35 @@ def test_a_poll_that_activates_is_not_undone_by_the_startup_retry(
     monkeypatch.setattr(addin_update, "activate_wglink", counted)
 
     async def drive() -> None:
-        await addin_update.start_addin_refresh(data_dir=data)
-        deadline = time.monotonic() + 5
-        # "pending" is recorded while the startup pass still holds the pass
-        # lock, and a poll that finds the lock held defers to the next poll.
-        # Wait for the lock too, or this poll may start no pass at all.
-        while (
-            (addin_update.last_refresh() or {}).get("verdict") != "pending"
-            or addin_update._pass_lock.locked()
-        ):
-            assert time.monotonic() < deadline
-            await asyncio.sleep(0.01)
-        # Fusion closes with the CAD Link UI open: the poll's pass installs.
-        fusion["open"] = False
-        await addin_update.poll_activation(fusion_open=False, data_dir=data)
-        poll_pass = addin_update._retry_task
-        assert poll_pass is not None
-        await poll_pass
-        assert (addin_update.last_refresh() or {}).get("verdict") == "updated"
-        # Well past the moment the startup retry wakes.
-        await asyncio.sleep(0.8)
-        startup = addin_update.addin_refresh.task
-        assert startup is not None and startup.done()
-        await addin_update.shutdown_addin_refresh()
+        asleep, wake = asyncio.Event(), asyncio.Event()
+
+        async def sleep(delay: float) -> None:
+            if delay != addin_update.ACTIVATION_RETRY_SECONDS:
+                return await asyncio.sleep(delay)
+            asleep.set()
+            await wake.wait()
+
+        # Only this module's name for asyncio: the retry sleeps until told to wake.
+        monkeypatch.setattr(addin_update, "asyncio", SimpleNamespace(**{**vars(asyncio), "sleep": sleep}))
+        try:
+            await addin_update.start_addin_refresh(data_dir=data)
+            # The startup pass left the work pending and released the pass lock.
+            await asyncio.wait_for(asleep.wait(), timeout=30)
+            assert (addin_update.last_refresh() or {}).get("verdict") == "pending"
+            # Fusion closes with the CAD Link UI open: the poll's pass installs.
+            fusion["open"] = False
+            await addin_update.poll_activation(fusion_open=False, data_dir=data)
+            poll_pass = addin_update._retry_task
+            assert poll_pass is not None
+            await poll_pass
+            assert (addin_update.last_refresh() or {}).get("verdict") == "updated"
+            startup = addin_update.addin_refresh.task
+            assert startup is not None and not startup.done()
+            wake.set()
+            await asyncio.wait_for(asyncio.shield(startup), timeout=30)
+        finally:
+            wake.set()
+            await addin_update.shutdown_addin_refresh()
 
     asyncio.run(drive())
 

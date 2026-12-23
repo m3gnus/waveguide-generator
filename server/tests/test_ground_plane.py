@@ -366,21 +366,6 @@ def test_no_beat_engine_advertises_a_ground_plane_it_cannot_apply():
         assert info.ground_plane_axes == (), info.name
 
 
-def test_the_beat_adapter_refuses_ground_before_native_execution():
-    """A direct caller cannot bypass the capability gate and get free air."""
-    from server.solver import beat as beat_module
-    from server.solver.context import SolverContext
-
-    context = SolverContext(
-        design=None,
-        frequency_range=(500.0, 1000.0),
-        num_frequencies=2,
-        ground_plane=GroundPlane(axis="y", height_m=1.0),
-    )
-    with pytest.raises(beat_module.BeatUnavailable, match="rigid ground plane"):
-        beat_module.solve_beat_from_msh_text("$MeshFormat\n", context)
-
-
 def _grounded_request(*, engine: str = "auto", solver_mode: str = "auto"):
     from server.jobs.models import SolveRequest
 

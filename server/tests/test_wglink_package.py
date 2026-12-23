@@ -17,6 +17,8 @@ import zipfile
 
 import pytest
 
+from server.tests._symlinks import requires_symlinks
+
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILDER = ROOT / "scripts" / "build_wglink_package.py"
@@ -482,13 +484,14 @@ def test_developer_marker_wins_over_a_stale_wg_ownership_marker(
 
 @pytest.mark.parametrize("ownership", [
     "managed", "hand-copied", "developer", "wrong-root", "invalid-schema",
-    "invalid-pin", "malformed", "symlink-target", "symlink-marker",
+    "invalid-pin", "malformed",
+    pytest.param("symlink-target", marks=requires_symlinks),
+    pytest.param("symlink-marker", marks=requires_symlinks),
 ])
 def test_windows_upgrade_query_and_install_share_the_ownership_gate(
     short_tmp_path: Path, ownership: str, capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Exercise the query setup uses, then the actual offline update it gates."""
-    from server.tests._symlinks import requires_symlinks
 
     installer = _load_installer()
     root, archive = _package(short_tmp_path, "a" * 40)
@@ -517,7 +520,6 @@ def test_windows_upgrade_query_and_install_share_the_ownership_gate(
     elif ownership == "malformed":
         marker_path.write_text("{", encoding="utf-8")
     elif ownership.startswith("symlink-"):
-        requires_symlinks(short_tmp_path)
         link = target if ownership == "symlink-target" else marker_path
         original = link.with_name(link.name + ".original")
         link.rename(original)
@@ -1126,6 +1128,12 @@ def test_fetch_never_renames_the_package_across_volumes(tmp_path: Path, monkeypa
         ["git", "rev-parse", "HEAD"], cwd=source,
         capture_output=True, text=True, check=True,
     ).stdout.strip()
+    # The source has moved on since the pin: the package must hold the pinned
+    # commit's files, not the latest ones.
+    (source / "fusion-addins" / "WGLink" / "WGLink.py").write_text(
+        "def run(_context): raise SystemExit\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "commit", "--quiet", "-am", "later"], cwd=source, check=True)
     root = _wg_root(tmp_path / "wg", commit)
     spec = _spec(commit)
     spec["repository"] = str(source)
@@ -1146,8 +1154,10 @@ def test_fetch_never_renames_the_package_across_volumes(tmp_path: Path, monkeypa
 
     package = installer._fetch_package(root, installer.state_root(root))
 
-    provenance, _payloads = installer.verify_package(package, root=root)
+    provenance, payloads = installer.verify_package(package, root=root)
     assert provenance["sourceCommit"] == commit
+    [packaged] = [data for name, data in payloads.items() if name.endswith("/WGLink.py")]
+    assert packaged == b"def run(_context): pass\n"
     assert list(package.parent.iterdir()) == [package]
 
 

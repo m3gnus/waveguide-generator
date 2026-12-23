@@ -33,6 +33,7 @@ from server.cadlink.fusion.fusion_status import (
 from server.cadlink.store import CadLinkStore
 from server.contracts.wglink_protocol import user_text_violations
 from server.design.schema import DesignConfig
+from server.tests._symlinks import requires_symlinks
 
 
 NOW = datetime(2026, 8, 12, 15, 30, tzinfo=timezone.utc)
@@ -1339,9 +1340,17 @@ def test_one_status_file_reader_tells_no_file_from_a_failed_read(tmp_path: Path)
         read_status_file(ipc)  # a writer between bytes: no observation
     marker.write_text('{"schemaVersion": 1}', encoding="utf-8")
     assert read_status_file(ipc) == {"schemaVersion": 1}
+
+
+@requires_symlinks
+def test_a_linked_status_file_is_not_followed(tmp_path: Path) -> None:
+    from server.cadlink.fusion.fusion_status import read_status_file
+
+    ipc = tmp_path / "ipc"
+    ipc.mkdir()
+    marker = ipc / FUSION_STATUS_FILENAME
     target = tmp_path / "elsewhere.json"
     target.write_text('{"schemaVersion": 1}', encoding="utf-8")
-    marker.unlink()
     marker.symlink_to(target)
     assert read_status_file(ipc) is None
 

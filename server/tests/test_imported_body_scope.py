@@ -72,26 +72,6 @@ def _inventory(step_path: Path) -> dict[str, object]:
     return _run_in_gmsh_session(probe)
 
 
-def test_one_open_shell_of_several_faces_is_one_body(tmp_path: Path) -> None:
-    """The reported case, in the smallest topology that has it.
-
-    Two planar faces sharing one ``EDGE_CURVE``, in a single ``OPEN_SHELL``
-    inside a single ``SHELL_BASED_SURFACE_MODEL``. CAD calls that one body; so
-    must this. The root count stays at one per face, because that is what an
-    affine transform has to touch exactly once -- the two answers are different
-    questions about the same import, and conflating them is what refused the
-    user's model.
-    """
-
-    step = write_open_shell(tmp_path / "one-shell.step", faces=2)
-    inventory = _inventory(step)
-
-    assert inventory["bodies"] == 1, inventory
-    assert inventory["roots"] == 2, "each face is still transformed exactly once"
-    assert inventory["group_sizes"] == [2]
-    assert inventory["mesh_elements"] > 0, "the fixture must be meshable geometry"
-
-
 def test_an_undeclared_second_shell_is_still_a_second_body(tmp_path: Path) -> None:
     """The property the fix must not trade away.
 
@@ -143,13 +123,23 @@ def test_a_solid_and_a_free_shell_are_two_bodies(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("faces", [2, 3, 4])
 def test_a_shell_is_one_body_however_many_faces_it_has(tmp_path: Path, faces: int) -> None:
-    """The count must not depend on how finely the surface body is divided."""
+    """The count must not depend on how finely the surface body is divided.
+
+    The reported case is two planar faces sharing one ``EDGE_CURVE``, in a
+    single ``OPEN_SHELL`` inside a single ``SHELL_BASED_SURFACE_MODEL``. CAD
+    calls that one body; so must this. The root count stays at one per face,
+    because that is what an affine transform has to touch exactly once -- the
+    two answers are different questions about the same import, and conflating
+    them is what refused the user's model.
+    """
 
     step = write_open_shell(tmp_path / f"shell-{faces}.step", faces=faces)
     inventory = _inventory(step)
 
     assert inventory["bodies"] == 1, inventory
-    assert inventory["roots"] == faces
+    assert inventory["roots"] == faces, "each face is still transformed exactly once"
+    assert inventory["group_sizes"] == [faces]
+    assert inventory["mesh_elements"] > 0, "the fixture must be meshable geometry"
 
 
 def _inventory_as_the_gate_sees_it(step_path: Path) -> dict[str, object]:

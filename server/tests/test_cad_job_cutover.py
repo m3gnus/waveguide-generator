@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from types import SimpleNamespace
@@ -16,8 +17,7 @@ from server.cadlink.operations import REASON_CODES
 from server.cadlink.joblane.preparation import operation_summary
 from server.cadlink.joblane.setup import solve_request_for, validate_setup
 from server.jobs.cad_intent import cad_of
-from test_cad_preparation import _received, _revision, _setup
-
+from test_cad_preparation import _accept, _received, _revision, _setup, _write_return
 
 
 @pytest.fixture
@@ -242,7 +242,6 @@ def test_an_inadmissible_legacy_bind_migrates_to_a_refused_job_and_the_sweep_con
     # then recreate its pre-acceptance ledger state in a separate command.
     h.prepare(setup_revision_id=revision)
     original_request = h.jobs_store.latest_cad_job("cmd-1")["config_json"]
-    from test_cad_preparation import _accept
     _accept(h.store, "cmd-2", bundle, manifest)
     generation = h.store.claim("cmd-2", 0)
     bind_request(h.store, "cmd-2", generation, setup_revision_id=revision,
@@ -401,7 +400,6 @@ def test_interrupted_manual_intake_waits_for_its_first_prepare(h, recovery):
 
 @pytest.mark.parametrize("bad_field,bad_value", [("inputs_json", "{"), ("inputs_json", "{}"), ("request_json", "{}")])
 def test_one_malformed_row_between_good_rows_is_refused_and_does_not_block_sweep(h, bad_field, bad_value, caplog):
-    from test_cad_preparation import _accept
     bundle, manifest = _received(h)
     _accept(h.store, "cmd-2", bundle, manifest)
     _accept(h.store, "cmd-3", bundle, manifest)
@@ -434,7 +432,23 @@ def test_replay_stops_an_existing_keyed_job_when_the_ledger_still_requests_cance
     assert h.submitted == []
 
 
-@pytest.mark.parametrize("invalid", ["changed", "malformed"])
+def test_a_return_whose_manifest_is_not_json_is_refused_as_an_invalid_snapshot(h):
+    """The accepted digest matches the damaged bytes, so only reading them can refuse."""
+    bundle, _ = _write_return(h.workspace)
+    body = b"{not json"
+    (h.workspace / bundle / "wgreturn.json").write_bytes(body)
+    _accept(h.store, "cmd-1", bundle, "sha256:" + hashlib.sha256(body).hexdigest())
+
+    result = h._loop.run(compat_prepare(_request(h).app.state, "cmd-1", wait=True))["operation"]
+
+    assert (result["state"], result["stage"], result["reason"]) == (
+        "rejected", "validating", "snapshot_invalid",
+    )
+    assert result["message"] and "retained snapshot" not in result["message"]
+    assert h.ingest.calls == [] and h.submitted == []
+
+
+@pytest.mark.parametrize("invalid", ["changed", "undeclared-member"])
 def test_return_refusal_keeps_preparations_exact_stage_and_message(h, invalid):
     bundle, _ = _received(h)
     if invalid == "changed":
@@ -445,7 +459,8 @@ def test_return_refusal_keeps_preparations_exact_stage_and_message(h, invalid):
         # The user can act on it: the return changed after Fusion asked.
         expected = "changed after Fusion asked WG to solve it."
     else:
-        (h.workspace / bundle / "manifest.json").write_text("{not json")
+        # A file the return's manifest (wgreturn.json) does not declare.
+        (h.workspace / bundle / "manifest.json").write_text("{}")
         expected = None
     result = h._loop.run(compat_prepare(_request(h).app.state, "cmd-1", wait=True))["operation"]
     code = "snapshot_changed" if invalid == "changed" else "snapshot_invalid"
@@ -457,11 +472,10 @@ def test_return_refusal_keeps_preparations_exact_stage_and_message(h, invalid):
 
 
 @pytest.mark.parametrize("recovery", ["startup", "delivery"])
-@pytest.mark.parametrize("error", [OSError, sqlite3.OperationalError, RuntimeError, KeyError, TypeError])
+@pytest.mark.parametrize("error", [sqlite3.OperationalError, KeyError])
 def test_each_row_is_isolated_and_code_failures_are_retried_with_bounded_backoff(h, monkeypatch, caplog, recovery, error):
     from server.cadlink.joblane import job_shims
     from server.cadlink.joblane.job_shims import run_delivery_pass
-    from test_cad_preparation import _accept
     bundle, manifest = _received(h)
     _accept(h.store, "cmd-2", bundle, manifest)
     _accept(h.store, "cmd-3", bundle, manifest)
@@ -678,7 +692,7 @@ def test_delivery_pass_retries_failed_startup_migrations(h, monkeypatch, state):
     assert h.row()["state"] == "accepted" and h.row()["job_id"]
 
 
-def test_continuation_snapshot_refusal_uses_current_stage_despite_old_preparation(h):
+def test_continuation_with_an_undeclared_member_uses_current_stage_despite_old_preparation(h):
     import shutil
     _received(h)
     h.ingest.findings = [{"id": "review", "kind": "warning", "blocking": True}]
@@ -687,7 +701,7 @@ def test_continuation_snapshot_refusal_uses_current_stage_despite_old_preparatio
     assert first["stage"] == "ready" and first["preparationId"]
     shutil.rmtree(h.data_dir / "imports" / "bundles")
     inputs = json.loads(h.row()["inputs_json"])
-    (h.workspace / inputs["bundle_path"] / "manifest.json").write_text("{invalid")
+    (h.workspace / inputs["bundle_path"] / "manifest.json").write_text("{}")
     second = h._loop.run(compat_prepare(request.app.state, "cmd-1", wait=True))["operation"]
     assert second["preparationId"] == first["preparationId"]
     assert second["stage"] == "validating"

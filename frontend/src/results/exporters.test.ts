@@ -12,7 +12,8 @@ import { chartUnqualifiedBands } from './powerQualification';
 import { readFileSync } from 'node:fs';
 import type { RadiationImpedancePresentation } from '../api/results';
 import { writeToOutputFolder } from '../api/workspace';
-import { runAutomaticWorkspaceExport, archiveRunToWorkspace, buildDirectivityRenderPayload, buildFrequencyCsv, buildFullResultsJson, buildImpedanceCsv, buildPolarCsv, buildRadiationImpedanceCsv, buildSummaryText, downloadMeshArtifact, runExportBundle, runExportFormat, runWorkspaceExportBundle, saveMeshArtifactToWorkspace, writeWorkspaceFiles } from './exporters';
+import { runAutomaticWorkspaceExport, archiveRunToWorkspace, buildDirectivityRenderPayload, buildFrequencyCsv, buildFullResultsJson, buildImpedanceCsv, buildPolarCsv, buildRadiationImpedanceCsv, buildSummaryText, downloadMeshArtifact, runExportFormat, runWorkspaceExportBundle, saveMeshArtifactToWorkspace, writeWorkspaceFiles } from './exporters';
+import { exportToWorkspace, workspacePayload } from './workspaceExport.fixtures';
 import type { CadIdentityProvenance, JobItem } from '../api/jobsSocket';
 
 /**
@@ -100,25 +101,6 @@ const radiation: RadiationImpedancePresentation = {
     imaginary: [[11, 15]],
   },
 };
-
-function workspacePayload(init?: RequestInit) {
-  expect(init?.body).toBeInstanceOf(FormData);
-  const form = init?.body as FormData;
-  const paths = form.getAll('relative_path').map(String);
-  const files = form.getAll('file');
-  // Without member_source every member is an upload; with it, one source per path.
-  const sources = form.has('member_source') ? form.getAll('member_source').map(String) : paths.map(() => 'upload');
-  let upload = 0;
-  return {
-    subdirectory: String(form.get('subdirectory')),
-    existing: String(form.get('existing')),
-    destination: form.get('destination'),
-    jobId: form.get('job_id'),
-    members: paths.map((relative_path, index) => sources[index] === 'upload'
-      ? { relative_path, blob: files[upload++] as Blob, server: undefined }
-      : { relative_path, blob: undefined as unknown as Blob, server: JSON.parse(sources[index]) as { hold?: string; member: string } }),
-  };
-}
 
 describe('result exporters', () => {
   beforeEach(() => { activityStore.reset(); preferencesStore.resetForTests(); });
@@ -387,11 +369,10 @@ describe('result exporters', () => {
         frequencies: [100, 200, 300],
         directivity: { horizontal: [[[0, -1]], [[0, -2]]] },
       };
-      const saveText = vi.fn();
-      const bundle = await runExportBundle({
-        result: misaligned, jobStem: 'horn_1', preferences: preferencesStore.getSnapshot(), saveText,
+      const bundle = await exportToWorkspace({
+        result: misaligned, jobStem: 'horn_1', preferences: preferencesStore.getSnapshot(),
       }, ['polar_csv']);
-      expect(saveText).not.toHaveBeenCalled();
+      expect(bundle.writes).toEqual([]);
       expect(bundle.files).toEqual([]);
       expect(bundle.failures).toEqual([
         { format: 'polar_csv', reason: 'WG could not write this file. Try again.' },
@@ -400,21 +381,19 @@ describe('result exporters', () => {
   });
 
   it('adds one versioned CAD identity sidecar to a manual result bundle', async () => {
-    const saveText = vi.fn();
-    const bundle = await runExportBundle({
+    const bundle = await exportToWorkspace({
       result,
       jobId: 'job-a',
       jobStem: 'horn_1',
       cadIdentity,
       preferences: preferencesStore.getSnapshot(),
-      saveText,
     }, ['csv']);
 
-    expect(bundle).toEqual({
+    expect(bundle).toMatchObject({
       files: ['horn_1.csv', 'horn_1_cad_identity.json'], failures: [],
     });
-    const sidecar = JSON.parse(String(saveText.mock.calls[1][0]));
-    expect(saveText.mock.calls[1][1]).toBe('horn_1_cad_identity.json');
+    expect(bundle.names).toEqual(bundle.files);
+    const sidecar = JSON.parse(await bundle.text('horn_1_cad_identity.json'));
     expect(sidecar).toEqual({
       schema: 'waveguide-generator.cad-result-provenance',
       schema_version: 1,
@@ -431,8 +410,6 @@ describe('result exporters', () => {
   });
 
   it('integrates lossless NPZ and curve CSV as one non-channel export family', async () => {
-    const saveBlob = vi.fn();
-    const saveText = vi.fn();
     const fetcher = vi.fn<typeof fetch>(async (input) => {
       const path = String(input);
       if (path.endsWith('/presentation')) {
@@ -443,7 +420,7 @@ describe('result exporters', () => {
       }
       return new Response('not found', { status: 404 });
     });
-    const bundle = await runExportBundle({
+    const bundle = await exportToWorkspace({
       result: {
         frequencies: [],
         channel_order: ['left', 'right'],
@@ -454,11 +431,9 @@ describe('result exporters', () => {
       jobStem: 'cardioid_7',
       preferences: preferencesStore.getSnapshot(),
       fetcher,
-      saveBlob,
-      saveText,
     }, ['radiation_impedance_npz', 'radiation_impedance_csv']);
 
-    expect(bundle).toEqual({
+    expect(bundle).toMatchObject({
       files: ['cardioid_7_radiation_impedance.npz', 'cardioid_7_radiation_impedance.csv'],
       failures: [],
     });
@@ -466,20 +441,21 @@ describe('result exporters', () => {
       '/api/radiation-impedance/cardioid-job',
       '/api/radiation-impedance/cardioid-job/presentation',
     ]);
-    expect(saveBlob).toHaveBeenCalledOnce();
-    expect(saveText).toHaveBeenCalledOnce();
+    expect(bundle.names).toEqual(bundle.files);
+    expect([...new Uint8Array(await bundle.writes[0].members[0].blob.arrayBuffer())]).toEqual([1, 2, 3]);
+    expect(await bundle.text('cardioid_7_radiation_impedance.csv')).toBe(buildRadiationImpedanceCsv(radiation));
   });
 
   it('refuses the optional radiation export cleanly when the artifact is absent', async () => {
-    const bundle = await runExportBundle({
+    const bundle = await exportToWorkspace({
       jobId: 'ordinary-job',
       hasRadiationImpedanceArtifact: false,
       jobStem: 'ordinary_1',
       preferences: preferencesStore.getSnapshot(),
-      fetcher: vi.fn(),
     }, ['radiation_impedance_npz', 'radiation_impedance_csv']);
-    expect(bundle).toEqual({
+    expect(bundle).toMatchObject({
       files: [],
+      writes: [],
       failures: [
         { format: 'radiation_impedance_npz', reason: 'This run has no port data. Solve a passive cardioid design to export it.' },
         { format: 'radiation_impedance_csv', reason: 'This run has no port data. Solve a passive cardioid design to export it.' },
@@ -599,18 +575,17 @@ describe('result exporters', () => {
       { status: 200, headers: { 'Content-Disposition': 'attachment; filename="drive-mf_pressure_basis.npz"' } },
     ));
 
-    const bundle = await runExportBundle({
+    const bundle = await exportToWorkspace({
       result: wrapped,
       jobId: 'basis-job',
       jobStem: 'horn_1',
       preferences: preferencesStore.getSnapshot(),
       fetcher,
-      saveBlob: vi.fn(),
     }, ['pressure_basis']);
 
-    expect(bundle).toEqual({ files: ['drive-mf_pressure_basis.npz'], failures: [] });
-    expect(fetcher).toHaveBeenCalledOnce();
-    expect(fetcher).toHaveBeenCalledWith('/api/pressure-basis/basis-job?channel_id=drive-mf');
+    expect(bundle).toMatchObject({ files: ['drive-mf_pressure_basis.npz'], failures: [] });
+    expect([...new Uint8Array(await bundle.writes[0].members[0].blob.arrayBuffer())]).toEqual([80, 75]);
+    expect(fetcher.mock.calls.map(([input]) => String(input))).toEqual(['/api/pressure-basis/basis-job?channel_id=drive-mf']);
   });
   it('writes both derived-acoustics sidecars as one retryable format', async () => {
     const saveText = vi.fn();
@@ -694,30 +669,26 @@ describe('result exporters', () => {
         'drive-hf': result,
       },
     };
-    const saveText = vi.fn();
     const fetcher = vi.fn<typeof fetch>(async () => new Response('step', {
       status: 200,
       headers: { 'Content-Disposition': 'attachment; filename="horn_1.step"' },
     }));
-    const bundle = await runExportBundle({
+    const bundle = await exportToWorkspace({
       result: wrapped,
       design: designForFamily('OSSE'),
       jobStem: 'horn_1',
       preferences: preferencesStore.getSnapshot(),
-      saveText,
-      saveBlob: vi.fn(),
       fetcher,
     }, ['csv', 'step']);
 
-    expect(bundle).toEqual({
+    expect(bundle).toMatchObject({
       files: ['horn_1-drive-hf.csv', 'horn_1-drive-mf.csv', 'horn_1.step'],
       failures: [],
     });
-    expect(saveText.mock.calls.map(([, filename]) => filename)).toEqual([
-      'horn_1-drive-hf.csv', 'horn_1-drive-mf.csv',
-    ]);
-    expect(saveText.mock.calls[0][0]).toContain('100,90');
-    expect(saveText.mock.calls[1][0]).toContain('100,70');
+    expect(bundle.names).toEqual(bundle.files);
+    expect(await bundle.text('horn_1-drive-hf.csv')).toContain('100,90');
+    expect(await bundle.text('horn_1-drive-mf.csv')).toContain('100,70');
+    expect(await bundle.text('horn_1.step')).toBe('step');
     expect(fetcher).toHaveBeenCalledOnce();
   });
   it('posts config exports to the non-mutating serializer endpoint', async () => {
@@ -923,22 +894,40 @@ describe('result exporters', () => {
     expect((await impedanceSpec({ impedance_units: 'ohms', impedance_projection: 'modal_mean_square_velocity' })).subtitle ?? '').not.toContain('modal');
   });
 
-  it('dispatches one on-axis FRD download per result channel', async () => {
+  it('dispatches one on-axis FRD file per result channel', async () => {
     const wrapped: ResultPayload = {
       frequencies: [], channel_order: ['drive-hf', 'drive-mf'],
       channels: { 'drive-hf': result, 'drive-mf': result },
     };
-    const saveText = vi.fn();
-    const bundle = await runExportBundle({
-      result: wrapped, jobStem: 'horn_1', preferences: preferencesStore.getSnapshot(), saveText,
+    const bundle = await exportToWorkspace({
+      result: wrapped, jobStem: 'horn_1', preferences: preferencesStore.getSnapshot(),
     }, ['on_axis_frd']);
 
-    expect(bundle).toEqual({
+    expect(bundle).toMatchObject({
       files: ['horn_1-drive-hf.frd', 'horn_1-drive-mf.frd'], failures: [],
     });
-    expect(saveText.mock.calls.map(([, filename]) => filename)).toEqual([
-      'horn_1-drive-hf.frd', 'horn_1-drive-mf.frd',
-    ]);
+    expect(bundle.names).toEqual(bundle.files);
+  });
+
+  it('exports each channel its own impedance CSV, in its own units', async () => {
+    const wrapped: ResultPayload = {
+      frequencies: [], channel_order: ['drive-hf', 'drive-mf'],
+      channels: {
+        'drive-hf': { ...result, impedance: { frequencies: [100], real: [6.5], imaginary: [1.25] },
+          metadata: { impedance_units: 'ohms', impedance_quantity: 'electrical_input_impedance' } },
+        'drive-mf': { ...result, impedance: { frequencies: [100], real: [0.75], imaginary: [-0.5] } },
+      },
+    };
+    const bundle = await exportToWorkspace({
+      result: wrapped, jobStem: 'horn_1', preferences: preferencesStore.getSnapshot(),
+    }, ['impedance_csv']);
+
+    expect(bundle.failures).toEqual([]);
+    expect(bundle.names).toEqual(['horn_1-drive-hf_impedance.csv', 'horn_1-drive-mf_impedance.csv']);
+    expect(await bundle.text('horn_1-drive-hf_impedance.csv')).toBe(buildImpedanceCsv(wrapped.channels!['drive-hf']));
+    expect(await bundle.text('horn_1-drive-mf_impedance.csv')).toBe(buildImpedanceCsv(wrapped.channels!['drive-mf']));
+    expect(await bundle.text('horn_1-drive-hf_impedance.csv')).toContain('100,6.5,1.25');
+    expect(await bundle.text('horn_1-drive-mf_impedance.csv')).toContain('100,0.75,-0.5');
   });
 
   it('dispatches a manual polar FRD set through the selected Workspace', async () => {
@@ -992,31 +981,28 @@ describe('result exporters', () => {
       }), { status: 200 });
     });
 
-    const bundle = await runExportBundle({
+    const files = await runExportFormat('polar_frd', {
       result: wrapped, jobStem: 'horn_1', preferences: preferencesStore.getSnapshot(), fetcher,
-    }, ['polar_frd']);
+    });
 
     expect(fetcher.mock.calls.map(([input]) => String(input))).toEqual(['/api/workspace/path', '/api/workspace/write-export']);
     expect(members.map(({ relative_path }) => relative_path)).toEqual([
       'hor/horn_1-drive-hf 0.frd', 'hor/horn_1-drive-mf 0.frd',
     ]);
-    expect(bundle.failures).toEqual([]);
+    expect(files).toEqual(['/chosen/horn_1/hor/horn_1-drive-hf 0.frd', '/chosen/horn_1/hor/horn_1-drive-mf 0.frd']);
   });
 
-  it('preserves polar Workspace cancellation as a format failure without writing', async () => {
+  it('writes nothing when the folder choice for a polar set is cancelled', async () => {
     const polar: ResultPayload = {
       frequencies: [1000], spl_on_axis: { frequencies: [1000], spl: [90] },
       directivity: { horizontal: [[[0, 0]]] },
     };
     const fetcher = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ selected: false }), { status: 200 }));
-    const bundle = await runExportBundle({
+    await expect(runExportFormat('polar_frd', {
       result: polar, jobStem: 'horn_1', preferences: preferencesStore.getSnapshot(), fetcher,
-    }, ['polar_frd']);
+    })).rejects.toThrow('Export cancelled. No files were written.');
 
     expect(fetcher.mock.calls.map(([input]) => String(input))).toEqual(['/api/workspace/path', '/api/folders/select']);
-    expect(bundle).toEqual({
-      files: [], failures: [{ format: 'polar_frd', reason: 'Export cancelled. No files were written.' }],
-    });
   });
 
   it('stages automatic polar FRDs with their plane directories in the common Workspace write', async () => {
@@ -1527,11 +1513,7 @@ describe('result exporters', () => {
       .toBe('9_Mesh_Run.msh');
   });
 
-  it.each([
-    ['small', 100, 100],
-    ['300 MB class, over the per-request upload cap', 200, 100],
-    ['near the 1 GiB hold limit', 700, 300],
-  ] as const)('writes every held member with the bundle in one request (%s)', async (_case, basisMb, meshMb) => {
+  it('writes every held member with the bundle in one request, near the 1 GiB hold limit', async () => {
     const MB = 1024 * 1024;
     const job = {
       id: 'archive-big', archive_folder: 'OSSE', archive_run: '9_OSSE', run_number: 9, parent_job_id: null, status: 'complete', progress: 1,
@@ -1548,8 +1530,8 @@ describe('result exporters', () => {
       if (String(input).endsWith('/archive-snapshot?members=held')) return new Response(JSON.stringify({
         schema_version: 1, results: finalResult, results_sha256: 'b'.repeat(64), hold: 'held-big',
         // Sizes only: the server holds the bytes, so none are allocated here.
-        mesh_artifact: { member: 'mesh', bytes: meshMb * MB },
-        pressure_bases: [{ channel_id: 'drive', member: 'pressure_basis/drive', bytes: basisMb * MB }],
+        mesh_artifact: { member: 'mesh', bytes: 300 * MB },
+        pressure_bases: [{ channel_id: 'drive', member: 'pressure_basis/drive', bytes: 700 * MB }],
         radiation_impedance: null,
       }));
       const payload = workspacePayload(init);
@@ -1686,9 +1668,10 @@ describe('result exporters', () => {
       'subdirectory', 'existing', 'relative_path', 'file',
     ]);
     expect(requestBody!.has('content_base64')).toBe(false);
-    const uploaded = new Uint8Array(await upload.arrayBuffer());
-    expect(uploaded[0]).toBe(0x89);
-    expect(uploaded[uploaded.length - 1]).toBe(0xff);
+    // Two bytes prove the ends arrived; reading all 64 MiB back proves no more.
+    const byteAt = async (index: number) => new Uint8Array(await upload.slice(index, index + 1).arrayBuffer())[0];
+    expect(await byteAt(0)).toBe(0x89);
+    expect(await byteAt(content.length - 1)).toBe(0xff);
   });
 });
 
@@ -1714,12 +1697,23 @@ it('marks lost Workspace publication response bodies as indeterminate', async ()
   await expect(writeWorkspaceFiles('run', [{ filename: 'one.csv', blob: new Blob(['saved']) }], fetcher)).rejects.toMatchObject({ publicationUncertain: true });
 });
 
+it.each([
+  ['an empty reply', {}],
+  ['a reply that names no file', { directory: '/out', files: [] }],
+])('does not record an automatic export as written on %s', async (_name, reply) => {
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json(reply));
+  const outcome = await runAutomaticWorkspaceExport({ result, jobStem: 'horn_1', preferences: preferencesStore.getSnapshot(), fetcher }, ['csv']);
+  expect(outcome).toMatchObject({ files: [], failures: [{ format: 'csv', blocked: true,
+    reason: 'WG could not confirm that the files were saved. Check the export folder, then export again.' }] });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
 it('marks lost Workspace publication requests as indeterminate but preserves destination conflict classification', async () => {
   await expect(writeWorkspaceFiles('run', [{ filename: 'one.csv', blob: new Blob(['saved']) }], vi.fn().mockRejectedValue(new TypeError('Network lost')))).rejects.toMatchObject({ publicationUncertain: true });
   await expect(writeWorkspaceFiles('run', [{ filename: 'one.csv', blob: new Blob(['saved']) }], vi.fn().mockResolvedValue(new Response(JSON.stringify({ detail: 'Existing file' }), { status: 409 })))).rejects.toMatchObject({ destinationConflict: true });
 });
 
-it.each(['format', 'download bundle', 'workspace', 'automatic', 'mesh download', 'mesh save'] as const)(
+it.each(['format', 'workspace', 'automatic', 'mesh download', 'mesh save'] as const)(
   '%s registers one export through success or failure', async style => {
     for (const fail of [false, true]) {
       activityStore.reset();
@@ -1733,11 +1727,10 @@ it.each(['format', 'download bundle', 'workspace', 'automatic', 'mesh download',
       const context = { jobStem: 'horn', preferences: preferencesStore.getSnapshot(), design: designForFamily('OSSE'), fetcher, saveBlob: vi.fn() };
       const job = { id: 'job', archive_folder: 'horn', archive_run: '1_horn', run_number: 1, label: 'horn', config_summary: {} };
       const pending = style === 'format' ? runExportFormat('stl', context)
-        : style === 'download bundle' ? runExportBundle(context, ['stl'])
-          : style === 'workspace' ? runWorkspaceExportBundle(context, ['stl'])
-            : style === 'automatic' ? runAutomaticWorkspaceExport(context, ['stl'])
-              : style === 'mesh download' ? downloadMeshArtifact(job, vi.fn(), fetcher, vi.fn())
-                : saveMeshArtifactToWorkspace(job, vi.fn(), fetcher);
+        : style === 'workspace' ? runWorkspaceExportBundle(context, ['stl'])
+          : style === 'automatic' ? runAutomaticWorkspaceExport(context, ['stl'])
+            : style === 'mesh download' ? downloadMeshArtifact(job, vi.fn(), fetcher, vi.fn())
+              : saveMeshArtifactToWorkspace(job, vi.fn(), fetcher);
       expect(activityStore.getSnapshot()).toHaveLength(1);
       const settled = pending.catch(error => error);
       if (fail) first.reject(new Error('request failed'));
@@ -1775,18 +1768,19 @@ it.each(['stl', 'step'] as const)('Stop aborts %s and saves no file', async form
 
 it('Stop ends a composed export without continuing with another format', async () => {
   activityStore.reset();
-  const saveBlob = vi.fn(); const saveText = vi.fn();
-  const fetcher: typeof fetch = (_url, init) => new Promise((_resolve, reject) => {
+  const requests: string[] = [];
+  const fetcher: typeof fetch = (url, init) => new Promise((_resolve, reject) => {
+    requests.push(String(url));
     const signal = init!.signal!;
     signal.addEventListener('abort', () => reject(signal.reason), { once: true });
   });
-  const pending = runExportBundle({ jobStem: 'horn', preferences: preferencesStore.getSnapshot(),
-    design: designForFamily('OSSE'), fetcher, saveBlob, saveText }, ['stl', 'mwg_config']);
+  const pending = runWorkspaceExportBundle({ jobStem: 'horn', preferences: preferencesStore.getSnapshot(),
+    design: designForFamily('OSSE'), fetcher }, ['stl', 'mwg_config']);
   const rejected = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
   activityStore.getSnapshot()[0].cancel!();
   await rejected;
-  expect(saveBlob).not.toHaveBeenCalled();
-  expect(saveText).not.toHaveBeenCalled();
+  // Neither the next format nor the Workspace write was asked for.
+  expect(requests).toEqual(['/api/export/stl']);
   expect(activityStore.getSnapshot()).toEqual([]);
 });
 
@@ -1846,11 +1840,11 @@ it('counts the server stages of a standalone Fusion CSV pair', async () => {
 it('a cross-realm abort stops a bundle before the next format', async () => {
   activityStore.reset();
   const reason = { name: 'AbortError' };
-  const saveText = vi.fn();
-  await expect(runExportBundle({ jobStem: 'horn', preferences: preferencesStore.getSnapshot(),
-    design: designForFamily('OSSE'), fetcher: async () => { throw reason; }, saveText,
+  const fetcher = vi.fn<typeof fetch>(async () => { throw reason; });
+  await expect(runWorkspaceExportBundle({ jobStem: 'horn', preferences: preferencesStore.getSnapshot(),
+    design: designForFamily('OSSE'), fetcher,
   }, ['stl', 'mwg_config'])).rejects.toBe(reason);
-  expect(saveText).not.toHaveBeenCalled();
+  expect(fetcher.mock.calls.map(([input]) => String(input))).toEqual(['/api/export/stl']);
 });
 
 it.each([false, true])('MSH preparation can exceed 30 seconds and Stop stays available (stop=%s)', async stop => {

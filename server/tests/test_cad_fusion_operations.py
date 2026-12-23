@@ -200,24 +200,22 @@ def _record_expired(store: CadLinkStore, operation_id: str) -> None:
     )
 
 
-@pytest.mark.parametrize("heartbeat_age", [None, 0, 19, 21, 60])
-def test_an_insert_always_requests_a_new_document_regardless_of_heartbeat_age(
-    tmp_path: Path, heartbeat_age: int | None
+def test_an_insert_requests_a_new_document_while_another_is_open_in_fusion(
+    tmp_path: Path,
 ) -> None:
     data_dir = tmp_path / "data"
     workspace = tmp_path / "workspace"
-    if heartbeat_age is not None:
-        marker = data_dir / "ipc" / "wglink" / ".fusion-status.json"
-        marker.parent.mkdir(parents=True)
-        marker.write_text(json.dumps({
-            "schemaVersion": 1,
-            "cadApplication": "fusion360",
-            "deliveryVersion": 3,
-            "sessionId": "session-a",
-            "adapterVersion": "0.3.3",
-            "updatedAt": (datetime.now(timezone.utc) - timedelta(seconds=heartbeat_age)).isoformat().replace("+00:00", "Z"),
-            "document": {"id": "fusion:doc-live", "name": "Speaker", "links": []},
-        }))
+    marker = data_dir / "ipc" / "wglink" / ".fusion-status.json"
+    marker.parent.mkdir(parents=True)
+    marker.write_text(json.dumps({
+        "schemaVersion": 1,
+        "cadApplication": "fusion360",
+        "deliveryVersion": 3,
+        "sessionId": "session-a",
+        "adapterVersion": "0.3.3",
+        "updatedAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "document": {"id": "fusion:doc-live", "name": "Speaker", "links": []},
+    }))
     published = publish_fusion_handoff(
         data_dir,
         workspace,
@@ -226,31 +224,18 @@ def test_an_insert_always_requests_a_new_document_regardless_of_heartbeat_age(
         request_id="insert-1",
     )
 
-    destination = json.loads(published.path.read_text())["destination"]
-    assert destination == {"kind": "new_document", "value": published.request_id}
-    row = _store(data_dir).get_operation(published.request_id)
-    assert json.loads(row["target_json"])["destination"] == destination
-
-
-def test_the_v3_handoff_keys_are_unchanged_for_the_pinned_addin(tmp_path: Path) -> None:
-    data_dir = tmp_path / "data"
-    workspace = tmp_path / "workspace"
-    published = publish_fusion_handoff(
-        data_dir,
-        workspace,
-        _store(data_dir),
-        _result(_bundle(workspace)),
-        request_id="insert-1",
-    )
     payload = json.loads(published.path.read_text())
-
+    # The keys the pinned add-in reads.
     assert {
         "schemaVersion", "target", "requestId", "operationId", "deliverySequence",
         "bundleId", "exportId", "bundlePath",
     } <= set(payload)
-    assert payload["schemaVersion"] == 3
-    assert payload["target"] == "fusion360"
-    assert payload["operationId"] == payload["requestId"]
+    assert (payload["schemaVersion"], payload["target"]) == (3, "fusion360")
+    assert payload["operationId"] == payload["requestId"] == published.request_id
+    destination = payload["destination"]
+    assert destination == {"kind": "new_document", "value": published.request_id}
+    row = _store(data_dir).get_operation(published.request_id)
+    assert json.loads(row["target_json"])["destination"] == destination
 
 
 def test_store_failure_publishes_no_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

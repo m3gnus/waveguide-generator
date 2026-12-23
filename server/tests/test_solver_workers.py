@@ -53,17 +53,11 @@ def test_the_sweep_defaults_to_the_single_process_path(monkeypatch):
     assert bempp._resolved_workers() == 0
 
 
-def test_one_still_pins_the_single_process_path(monkeypatch):
-    """The escape hatch matters: a split sweep can be slower on a
-    bandwidth-bound host, so pinning serial must stay a one-variable change."""
-
-    monkeypatch.setenv("WG2_SOLVE_WORKERS", "1")
-
-    assert bempp._resolved_workers() == 1
-
-
 @pytest.mark.parametrize("raw, expected", [("1", 1), ("2", 2), ("8", 8), (" 4 ", 4)])
 def test_an_explicit_count_is_honoured(monkeypatch, raw, expected):
+    """Includes 1: a split sweep can be slower on a bandwidth-bound host, so
+    pinning the single-process path must stay a one-variable change."""
+
     monkeypatch.setenv("WG2_SOLVE_WORKERS", raw)
 
     assert bempp._resolved_workers() == expected

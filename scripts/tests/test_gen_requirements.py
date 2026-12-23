@@ -45,10 +45,9 @@ def test_current_pins_match_checked_in_requirements() -> None:
     assert main(["--pins", str(ROOT / "pins.json"), "--output", str(output), "--check"]) == 0
 
 
-@pytest.mark.parametrize("module,repository", [("beat-engine", "m3gnus/BEAT_Engine"), ("hornlab-sim", "m3gnus/hornlab-sim")])
 @pytest.mark.parametrize(
-    "repo_template",
-    [
+    "module,repository,repo_template",
+    [("beat-engine", "m3gnus/BEAT_Engine", template) for template in (
         "https://github.com/other/{name}.git",
         "https://example.com/{repository}.git",
         "http://github.com/{repository}.git",
@@ -57,7 +56,7 @@ def test_current_pins_match_checked_in_requirements() -> None:
         "https://github.com/{repository}.git/",
         "https://github.com/{repository}.git?ref=main",
         None,
-    ],
+    )] + [("hornlab-sim", "m3gnus/hornlab-sim", "https://github.com/other/{name}.git")],
 )
 def test_repository_validation_stays_exact(
     tmp_path: Path, module: str, repository: str, repo_template: str | None
@@ -92,10 +91,11 @@ def test_repository_mapping_is_only_for_the_explicit_distribution(
         render_requirements(pins)
 
 
-@pytest.mark.parametrize("module,repository", [("beat-engine", "m3gnus/BEAT_Engine"), ("hornlab-sim", "m3gnus/hornlab-sim")])
 @pytest.mark.parametrize(
-    "sha",
-    ["main", VALID_SHA[:7], VALID_SHA[:-1], VALID_SHA + "0", VALID_SHA.upper(), "g" * 40, VALID_SHA + "\n", None, 123],
+    "module,repository,sha",
+    [("beat-engine", "m3gnus/BEAT_Engine", sha) for sha in (
+        "main", VALID_SHA[:7], VALID_SHA[:-1], VALID_SHA + "0", VALID_SHA.upper(), "g" * 40, VALID_SHA + "\n", None, 123,
+    )] + [("hornlab-sim", "m3gnus/hornlab-sim", VALID_SHA[:7])],
 )
 def test_sha_validation_stays_exact(
     tmp_path: Path, module: str, repository: str, sha: object

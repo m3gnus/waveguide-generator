@@ -2498,6 +2498,31 @@ def _install_linux(
     )
 
 
+@pytest.fixture(scope="module")
+def installed_linux_bundle(tmp_path_factory) -> dict[str, str]:
+    """The environment of one real installation of the payload above. Read only."""
+
+    root = tmp_path_factory.mktemp("installed-linux-bundle")
+    _linux_payload(root)
+    result = _install_linux(root, arguments=["--no-launch", "--skip-checks"])
+    assert result.returncode == 0, result.stdout + result.stderr
+    home = root / "home"
+    return {"HOME": str(home), "XDG_DATA_HOME": str(home / ".local" / "share")}
+
+
+@pytest.fixture
+def installed_home(tmp_path: Path, installed_linux_bundle: dict[str, str]) -> Path:
+    """A home that already holds the payload, for tests of what happens next."""
+
+    from scripts.tests.test_linux_bundle_install_update import copy_installation
+
+    home = tmp_path / "home"
+    copy_installation(
+        installed_linux_bundle, {"HOME": str(home), "XDG_DATA_HOME": str(home / ".local" / "share")}
+    )
+    return home
+
+
 def _desktop_exec_argv(entry: str) -> list[str]:
     """Decode the two escaping layers the desktop-entry Exec key applies."""
 
@@ -2829,42 +2854,47 @@ def test_linux_desktop_exec_quotes_and_invokes_a_special_character_path(tmp_path
 
     bundle = _linux_payload(tmp_path)
     launch_record = tmp_path / "launched.txt"
-    launcher = bundle / LINUX_LAUNCHER_NAME
-    launcher.write_text(
-        "#!/bin/sh\nprintf '%s' \"$0\" > \"$WG_TEST_LAUNCH_RECORD\"\n",
-        encoding="utf-8",
-    )
-    launcher.chmod(0o755)
     home = tmp_path / "home"
-    prefix = tmp_path / "space & pipe| slash\\"
-
-    result = _install_linux(
-        tmp_path,
-        arguments=["--prefix", str(prefix), "--no-launch", "--skip-checks"],
-        home=home,
-    )
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    entry_path = home / ".local" / "share" / "applications" / LINUX_DESKTOP_ENTRY_NAME
-    entry = entry_path.read_text(encoding="utf-8")
+    prefix = tmp_path / 'Mes  Apps \u00e9 & pipe| "quoted" $dollar `tick` \\slash\\'
     executable = prefix / LINUX_BUNDLE_DIRECTORY / LINUX_LAUNCHER_NAME
-    argv = _desktop_exec_argv(entry)
-    assert argv == [str(executable)]
-    validation_tool = shutil.which("desktop-file-validate")
-    if validation_tool:
-        validated = subprocess.run(
-            [validation_tool, str(entry_path)], capture_output=True, text=True, check=False
+    entry_path = home / ".local" / "share" / "applications" / LINUX_DESKTOP_ENTRY_NAME
+    launcher = bundle / LINUX_LAUNCHER_NAME
+
+    # A first installation, then an update of it to another version.
+    for version, mode in (("one", "--no-launch"), ("two", "--update")):
+        launcher.write_text(
+            f"#!/bin/sh\nprintf '{version} %s' \"$0\" > \"$WG_TEST_LAUNCH_RECORD\"\n",
+            encoding="utf-8",
         )
-        assert validated.returncode == 0, validated.stdout + validated.stderr
-    invoked = subprocess.run(
-        [argv[0]],
-        capture_output=True,
-        text=True,
-        check=False,
-        env={**os.environ, "WG_TEST_LAUNCH_RECORD": str(launch_record)},
-    )
-    assert invoked.returncode == 0, invoked.stdout + invoked.stderr
-    assert launch_record.read_text(encoding="utf-8") == str(executable)
+        launcher.chmod(0o755)
+        result = _install_linux(
+            tmp_path, arguments=["--prefix", str(prefix), mode, "--skip-checks"], home=home
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert not launch_record.exists(), "the installer must not start the application here"
+
+        entry = entry_path.read_text(encoding="utf-8")
+        # Both layers as written, so a decoder that is wrong the same way shows.
+        for escaped in ("Mes  Apps \u00e9 & pipe| ", r'\\"quoted\\"', r"\\$dollar", r"\\`tick\\`", r"\\\\slash\\\\"):
+            assert escaped in entry
+        argv = _desktop_exec_argv(entry)
+        assert argv == [str(executable)]
+        validation_tool = shutil.which("desktop-file-validate")
+        if validation_tool:
+            validated = subprocess.run(
+                [validation_tool, str(entry_path)], capture_output=True, text=True, check=False
+            )
+            assert validated.returncode == 0, validated.stdout + validated.stderr
+        invoked = subprocess.run(
+            [argv[0]],
+            capture_output=True,
+            text=True,
+            check=False,
+            env={**os.environ, "WG_TEST_LAUNCH_RECORD": str(launch_record)},
+        )
+        assert invoked.returncode == 0, invoked.stdout + invoked.stderr
+        assert launch_record.read_text(encoding="utf-8") == f"{version} {executable}"
+        launch_record.unlink()
 
 
 @_NEEDS_POSIX_BASH
@@ -2988,14 +3018,11 @@ def test_the_linux_installer_refuses_source_target_overlap(
 
 
 @_NEEDS_POSIX_BASH
-def test_reinstalling_replaces_rather_than_nesting_or_failing(tmp_path: Path) -> None:
+def test_reinstalling_replaces_rather_than_nesting_or_failing(tmp_path: Path, installed_home: Path) -> None:
     """Upgrade in place is the common path, and it must not accumulate."""
 
     _linux_payload(tmp_path)
-    home = tmp_path / "home"
-
-    first = _install_linux(tmp_path, arguments=["--no-launch", "--skip-checks"], home=home)
-    assert first.returncode == 0, first.stdout + first.stderr
+    home = installed_home
     marker = home / ".local" / "share" / LINUX_BUNDLE_DIRECTORY / "app" / "left-over.txt"
     marker.write_text("from the previous version", encoding="utf-8")
 
@@ -3059,12 +3086,26 @@ def test_the_linux_installer_refuses_root(tmp_path: Path) -> None:
     %LOCALAPPDATA% rather than Program Files.
     """
 
-    script = (
-        Path(__file__).resolve().parents[2] / LINUX_INSTALLER_SOURCE
-    ).read_text(encoding="utf-8")
+    _linux_payload(tmp_path)
+    home = tmp_path / "home"
+    prefix = tmp_path / "prefix"
+    prefix.mkdir()
+    # Only ``id`` is replaced: the installer believes it is root, and is not.
+    shims = tmp_path / "bin"
+    shims.mkdir()
+    (shims / "id").write_text("#!/bin/sh\necho 0\n", encoding="utf-8")
+    (shims / "id").chmod(0o755)
 
-    assert 'if [ "$(id -u)" = "0" ]; then' in script
-    assert "Do not install Waveguide Generator as root." in script
+    result = _install_linux(
+        tmp_path,
+        arguments=["--prefix", str(prefix), "--no-launch", "--skip-checks"],
+        home=home,
+        environment={"PATH": f"{shims}{os.pathsep}{os.environ.get('PATH', '')}"},
+    )
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Do not install Waveguide Generator as root." in result.stdout + result.stderr
+    assert not list(home.iterdir()) and not list(prefix.iterdir())
 
 
 @_NEEDS_POSIX_BASH
@@ -3108,7 +3149,7 @@ def test_the_linux_uninstaller_removes_exactly_what_the_installer_added(
 
 @_NEEDS_POSIX_BASH
 def test_the_linux_uninstaller_removes_the_update_staging_folder_beside_the_app(
-    tmp_path: Path,
+    tmp_path: Path, installed_home: Path,
 ) -> None:
     """UPDATE-TRANSACTION-CONTRACT.md §6: no uninstaller removed the staging
     folder an in-app update stages beside the bundle, so an update staged but
@@ -3117,10 +3158,7 @@ def test_the_linux_uninstaller_removes_the_update_staging_folder_beside_the_app(
     retyped, so this test would fail if the two naming rules ever disagreed.
     """
 
-    _linux_payload(tmp_path)
-    home = tmp_path / "home"
-    installed = _install_linux(tmp_path, arguments=["--no-launch", "--skip-checks"], home=home)
-    assert installed.returncode == 0, installed.stdout + installed.stderr
+    home = installed_home
     share = home / ".local" / "share"
     bundle = share / LINUX_BUNDLE_DIRECTORY
     staging_root = destination_staging_root(bundle)
@@ -3147,16 +3185,13 @@ def test_the_linux_uninstaller_removes_the_update_staging_folder_beside_the_app(
 
 
 @_NEEDS_POSIX_BASH
-def test_the_linux_uninstaller_does_not_follow_a_linked_staging_root(tmp_path: Path) -> None:
+def test_the_linux_uninstaller_does_not_follow_a_linked_staging_root(tmp_path: Path, installed_home: Path) -> None:
     """A staging root is where an update lands downloaded bytes; a symlink
     there could point anywhere the uninstalling user can reach, so it must be
     left alone rather than followed and deleted (mirrors the server's own
     ``_is_link_or_junction`` refusal of the pre-0.3.6 layer updater)."""
 
-    _linux_payload(tmp_path)
-    home = tmp_path / "home"
-    installed = _install_linux(tmp_path, arguments=["--no-launch", "--skip-checks"], home=home)
-    assert installed.returncode == 0, installed.stdout + installed.stderr
+    home = installed_home
     share = home / ".local" / "share"
     bundle = share / LINUX_BUNDLE_DIRECTORY
     staging_root = destination_staging_root(bundle)
@@ -3213,14 +3248,11 @@ def test_the_linux_uninstaller_refuses_a_directory_it_did_not_make(tmp_path: Pat
 
 @_NEEDS_POSIX_BASH
 def test_the_linux_uninstaller_leaves_another_installations_command_alone(
-    tmp_path: Path,
+    tmp_path: Path, installed_home: Path,
 ) -> None:
     """The PATH symlink is shared ground; only its own may be removed."""
 
-    _linux_payload(tmp_path)
-    home = tmp_path / "home"
-    installed = _install_linux(tmp_path, arguments=["--no-launch", "--skip-checks"], home=home)
-    assert installed.returncode == 0, installed.stdout + installed.stderr
+    home = installed_home
     share = home / ".local" / "share"
     other = tmp_path / "other" / LINUX_LAUNCHER_NAME
     other.parent.mkdir(parents=True)
@@ -3289,13 +3321,11 @@ def test_uninstalling_a_preserves_installation_bs_shared_desktop_assets(tmp_path
 
 
 @_NEEDS_POSIX_BASH
-def test_a_commit_failure_restores_the_previous_linux_installation(tmp_path: Path) -> None:
+def test_a_commit_failure_restores_the_previous_linux_installation(tmp_path: Path, installed_home: Path) -> None:
     """A failure after target displacement restores every prior artefact."""
 
     source = _linux_payload(tmp_path)
-    home = tmp_path / "home"
-    first = _install_linux(tmp_path, arguments=["--no-launch", "--skip-checks"], home=home)
-    assert first.returncode == 0, first.stdout + first.stderr
+    home = installed_home
     share = home / ".local" / "share"
     target = share / LINUX_BUNDLE_DIRECTORY
     desktop = share / "applications" / LINUX_DESKTOP_ENTRY_NAME
@@ -3351,11 +3381,9 @@ def test_a_commit_failure_restores_the_previous_linux_installation(tmp_path: Pat
 
 @_NEEDS_POSIX_BASH
 @pytest.mark.parametrize("failure_mode", ["restore", "evacuate"])
-def test_a_failed_rollback_preserves_and_reports_the_backup_path(tmp_path: Path, failure_mode: str) -> None:
+def test_a_failed_rollback_preserves_and_reports_the_backup_path(tmp_path: Path, installed_home: Path, failure_mode: str) -> None:
     _linux_payload(tmp_path)
-    home = tmp_path / "home"
-    first = _install_linux(tmp_path, arguments=["--no-launch", "--skip-checks"], home=home)
-    assert first.returncode == 0, first.stdout + first.stderr
+    home = installed_home
     share = home / ".local" / "share"
     target = share / LINUX_BUNDLE_DIRECTORY
     desktop = share / "applications" / LINUX_DESKTOP_ENTRY_NAME
@@ -3406,11 +3434,9 @@ def test_a_failed_rollback_preserves_and_reports_the_backup_path(tmp_path: Path,
 
 
 @_NEEDS_POSIX_BASH
-def test_staging_failure_leaves_the_previous_linux_installation_untouched(tmp_path: Path) -> None:
+def test_staging_failure_leaves_the_previous_linux_installation_untouched(tmp_path: Path, installed_home: Path) -> None:
     source = _linux_payload(tmp_path)
-    home = tmp_path / "home"
-    first = _install_linux(tmp_path, arguments=["--no-launch", "--skip-checks"], home=home)
-    assert first.returncode == 0, first.stdout + first.stderr
+    home = installed_home
     target = home / ".local" / "share" / LINUX_BUNDLE_DIRECTORY
     manifest = target / "app" / "APP-MANIFEST.json"
     before = manifest.read_bytes()

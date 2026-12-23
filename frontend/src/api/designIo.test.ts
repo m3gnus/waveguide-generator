@@ -622,8 +622,12 @@ describe('native Open and browser fallback', () => {
     }
   });
 
-  it.each([404, 405, 422, 500, 503])('falls back to browser Open on HTTP %s', async (status) => {
-    expect(await chooseDesignFile(vi.fn(async () => new Response('', { status })))).toBeNull();
+  // Bodies that would be accepted on success, so only the status can refuse them.
+  it.each([
+    [404, { selected: true, outcome: 'chosen', filename: 'horn.cfg', source: '/horn.cfg', text: 'cfg' }],
+    [503, { selected: false, outcome: 'cancelled' }],
+  ])('falls back to browser Open on HTTP %s', async (status, body) => {
+    expect(await chooseDesignFile(vi.fn(async () => Response.json(body, { status })))).toBeNull();
   });
 
   it.each([

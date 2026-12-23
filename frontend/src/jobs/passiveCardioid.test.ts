@@ -166,6 +166,8 @@ describe('passive cardioid opt-in boundary', () => {
     expect(buildImportedSubmission(useCadReturnStore.getState()).geometry).toMatchObject({
       passive_cardioid_rear_volume_l: 6,
       passive_cardioid_port_length_mm: 25,
+      // Two fields: resolving one from the other is a measured ~40% error on
+      // the volume-velocity ratio.
       model_port_area_m2: 0.05,
       bem_port_area_m2: 0.009471859930646809,
       port_area_source: 'user',
@@ -178,16 +180,6 @@ describe('passive cardioid opt-in boundary', () => {
 
 describe('passive cardioid port areas are two fields', () => {
   beforeEach(() => { resetCadReturnStore(); resetSolveOptionsStore(); });
-
-  it('carries the physical and the BEM area independently', () => {
-    seedReturn(complete);
-    const geometry = buildImportedSubmission(useCadReturnStore.getState()).geometry;
-    // Conflating them is a measured ~40% error on the volume-velocity ratio,
-    // so the wire must never resolve one from the other under 'user'.
-    expect(geometry.model_port_area_m2).not.toBe(geometry.bem_port_area_m2);
-    expect(geometry.model_port_area_m2).toBe(0.05);
-    expect(geometry.bem_port_area_m2).toBeCloseTo(0.009471859930646809, 15);
-  });
 
   it('keeps editing one area from moving the other under user provenance', () => {
     seedReturn(complete);

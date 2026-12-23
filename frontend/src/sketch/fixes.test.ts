@@ -174,9 +174,23 @@ describe('Phase 1a review regressions', () => {
       expect(reads).toBeLessThan(10 * (points.length + entities.length));
     } finally { s.destroy(); }
   });
-  it('P3 seeds 256 arcs in under 500ms', () => {
+  it('P3 seeds 256 arcs with their own centres, reading the contour linearly', () => {
     const d = dome(); d.contour.points = Array.from({ length: 257 }, (_, i) => ({ id: `v${i}`, r_mm: i, z_mm: 256 - i }));
-    d.contour.segments = Array.from({ length: 256 }, (_, i) => ({ ...d.contour.segments[0], id: `e${i}`, start: `v${i}`, end: `v${i + 1}` }));
-    const start = performance.now(); const r = seed(d); const ms = performance.now() - start; expect(r.sketch.entities).toHaveLength(258); expect(ms).toBeLessThan(500); if (output) writeFileSync(`${output}.seed.json`, JSON.stringify({ arcs: 256, ms }));
+    d.contour.segments = Array.from({ length: 256 }, (_, i) => ({ ...d.contour.segments[0], id: `e${i}`, start: `v${i}`, end: `v${i + 1}`, center_mm: [i + .5, -i] as [number, number] }));
+    let reads = 0;
+    const counted = <T extends object>(items: T[]) => new Proxy(items, { get: (target, key, receiver) => {
+      if (typeof key === 'string' && /^\d+$/.test(key)) reads++;
+      return Reflect.get(target, key, receiver);
+    } });
+    const { sketch } = seed({ ...d, contour: { ...d.contour, points: counted(d.contour.points), segments: counted(d.contour.segments) } });
+    expect(sketch.entities).toHaveLength(258);
+    const at = new Map(sketch.points.map(p => [p.id, [p.x, p.y]])), arcs = sketch.entities.filter(e => e.kind === 'arc');
+    expect(arcs.map(e => at.get(e.center))).toEqual(d.contour.segments.map(e => e.center_mm));
+    expect(new Set(arcs.map(e => e.center)).size).toBe(256);
+    expect(reads).toBeLessThan(10 * (257 + 256));
+    if (output) { // A wall-clock limit only where a performance run asks for it.
+      const start = performance.now(); seed(d); const ms = performance.now() - start;
+      writeFileSync(`${output}.seed.json`, JSON.stringify({ arcs: 256, ms })); expect(ms).toBeLessThan(500);
+    }
   });
 });

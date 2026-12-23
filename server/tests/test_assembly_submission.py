@@ -13,6 +13,7 @@ import uuid
 import pytest
 
 from server.cadlink.store import CadLinkStore, design_model_id
+from server.contracts.source_roles import prepared_inventory_sha256
 from server.engines.registry import EngineInfo
 from server.jobs.models_api import mount_models_api
 from server.jobs.runtime import JobRuntime
@@ -96,6 +97,13 @@ def compiled_app(tmp_path):
 SESSION = str(uuid.uuid4())
 
 
+def assert_nothing_admitted(runtime, store, record):
+    """A refused press leaves no job and does not make its setup the model's."""
+    assert runtime.store.list_jobs() == ([], 0)
+    retained = json.loads(store.get_ingest(record["ingest_id"])["record_json"])
+    assert store.get_model_setup(record["model_id"], prepared_inventory_sha256(retained)) is None
+
+
 def compile_body(revision=1, **changes):
     dump = {**copy.deepcopy(HORN), "assembly": assembly(woofer()), **changes}
     return {"design": dump, "design_uid": UID, "design_name": "Front horn", "design_revision": revision,
@@ -121,6 +129,8 @@ def test_assembly_jobs_are_created_through_the_model_solve_for_each_engine(compi
             assert len(set(jobs)) == 4
             for job_id, (engine, drivers) in zip(jobs, presses):
                 row = await asyncio.to_thread(runtime.store.get_job_row, job_id)
+                plan = row["task_metadata"]["solver_plan"]
+                assert (row["config_json"]["options"]["engine"], plan["requested"], plan["engine"]) == (engine,) * 3
                 geometry = row["config_json"]["geometry"]
                 assert geometry["required_features"] == ["wg-design-assembly-v1"]
                 assert row["task_metadata"]["imported_geometry"]["model_id"] == model_id
@@ -203,8 +213,7 @@ def test_an_assembly_solve_keeps_the_pressed_design_even_when_the_record_was_reu
 
 
 @pytest.mark.parametrize("source", ["hf", "woofer", "disabled-woofer"])
-@pytest.mark.parametrize("draft", ["unfinished", "pending"])
-def test_solve_refuses_unfinished_sketch_even_with_matching_prepared_record(compiled_app, source, draft):
+def test_solve_refuses_unfinished_sketch_even_with_matching_prepared_record(compiled_app, source):
     from hornlab_mesher.source_contour import dome
     from server.cadlink.intake.design_assembly import compile_spec_digest
     from server.design.schema import DesignConfig
@@ -213,7 +222,7 @@ def test_solve_refuses_unfinished_sketch_even_with_matching_prepared_record(comp
     if source != 'disabled-woofer' and needs_diaphragm_mesher.args[0]:
         pytest.skip(needs_diaphragm_mesher.kwargs['reason'])
 
-    app, runtime, _store = compiled_app
+    app, runtime, store = compiled_app
     runtime._ensure_scheduler = lambda: None
 
     async def scenario():
@@ -221,41 +230,40 @@ def test_solve_refuses_unfinished_sketch_even_with_matching_prepared_record(comp
             current = compile_body()
             current["design"] = sketched_design().model_dump(mode="json")
             target = current["design"]["assembly"]["woofers"][0]
+            name = target["label"]
             if source == "hf":
                 current["design"]["assembly"]["hf_source"] = {
                     "kind": "sketched", "diaphragm": document(dome(12.7, 3), "normal")}
-                sketch = current["design"]["assembly"]["hf_source"]
                 name = "HF diaphragm"
-            else:
-                if source == "disabled-woofer":
-                    target["enabled"] = False
-                sketch = target["shape"]
-                name = target["label"]
+            elif source == "disabled-woofer":
+                target["enabled"] = False
             compiled = await call(app, "POST", "/api/models/assembly/compile", current)
             record = compiled["prepared"]
-            if draft == "unfinished":
-                sketch["status"] = "unfinished"
-            else:
-                sketch["authoring"] = {"version": "wg-source-authoring-v2", "pending": True}
-            # The draft keeps its last valid document and the exact compile digest.
-            assert compile_spec_digest(DesignConfig.model_validate(current["design"])) == record["manifest_sha256"]
-            setup = setup_for(record, engine="beat-cpu", combine=False)
-            for channel, excitation in zip(setup["geometry"]["drive_channels"], record["excitations"]):
-                channel["patch_weights"] = excitation["patch_weights"]
-            refused = await call(app, "POST", f"/api/models/{compiled['model']['model_id']}/solve", {
-                "prepared_id": record["ingest_id"], "client_request_id": "draft-press",
-                "setup": setup, "design": current["design"]}, expected=422)
-            assert refused["error"]["code"] == "design_refused"
-            assert f"Finish or revert the {name} sketch before solving" in refused["error"]["message"]
-            assert runtime.store.list_jobs()[1] == 0
+            for draft, change in {
+                "unfinished": {"status": "unfinished"},
+                "pending": {"authoring": {"version": "wg-source-authoring-v2", "pending": True}},
+            }.items():
+                design = copy.deepcopy(current["design"])
+                edited = design["assembly"]
+                (edited["hf_source"] if source == "hf" else edited["woofers"][0]["shape"]).update(change)
+                # The draft keeps its last valid document and the exact compile digest.
+                assert compile_spec_digest(DesignConfig.model_validate(design)) == record["manifest_sha256"], draft
+                setup = setup_for(record, engine="beat-cpu", combine=False)
+                for channel, excitation in zip(setup["geometry"]["drive_channels"], record["excitations"]):
+                    channel["patch_weights"] = excitation["patch_weights"]
+                refused = await call(app, "POST", f"/api/models/{compiled['model']['model_id']}/solve", {
+                    "prepared_id": record["ingest_id"], "client_request_id": f"draft-press-{draft}",
+                    "setup": setup, "design": design}, expected=422)
+                assert refused["error"]["code"] == "design_refused", draft
+                assert f"Finish or revert the {name} sketch before solving" in refused["error"]["message"], draft
+                assert_nothing_admitted(runtime, store, record)
         finally:
             await runtime.shutdown()
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("change", ["geometry", "invalid", "no-assembly", "unbuildable"])
-def test_an_assembly_solve_refuses_a_design_that_does_not_describe_its_record(compiled_app, change):
-    app, runtime, _store = compiled_app
+def test_an_assembly_solve_refuses_a_design_that_does_not_describe_its_record(compiled_app):
+    app, runtime, store = compiled_app
     runtime._ensure_scheduler = lambda: None
 
     async def scenario():
@@ -263,22 +271,24 @@ def test_an_assembly_solve_refuses_a_design_that_does_not_describe_its_record(co
             current = compile_body()
             compiled = await call(app, "POST", "/api/models/assembly/compile", current)
             record = compiled["prepared"]
-            design = copy.deepcopy(current["design"])
-            if change == "geometry":
-                design["assembly"]["woofers"][0]["placement"]["gap_mm"] = 20
-            elif change == "invalid":
-                design["formula"] = "not-a-formula"
-            elif change == "unbuildable":
-                design["source"] = {"contours": "unsupported contour"}
-            else:
-                design.pop("assembly")
-            refused = await call(app, "POST", f"/api/models/{compiled['model']['model_id']}/solve", {
-                "prepared_id": record["ingest_id"], "client_request_id": "changed-design",
-                "setup": setup_for(record, engine="metal"), "design": design,
-            }, expected=422)
-            assert refused["error"]["code"] == ("design_changed" if change == "geometry" else "design_refused")
-            assert "Solve again" in refused["error"]["message"]
-            assert runtime.store.list_jobs() == ([], 0)
+            for change in ("geometry", "invalid", "no-assembly", "unbuildable"):
+                design = copy.deepcopy(current["design"])
+                if change == "geometry":
+                    design["assembly"]["woofers"][0]["placement"]["gap_mm"] = 20
+                elif change == "invalid":
+                    design["formula"] = "not-a-formula"
+                elif change == "unbuildable":
+                    design["source"] = {"contours": "unsupported contour"}
+                else:
+                    design.pop("assembly")
+                refused = await call(app, "POST", f"/api/models/{compiled['model']['model_id']}/solve", {
+                    "prepared_id": record["ingest_id"], "client_request_id": f"changed-design-{change}",
+                    "setup": setup_for(record, engine="metal"), "design": design,
+                }, expected=422)
+                expected = "design_changed" if change == "geometry" else "design_refused"
+                assert refused["error"]["code"] == expected, change
+                assert "Solve again" in refused["error"]["message"], change
+                assert_nothing_admitted(runtime, store, record)
         finally:
             await runtime.shutdown()
     asyncio.run(scenario())
@@ -300,66 +310,76 @@ def test_drivers_on_an_engine_without_coupling_are_refused_with_the_reason(compi
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize(("change", "status", "code"), [
-    (lambda setup: setup["geometry"].update(required_features=[]), 422, None),
-    (lambda setup: setup["geometry"]["combine"]["channels"].update(
-        {next(iter(setup["geometry"]["combine"]["channels"])): {"gain": {"mode": "max"}}}), 422, None),
-    (lambda setup: setup["geometry"]["drive_channels"].pop(), 422, "native_source_contract"),
-])
-def test_an_assembly_setup_is_held_to_its_record(compiled_app, change, status, code):
-    app, runtime, _store = compiled_app
+def test_an_assembly_setup_is_held_to_its_record(compiled_app):
+    app, runtime, store = compiled_app
+
+    def drops_the_feature(geometry):
+        geometry.update(required_features=[])
+
+    def asks_for_maximum_output(geometry):
+        geometry["combine"]["channels"].update({next(iter(geometry["combine"]["channels"])): {"gain": {"mode": "max"}}})
+
+    def drops_a_channel(geometry):
+        geometry.pop("combine")
+        geometry["driver_groups"] = None
+        geometry["drive_channels"].pop()
+
+    cases = (
+        (drops_the_feature, "native_source_contract", "negotiates exactly its compiled record's feature"),
+        (asks_for_maximum_output, "setup_refused", "maximum-output gain is not available with coupled exterior drivers"),
+        (drops_a_channel, "native_source_contract", "channels must match the compiled radiator excitations"),
+    )
 
     async def scenario():
         try:
             compiled = await call(app, "POST", "/api/models/assembly/compile", compile_body())
             record = compiled["prepared"]
-            setup = setup_for(record, engine="beat-cpu", drivers=True)
-            if code == "native_source_contract":
-                setup["geometry"].pop("combine")
-                setup["geometry"]["driver_groups"] = None
-            change(setup)
-            refused = await call(app, "POST", f"/api/models/{compiled['model']['model_id']}/solve", {
-                "prepared_id": record["ingest_id"], "client_request_id": "press-x", "setup": setup}, expected=status)
-            if code is not None:
-                assert refused["error"]["code"] == code
+            for change, code, reason in cases:
+                setup = setup_for(record, engine="beat-cpu", drivers=True)
+                change(setup["geometry"])
+                refused = await call(app, "POST", f"/api/models/{compiled['model']['model_id']}/solve", {
+                    "prepared_id": record["ingest_id"], "client_request_id": f"press-{change.__name__}",
+                    "setup": setup}, expected=422)
+                assert refused["error"]["code"] == code, change.__name__
+                assert reason in refused["error"]["message"]
+                assert_nothing_admitted(runtime, store, record)
         finally:
             await runtime.shutdown()
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("contradiction", ["normal-motion", "split-patches", "reversed-axis", "tilted-axis"])
-def test_cone_excitation_cannot_be_redefined_by_a_solve_setup(compiled_app, contradiction):
-    app, runtime, _store = compiled_app
+def test_cone_excitation_cannot_be_redefined_by_a_solve_setup(compiled_app):
+    app, runtime, store = compiled_app
 
     async def scenario():
         try:
             compiled = await call(app, "POST", "/api/models/assembly/compile",
                                   compile_body(assembly=assembly(woofer(shape="ath_cone"))))
             record = compiled["prepared"]
-            setup = setup_for(record, engine="beat-cpu", drivers=True, combine=False)
-            setup["geometry"]["driver_groups"] = None
-            channel = setup["geometry"]["drive_channels"][1]
-            assert len(channel["source_ids"]) > 1
-            if contradiction == "normal-motion":
-                channel.pop("exterior_transducer")
-                channel["motion"] = "normal"
-            elif contradiction == "split-patches":
-                setup["geometry"]["drive_channels"][1:] = [
-                    {"id": source, "source_ids": [source], "motion": "normal"}
-                    for source in channel["source_ids"]]
-            else:
-                channel["exterior_transducer"] = {**DRIVER, "motion_axis":
-                    [0.0, 0.0, -1.0] if contradiction == "reversed-axis" else [1.0, 0.0, 1.0]}
-            refused = await call(app, "POST", f"/api/models/{compiled['model']['model_id']}/solve", {
-                "prepared_id": record["ingest_id"], "client_request_id": "contradictory", "setup": setup}, expected=422)
-            assert refused["error"]["code"] == "native_source_contract"
-            assert "excitation" in refused["error"]["message"]
-            assert runtime.store.list_jobs() == ([], 0)
+            for contradiction in ("normal-motion", "split-patches", "reversed-axis", "tilted-axis"):
+                setup = setup_for(record, engine="beat-cpu", drivers=True, combine=False)
+                setup["geometry"]["driver_groups"] = None
+                channel = setup["geometry"]["drive_channels"][1]
+                assert len(channel["source_ids"]) > 1
+                if contradiction == "normal-motion":
+                    channel.pop("exterior_transducer")
+                    channel["motion"] = "normal"
+                elif contradiction == "split-patches":
+                    setup["geometry"]["drive_channels"][1:] = [
+                        {"id": source, "source_ids": [source], "motion": "normal"}
+                        for source in channel["source_ids"]]
+                else:
+                    channel["exterior_transducer"] = {**DRIVER, "motion_axis":
+                        [0.0, 0.0, -1.0] if contradiction == "reversed-axis" else [1.0, 0.0, 1.0]}
+                refused = await call(app, "POST", f"/api/models/{compiled['model']['model_id']}/solve", {
+                    "prepared_id": record["ingest_id"], "client_request_id": contradiction, "setup": setup},
+                    expected=422)
+                assert refused["error"]["code"] == "native_source_contract", contradiction
+                assert "excitation" in refused["error"]["message"], contradiction
+                assert_nothing_admitted(runtime, store, record)
         finally:
             await runtime.shutdown()
     asyncio.run(scenario())
-
-
 
 
 def test_compile_omits_only_a_mesh_the_client_already_holds(compiled_app, monkeypatch):
@@ -401,6 +421,42 @@ def test_compile_omits_only_a_mesh_the_client_already_holds(compiled_app, monkey
         finally:
             await runtime.shutdown()
 
+    asyncio.run(scenario())
+
+
+def test_a_compiled_assembly_with_a_damaged_mesh_is_built_again(compiled_app):
+    from pathlib import Path
+
+    from server.mesh.artifact import mesh_text_sha256
+
+    app, runtime, store = compiled_app
+
+    async def scenario():
+        try:
+            first = (await call(app, "POST", "/api/models/assembly/compile", compile_body()))["prepared"]
+            retained = json.loads(store.get_ingest(first["ingest_id"])["record_json"])
+            path = Path(retained["mesh_store_path"])
+            damaged = bytearray(path.read_bytes())
+            digit = damaged.rindex(b"1")
+            damaged[digit:digit + 1] = b"2"
+            path.write_bytes(damaged)
+
+            # The design is the same and the client says it holds the old mesh.
+            again = {**compile_body(2), "known_prepared_id": first["ingest_id"]}
+            rebuilt = await call(app, "POST", "/api/models/assembly/compile", again)
+            assert not rebuilt["reused"]
+            prepared = rebuilt["prepared"]
+            assert prepared["ingest_id"] != first["ingest_id"]
+            record = json.loads(store.get_ingest(prepared["ingest_id"])["record_json"])
+            assert mesh_text_sha256(prepared["msh_text"]) == record["mesh_content_sha256"]
+            assert prepared["msh_text"] == first["msh_text"]
+            model = await call(app, "GET", f"/api/models/{rebuilt['model']['model_id']}")
+            assert model["latest_prepared"]["ingest_id"] == prepared["ingest_id"]
+
+            third = await call(app, "POST", "/api/models/assembly/compile", compile_body(3))
+            assert third["reused"] and third["prepared"]["ingest_id"] == prepared["ingest_id"]
+        finally:
+            await runtime.shutdown()
     asyncio.run(scenario())
 
 

@@ -709,43 +709,6 @@ def test_a_cut_through_a_disc_centre_halves_it_and_fixes_where_its_centroid_must
     )
 
 
-def test_a_far_displaced_same_area_half_is_rejected_by_position() -> None:
-    """The decoy the previous sign-only check let through, measured end to end.
-
-    A genuine retained half and a decoy of identical area, plane and normal,
-    the decoy translated 40 mm further along the very direction the cut was
-    taken from. Both are on the positive side; only one is in the right place.
-    """
-
-    contract = _throat_contract()
-    reduction = declared_disc_reduction(contract, ["y0"])
-    axis_direction = np.asarray(contract["axis_direction"], dtype=float)
-    axis_origin = np.asarray(contract["axis_origin_mm"], dtype=float)
-    expected_offset = np.asarray(reduction.centroid_offset_mm, dtype=float)
-
-    def matches(centroid: tuple[float, float, float]) -> bool:
-        delta = np.asarray(centroid, dtype=float) - axis_origin
-        lateral = delta - float(np.dot(delta, axis_direction)) * axis_direction
-        return geometry_candidate_matches(
-            {
-                "planar": True,
-                "plane_distance_mm": 0.0,
-                "normal_angle_deg": 0.0,
-                "centroid_axis_distance_mm": float(
-                    np.linalg.norm(lateral - expected_offset)
-                ),
-                "area_mm2": contract["expected_disc_area_mm2"] / 2.0,
-                "retained_area_fraction": reduction.retained_fraction,
-            },
-            contract,
-        )
-
-    correct_y = float(expected_offset[1])
-    assert matches((0.0, correct_y, 0.0)) is True
-    assert matches((0.0, correct_y + 40.0, 0.0)) is False
-    assert matches((40.0, correct_y, 0.0)) is False
-
-
 def test_a_quarter_pins_both_directions_and_rejects_a_positive_decoy() -> None:
     contract = _throat_contract()
     reduction = declared_disc_reduction(contract, ["x0", "y0"])

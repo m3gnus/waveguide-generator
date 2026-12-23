@@ -14,6 +14,7 @@ from server.cadlink.intake.show_requests import read_show_requests, publish_show
 from server.cadlink.ipc import ipc_folder
 from server.contracts.wglink_protocol import SHOW_REQUEST_CAPABILITY, SHOW_REQUEST_EVENT, SHOW_REQUESTS_DIRECTORY
 from server.jobs.runtime.events import EventBroker
+from server.tests._symlinks import requires_symlinks
 
 
 def pointer(tmp_path, **overrides):
@@ -54,12 +55,14 @@ def test_invalid_pointers_never_publish(tmp_path, overrides):
     assert not read_show_requests(tmp_path)
 
 
+@requires_symlinks
 def test_symlink_is_not_followed(tmp_path):
     path, _ = pointer(tmp_path)
     outside = tmp_path / "outside.json"
     path.rename(outside)
     path.symlink_to(outside)
     assert read_show_requests(tmp_path) == []
+    assert not path.is_symlink()
     assert outside.exists()
 
 
@@ -95,16 +98,29 @@ def test_delivery_defers_until_a_window_can_hear_then_consumes_without_resubmiss
     asyncio.run(run())
 
 
-# Explicit ids: pytest otherwise uses the content as the id, and Windows refuses
-# the 65 KB PYTEST_CURRENT_TEST that results (32767-character variable limit).
-@pytest.mark.parametrize("content", ["[" * 2000, "bad-json", "x" * 65537, "\xff", "null"],
-                         ids=["deep-nesting", "bad-json", "oversize", "not-utf8", "null"])
+def padded(record, size=65537):
+    """A pointer that is valid in every way but its length."""
+    return json.dumps(record).ljust(size).encode()
+
+
+# Explicit ids: pytest otherwise uses the content as the id.
+@pytest.mark.parametrize("content", ["[" * 2000, "bad-json", "\xff", "null"],
+                         ids=["deep-nesting", "bad-json", "not-utf8", "null"])
 def test_hostile_files_are_discarded_and_other_pointers_survive(tmp_path, content):
     path, _ = pointer(tmp_path)
     bad = path.with_name("hostile.json")
     bad.write_bytes(content.encode("latin1"))
     assert [p for p, _ in read_show_requests(tmp_path)] == [path]
     assert not bad.exists()
+
+
+def test_a_valid_pointer_is_read_up_to_the_size_limit_and_discarded_above_it(tmp_path):
+    path, record = pointer(tmp_path)
+    path.write_bytes(padded(record, 65536))
+    oversize = path.with_name("oversize.json")
+    oversize.write_bytes(padded({**record, "requestId": "oversize"}))
+    assert read_show_requests(tmp_path) == [(path, record)]
+    assert not oversize.exists()
 
 
 needs_fifo = pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no FIFOs in a Windows directory")
@@ -186,24 +202,31 @@ def test_latest_pointer_replays_once_to_a_cold_window_and_expires(tmp_path, monk
 
 
 def test_unreadable_pointer_is_deleted_without_hiding_other_files(tmp_path, monkeypatch):
-    path, _ = pointer(tmp_path)
+    from server.cadlink.intake import show_requests
+    path, record = pointer(tmp_path)
     unreadable = path.with_name("unreadable.json")
-    unreadable.write_text("{}")
-    original = type(path).open
+    # Valid in itself, so only the failed open can discard it.
+    unreadable.write_text(json.dumps({**record, "requestId": "unreadable"}))
+    original = os.open
+    refused = []
     def open_file(candidate, *args, **kwargs):
         if candidate == unreadable:
+            refused.append(candidate)
             raise PermissionError("file in use")
         return original(candidate, *args, **kwargs)
-    monkeypatch.setattr(type(path), "open", open_file)
+    monkeypatch.setattr(show_requests.os, "open", open_file)
     assert [p for p, _ in read_show_requests(tmp_path)] == [path]
+    assert refused == [unreadable]
     assert not unreadable.exists()
-
 
 
 def test_replacement_pointer_is_also_size_bounded_during_removal(tmp_path):
     path, record = pointer(tmp_path)
-    path.write_text("[" * 65537)
+    path.write_bytes(padded(record))
+    # Removal does not read it, so it cannot tell that this is the same press...
     remove_show_request(path, record)
+    assert path.exists()
+    # ...and the next pass discards it.
     assert not read_show_requests(tmp_path)
     assert not path.exists()
 
@@ -212,11 +235,17 @@ def test_replacement_pointer_is_also_size_bounded_during_removal(tmp_path):
 def test_file_replaced_by_fifo_between_inspection_and_open_never_blocks(tmp_path, monkeypatch):
     from server.cadlink.intake import show_requests
     path, _ = pointer(tmp_path)
-    original = show_requests._read_pointer
-    def replace_then_read(target):
-        target.unlink()
-        os.mkfifo(target)
-        return original(target)
-    monkeypatch.setattr(show_requests, "_read_pointer", replace_then_read)
+    original = os.open
+    opened = []
+    def replace_then_open(target, flags, *args, **kwargs):
+        if target == path:
+            path.unlink()
+            os.mkfifo(path)
+            opened.append(flags)
+            flags |= os.O_NONBLOCK  # a missing flag must fail below, not hang the run
+        return original(target, flags, *args, **kwargs)
+    monkeypatch.setattr(show_requests.os, "open", replace_then_open)
     assert read_show_requests(tmp_path) == []
+    # Asserted here: the reader isolates any error raised inside the open.
+    assert len(opened) == 1 and opened[0] & os.O_NONBLOCK
     assert not path.exists()

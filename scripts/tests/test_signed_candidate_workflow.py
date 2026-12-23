@@ -16,12 +16,15 @@ WORKFLOW = yaml.safe_load(TEXT)
 
 def test_signing_is_opt_in_with_no_publication_authority():
     trigger = WORKFLOW.get('on') or WORKFLOW[True]
+    assert set(trigger) == {'workflow_dispatch'}
+    assert WORKFLOW['permissions'] == {'contents': 'read'}
     option = trigger['workflow_dispatch']['inputs']['sign_candidate']
     assert option['type'] == 'boolean' and option['default'] is False
     signer = WORKFLOW['jobs']['sign-candidate']
     assert signer['if'] == '${{ inputs.sign_candidate }}'
     assert signer['environment'] == 'update-signing'
     assert signer.get('permissions', WORKFLOW['permissions']) == {'contents': 'read'}
+    assert signer['env'] == {'UPDATE_SIGNING_KEY': '${{ secrets.UPDATE_SIGNING_KEY }}'}
     assert set(signer['needs']) == {'spa', 'macos-bundle', 'windows-bundle', 'linux-bundle',
                                  'app-layer-parity'}
     for name, job in WORKFLOW['jobs'].items():
@@ -30,6 +33,7 @@ def test_signing_is_opt_in_with_no_publication_authority():
                 assert step['with']['persist-credentials'] is False
         if name != 'sign-candidate':
             assert 'UPDATE_SIGNING_KEY' not in json.dumps(job)
+            assert 'secrets' not in json.dumps(job), name
         for step in job.get('steps', []):
             command = step.get('run', '')
             assert 'git tag ' not in command and 'gh release ' not in command

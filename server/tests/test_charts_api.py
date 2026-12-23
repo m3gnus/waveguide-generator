@@ -261,10 +261,22 @@ def test_route_bounds_match_the_pinned_renderer() -> None:
         charts_api.MAX_GRID_THETA, charts_api.MAX_GRID_PHI, charts_api.MAX_POLAR_RINGS)
 
 
-def test_a_balloon_at_the_route_limit_draws_in_seconds() -> None:
-    import time
+def test_a_balloon_at_the_route_limit_draws_a_bounded_number_of_faces(monkeypatch) -> None:
+    """Its cost is its faces: all 200,000 held the shared render lock for 13 s.
 
-    pytest.importorskip("hornlab_plots.spec")
+    Counted, not timed, because the clock on a shared CI machine is not evidence.
+    """
+    from mpl_toolkits.mplot3d import art3d
+
+    spec = pytest.importorskip("hornlab_plots.spec")
+    faces = []
+
+    class Counted(art3d.Poly3DCollection):
+        def __init__(self, verts, *args, **kwargs):
+            faces.append(len(verts))
+            super().__init__(verts, *args, **kwargs)
+
+    monkeypatch.setattr(art3d, "Poly3DCollection", Counted)
     theta = [180.0 * index / 360 for index in range(charts_api.MAX_GRID_THETA)]
     columns = charts_api.MAX_SPEC_TOTAL_POINTS // len(theta)
     phi = [360.0 * index / columns for index in range(columns)]
@@ -273,9 +285,8 @@ def test_a_balloon_at_the_route_limit_draws_in_seconds() -> None:
         "levels_db": [[-value / 6.0] * columns for value in theta],
     })
     _clear_chart_cache()
-    started = time.perf_counter()
     image = asyncio.run(charts_api.render_chart(request))["image"]
-    # It held the shared render lock for about 13 s before the face budget.
-    assert time.perf_counter() - started < 8.0
+    assert len(theta) * len(phi) > 5 * spec.MAX_BALLOON_FACES
+    assert len(faces) == 1 and 10_000 < faces[0] <= spec.MAX_BALLOON_FACES <= 30_000
     assert image.startswith("data:image/png;base64,")
     _clear_chart_cache()

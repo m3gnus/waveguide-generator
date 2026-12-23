@@ -65,19 +65,17 @@ it('does not repaint scoped controls when only the imported input changes', () =
     renders += 1;
     return <span>{angle}</span>;
   }
-  act(() => root.render(<>{Array.from({ length: 64 }, (_, index) => <Control key={index}/>)}</>));
+  act(() => root.render(<><Control/><Control/></>));
   const initialRenders = renders;
   const html = host.innerHTML;
   const options = JSON.stringify([useSolveOptionsStore.getState(), useImportedSolveOptionsStore.getState()]);
-  const started = performance.now();
-  for (let index = 0; index < 20; index += 1) {
-    act(() => workspaceModeStore.setImportedInput(index % 2 === 0 ? 'file' : 'cad'));
+  for (const input of ['file', 'cad'] as const) {
+    act(() => workspaceModeStore.setImportedInput(input));
+    expect(workspaceModeStore.getSnapshot().importedInput).toBe(input);
+    expect(host.innerHTML).toBe(html);
+    expect(renders).toBe(initialRenders);
   }
-  console.info(JSON.stringify({ benchmark: 'scoped solve options', updates: 20, consumers: 64,
-    renders: renders - initialRenders, ms: performance.now() - started, identicalHtml: host.innerHTML === html }));
-  expect(host.innerHTML).toBe(html);
   expect(JSON.stringify([useSolveOptionsStore.getState(), useImportedSolveOptionsStore.getState()])).toBe(options);
-  expect(renders).toBe(initialRenders);
 });
 
 it('does not repaint provided controls on workspace changes and follows a changed provider', () => {

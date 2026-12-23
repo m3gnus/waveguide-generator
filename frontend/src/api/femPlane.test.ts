@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { decodeFemPlane, fetchFemPlane, FEM_PLANE_MASK_REASONS } from './femField';
 

@@ -78,26 +78,3 @@ def test_explicit_counts_override_auto_policy(monkeypatch, count):
 def test_invalid_explicit_count_is_an_error(count):
     with pytest.raises(ValueError, match="positive integer"):
         threads.resolve_julia_threads("cpu", count)
-
-
-@pytest.mark.parametrize(("backend", "expected"), [("cpu", 8), ("metal", 6)])
-def test_resolved_snapshot_is_identical_for_key_start_probe_and_warmup(monkeypatch, backend, expected):
-    calls = []
-
-    def cores():
-        calls.append(1)
-        return 8 if len(calls) == 1 else 4
-
-    monkeypatch.setattr(threads, "_performance_core_count", cores)
-    count = threads.resolve_julia_threads(backend)
-    key = (backend, count)
-    starts = []
-
-    def fake_start(*, julia_threads):
-        starts.append(julia_threads)
-
-    for _purpose in ("probe", "warmup", "production"):
-        fake_start(julia_threads=count)
-    assert key[1] == expected
-    assert starts == [key[1]] * 3
-    assert calls == [1]
