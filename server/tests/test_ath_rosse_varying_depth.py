@@ -56,12 +56,13 @@ def test_small_variation_builds_aths_wall():
     (_text(2, 'Rot = 3\n'), 'a match with ATH has not been shown together with “Rot”'),
     (_text(2, 'Throat.Ext.Length = 8\n'), 'a match with ATH has not been shown together with “Throat.Ext.Length”'),
     (_text(2, 'Slot.Length = 4\n'), 'a match with ATH has not been shown together with “Slot.Length”'),
+    ('; Ath version V2025-06\n' + _text(2), 'has not been shown for a file written by ATH V2025-06 or earlier'),
     (_text(2).replace('CornerRadius = 20', 'CornerRadius = 0'), 'together with “Morph.CornerRadius = 0”'),
 ])
 def test_unmatched_rectangle_is_refused_with_the_reason(text, reason):
     with pytest.raises(TextConfigError) as refused:
         parse(text)
-    assert 'This R-OSSE rectangle was not imported.' in str(refused.value)
+    assert 'This R-OSSE rectangle cannot be built as ATH builds it.' in str(refused.value)
     assert reason in str(refused.value)
 
 
@@ -71,3 +72,13 @@ def test_saved_v3_design_keeps_its_wall_and_stamp(variation):
     for copy in (design, parse(serialize(design)).design):
         assert copy.root.text_import_version == 'ath-2026-09a-v3'
         assert _width(copy) == pytest.approx(320, abs=1e-6)
+
+
+def test_editing_an_import_past_the_limit_is_refused_but_still_saves():
+    payload = parse(_text(2)).design.model_dump(mode='json')
+    payload['R'] = {'value': None, 'raw': '150 - 20*cos(p)^2', 'dialect': 'ath'}
+    edited = DesignConfig.model_validate(payload)
+    with pytest.raises(ValueError, match='cannot be built as ATH builds it.*same whole millimetre'):
+        _grid(edited)
+    # The edit is not lost: the saved text reopens with it.
+    assert '150 - 20*cos(p)^2' in serialize(parse(serialize(edited)).design)

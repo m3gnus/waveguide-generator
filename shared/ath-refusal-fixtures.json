@@ -16,5 +16,11 @@
     "text": "OSSE = {\nL=80\n}\nSource.Contours=1\n",
     "message": "“Source.Contours” cannot be imported. Use a single cap or disc throat source. Change or remove “Source.Contours” in the source file, then re-import it.",
     "diagnostic": "Source.Contours"
+  },
+  {
+    "name": "R-OSSE rectangle that ATH builds unmorphed",
+    "text": "R-OSSE = {\nR = 150 - 20*cos(p)^2\nr0 = 12.7\na0 = 10\na = 50\nk = 1\nr = 0.4\nb = 0.2\nm = 0.85\nq = 3.4\n}\nMorph.TargetShape = 1\nMorph.TargetWidth = 320\nMorph.TargetHeight = 320\nMorph.CornerRadius = 20\n",
+    "message": "This R-OSSE rectangle cannot be built as ATH builds it. Its depth changes from about 50 to 58 mm around the mouth, and ATH builds no rectangle unless the depth rounds to the same whole millimetre everywhere. Make the depth the same all around the mouth, or remove “Morph.TargetShape”, then try again.",
+    "diagnostic": "same whole millimetre"
   }
 ]
