@@ -22,13 +22,14 @@ output starts with:
 The geometry interpretation is persisted independently of the lexical dialect.
 Imported omitted `Morph.CornerRadius` uses ATH's 35 mm authored default when a
 morph target is supplied. Translation applies the same profile scale as an
-explicit corner dimension. Current v2/v3 imports send authored profile, morph,
+explicit corner dimension. Current v2 to v4 imports send authored profile, morph,
 and guiding-curve dimensions plus `scale` to the mesher, which scales the
 finished geometry. Implicit rectangular morph extents are derived and rounded
 before Scale is applied. Native omitted corners retain their native default.
 Native authored documents use `native-v1`; external ATH imports without a stamp
-use the bounded `ath-2026-09a-v3` interpretation. Saved `ath-2026-08c-v1`
-and `ath-2026-09a-v2` designs retain their earlier geometry and defaults.
+use the bounded `ath-2026-09a-v4` interpretation. Saved `ath-2026-08c-v1`,
+`ath-2026-09a-v2` and `ath-2026-09a-v3` designs retain their earlier geometry
+and defaults.
 Rewritten imports retain their stamp even though the canonical writer uses the
 Parameter config heading.
 Historical Parameter/MWG configs without a stamp retain native behavior.
@@ -38,7 +39,11 @@ global `Scale`), top-level R-OSSE `Rot`, authored `Mesh.ThroatExtSegments` and
 the corrected R-OSSE station map. A `Mesh` block member overrides the dotted
 throat-extension count. R-OSSE block `Rot` stays ignored; only top-level `Rot`
 applies. `Scale.Z` has no supported block form. New controls never upgrade a
-saved v1/v2 stamp. WG's v3 consumer must land with a v3-capable mesher pin.
+saved v1/v2 stamp. V4 inherits v3 and builds ATH's rectangle morph on an R-OSSE
+whose depth varies slightly around the mouth; where ATH builds none, or a match
+has not been shown, the import is refused with the reason. Saved v2/v3 designs
+keep WG's own morph. WG's v4 consumer must land with a
+v4-capable mesher pin.
 
 The same provenance is retained as the optional `text_import_version` JSON
 field and passed to the mesher as `_textImportVersion`. Copying, editing,

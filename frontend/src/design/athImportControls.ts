@@ -2,7 +2,8 @@ import { usesCurrentAthImport } from './athImportVersion';
 import type { DesignDocument } from '../stores/design';
 
 export const isCurrentAthImport = (design: DesignDocument): boolean => usesCurrentAthImport(design.text_import_version);
-export const isAthV3Import = (design: DesignDocument): boolean => design.text_import_version === 'ath-2026-09a-v3';
+/** V3 controls, inherited by every later import version. */
+export const isAthV3Import = (design: DesignDocument): boolean => isCurrentAthImport(design) && design.text_import_version !== 'ath-2026-09a-v2';
 
 const NEGATIVE_LIP_OFFSET = 'Turn off the mouth lip or enter a front offset of 0 or more. The measured ATH rear crosses the lip with a negative offset.';
 
@@ -73,15 +74,16 @@ export function lipUnavailableReason(design: DesignDocument): string | undefined
 const ROSSE_DEPTH_TERMS = ['R', 'a', 'a0', 'r0', 'k', 'r', 'b', 'm', 'tmax', 'rotation'];
 
 /**
- * Where an imported R-OSSE morph is not ATH's: ATH V2026-09a builds a
- * Rectangle unmorphed when the depth varies around the mouth, and has no
- * Superellipse morph on R-OSSE. The mesher then uses WG's own R-OSSE morph
- * (the owner, 2026-10-26), so say once that the shape differs from ATH's.
+ * Where an imported R-OSSE morph is not ATH's: ATH V2026-09a morphs a
+ * Rectangle only while the depth, rounded to a whole millimetre, is the same
+ * around the mouth, and has no Superellipse morph on R-OSSE. Imports before v4
+ * use WG's own R-OSSE morph for both. From v4 a Rectangle matches ATH or is
+ * refused, so only the Superellipse still differs.
  */
 export function rosseMorphNote(design: DesignDocument): string | undefined {
   if (!isCurrentAthImport(design) || design.formula !== 'R-OSSE') return undefined;
   if (design.morph.target_shape === 3) return 'ATH builds no Superellipse morph on R-OSSE; Waveguide Generator uses its own R-OSSE morph.';
-  if (design.morph.target_shape !== 1) return undefined;
+  if (design.morph.target_shape !== 1 || design.text_import_version === 'ath-2026-09a-v4') return undefined;
   const varies = ROSSE_DEPTH_TERMS.some((path) => /\bp\b/.test(design._expressions?.[path]?.raw ?? ''));
   return varies ? 'ATH builds no morph on this horn because its depth changes around the mouth; Waveguide Generator uses its own R-OSSE morph.' : undefined;
 }

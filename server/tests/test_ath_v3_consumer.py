@@ -10,6 +10,7 @@ from hornlab_mesher.profile_sampling import build_point_grid_arrays
 from server.cadlink.store import CadLinkStore
 from server.design_io.api import open_design, serialize_design
 from server.design.schema import DesignConfig
+from server.design.text_import import TEXT_IMPORT_VERSION
 from server.design.textcfg import TextConfigError, parse, serialize
 from server.preview.translate import design_to_mesher_config
 
@@ -52,7 +53,7 @@ def test_edited_panel_values_stay_exact_through_save_cfg_preview_and_solve(name,
 def test_fresh_control_matches_ath_after_save_reopen_and_cfg(name, tmp_path):
     text = (ROOT / f'{name}.cfg').read_text()
     design = parse(text).design
-    assert design.root.text_import_version == V3
+    assert design.root.text_import_version == TEXT_IMPORT_VERSION
     expected = np.array([[[float(v) for v in row.split(';')] for row in block.splitlines()]
                          for block in (ROOT / f'{name}.csv').read_text().strip().split('\n\n')])
     store = CadLinkStore(tmp_path / 'cadlink.db')
@@ -63,7 +64,7 @@ def test_fresh_control_matches_ath_after_save_reopen_and_cfg(name, tmp_path):
                 parse(serialize(design)).design, DesignConfig.model_validate(reopened['design'])]
     for variant in variants:
         config = design_to_mesher_config(variant)
-        assert config['_textImportVersion'] == V3
+        assert config['_textImportVersion'] == TEXT_IMPORT_VERSION
         params = build_geometry_params(config)[0]
         actual = build_point_grid_arrays(params)['inner_grid']
         assert actual.shape == expected.shape

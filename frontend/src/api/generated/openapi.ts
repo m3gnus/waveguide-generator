@@ -5103,7 +5103,7 @@ export interface components {
             slot_length?: components["schemas"]["Expr"] | null;
             source?: components["schemas"]["SourceConfig"];
             /** Text Import Version */
-            text_import_version?: ("ath-2026-08c-v1" | "ath-2026-09a-v2" | "ath-2026-09a-v3") | null;
+            text_import_version?: ("ath-2026-08c-v1" | "ath-2026-09a-v2" | "ath-2026-09a-v3" | "ath-2026-09a-v4") | null;
             throat_ext_angle?: components["schemas"]["Expr"] | null;
             throat_ext_length?: components["schemas"]["Expr"] | null;
         };
@@ -5358,7 +5358,7 @@ export interface components {
             /** Termination */
             termination?: ("flat_baffle" | "rollback") | null;
             /** Text Import Version */
-            text_import_version?: ("ath-2026-08c-v1" | "ath-2026-09a-v2" | "ath-2026-09a-v3") | null;
+            text_import_version?: ("ath-2026-08c-v1" | "ath-2026-09a-v2" | "ath-2026-09a-v3" | "ath-2026-09a-v4") | null;
             theta1_deg?: components["schemas"]["Expr"] | null;
             theta_max_deg?: components["schemas"]["Expr"] | null;
             throat_ext_angle?: components["schemas"]["Expr"] | null;
@@ -6434,7 +6434,7 @@ export interface components {
             source?: components["schemas"]["SourceConfig"];
             terminating_arc?: components["schemas"]["TerminatingArc"] | null;
             /** Text Import Version */
-            text_import_version?: ("ath-2026-08c-v1" | "ath-2026-09a-v2" | "ath-2026-09a-v3") | null;
+            text_import_version?: ("ath-2026-08c-v1" | "ath-2026-09a-v2" | "ath-2026-09a-v3" | "ath-2026-09a-v4") | null;
             /** Throat Adapter */
             throat_adapter?: (components["schemas"]["AuthoredThroatAdapter"] | components["schemas"]["ControlThroatAdapter"]) | null;
             throat_ext_angle?: components["schemas"]["Expr"] | null;
@@ -6495,7 +6495,7 @@ export interface components {
             slot_length?: components["schemas"]["Expr"] | null;
             source?: components["schemas"]["SourceConfig"];
             /** Text Import Version */
-            text_import_version?: ("ath-2026-08c-v1" | "ath-2026-09a-v2" | "ath-2026-09a-v3") | null;
+            text_import_version?: ("ath-2026-08c-v1" | "ath-2026-09a-v2" | "ath-2026-09a-v3" | "ath-2026-09a-v4") | null;
             throat_ext_angle?: components["schemas"]["Expr"] | null;
             throat_ext_length?: components["schemas"]["Expr"] | null;
             throat_profile?: components["schemas"]["Expr"] | null;
@@ -6932,7 +6932,7 @@ export interface components {
             slot_length?: components["schemas"]["Expr"] | null;
             source?: components["schemas"]["SourceConfig"];
             /** Text Import Version */
-            text_import_version?: ("ath-2026-08c-v1" | "ath-2026-09a-v2" | "ath-2026-09a-v3") | null;
+            text_import_version?: ("ath-2026-08c-v1" | "ath-2026-09a-v2" | "ath-2026-09a-v3" | "ath-2026-09a-v4") | null;
             throat_ext_angle?: components["schemas"]["Expr"] | null;
             throat_ext_length?: components["schemas"]["Expr"] | null;
             tmax?: components["schemas"]["Expr"] | null;
@@ -7684,7 +7684,7 @@ export interface components {
             source?: components["schemas"]["SourceConfig"];
             source_body?: components["schemas"]["SourceBody"];
             /** Text Import Version */
-            text_import_version?: ("ath-2026-08c-v1" | "ath-2026-09a-v2" | "ath-2026-09a-v3") | null;
+            text_import_version?: ("ath-2026-08c-v1" | "ath-2026-09a-v2" | "ath-2026-09a-v3" | "ath-2026-09a-v4") | null;
             throat_ext_angle?: components["schemas"]["Expr"] | null;
             throat_ext_length?: components["schemas"]["Expr"] | null;
         };

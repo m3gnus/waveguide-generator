@@ -6,7 +6,7 @@ from typing import Literal, get_args
 
 logger = logging.getLogger(__name__)
 
-TextImportVersion = Literal["ath-2026-08c-v1", "ath-2026-09a-v2", "ath-2026-09a-v3"]
+TextImportVersion = Literal["ath-2026-08c-v1", "ath-2026-09a-v2", "ath-2026-09a-v3", "ath-2026-09a-v4"]
 TEXT_IMPORT_V1, TEXT_IMPORT_V2, *_NEW_IMPORT_VERSIONS = get_args(TextImportVersion)
 TEXT_IMPORT_VERSION = get_args(TextImportVersion)[-1]
 TEXT_IMPORT_VERSIONS = frozenset(get_args(TextImportVersion))

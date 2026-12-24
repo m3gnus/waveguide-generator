@@ -13,7 +13,7 @@ describe('ATH import interpretation', () => {
     expect(serializeDesign(hydrateDesignDocument(saved))).toEqual(saved);
     expect(serializeDesign(mergeDesignForFamily(design, 'OSSE'))).not.toHaveProperty('ath_rosse_trunc_mm');
   });
-  it.each(['ath-2026-08c-v1', 'ath-2026-09a-v2', 'ath-2026-09a-v3'])('keeps %s through reopen and save', (version) => {
+  it.each(['ath-2026-08c-v1', 'ath-2026-09a-v2', 'ath-2026-09a-v3', 'ath-2026-09a-v4'])('keeps %s through reopen and save', (version) => {
     const wire = {
       formula: 'R-OSSE', text_import_version: version, enclosure: null,
       ...(version.endsWith('v3') ? { ath_axial_scale: 2, rotation: { value: null, raw: '10+sin(p)' }, mesh: { ath_throat_ext_segments: 4 } } : {}),

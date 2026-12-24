@@ -139,8 +139,9 @@ versioned: designs saved with the `ath-2026-08c-v1` stamp build exactly as
 before, including bounded near-planar imported rear returns (pointwise
 displacement at most the smaller of 0.0001 mm and 0.0001 times the wall
 thickness). The pin supplies the `ath-2026-09a-v2` behavior retained by saved
-v2 designs. WG now stamps fresh ATH imports `ath-2026-09a-v3`; this consumer
-change must land together with its v3-capable mesher pin. V3 inherits the v2
+v2 designs. WG now stamps fresh ATH imports `ath-2026-09a-v4`; this consumer
+change must land together with its v4-capable mesher pin. Saved v3 designs keep
+their geometry. V3 and v4 inherit the v2
 ATH V2026-09a behavior: the ATH expression functions with natural `log`, NAC,
 current ATH axial sampling, `Mesh.Roundover` lips, `Mesh.RearShape = 3` rears, warped
 RearShape 1 rears and the corrected import defaults. STEP export of lip or

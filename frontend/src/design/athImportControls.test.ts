@@ -15,7 +15,7 @@ describe('v3 ATH numeric control domains', () => {
   });
 });
 
-describe.each(['ath-2026-09a-v2', 'ath-2026-09a-v3'] as const)('ATH import wall default and controls (%s)', (version) => {
+describe.each(['ath-2026-09a-v2', 'ath-2026-09a-v3', 'ath-2026-09a-v4'] as const)('ATH import wall default and controls (%s)', (version) => {
   it('keeps ATH\'s 5 mm wall for an unset wall through lip/rear edits without saving it', () => {
     resetDesignStore();
     useDesignStore.getState().replaceDocument(hydrateDesignDocument({ formula: 'OSSE', text_import_version: version, enclosure: null, mesh: { wall_thickness: null } }));
@@ -84,6 +84,8 @@ describe('R-OSSE morph where ATH builds none', () => {
     expect(rosseMorphNote(load({ morph: { target_shape: 1 }, k: { value: 2, raw: '4 * abs(cos(p))', dialect: 'ath' } }))).toContain('depth changes');
     expect(rosseMorphNote(load({ morph: { target_shape: 1 }, a0: { value: 10, raw: '10 + 5*cos(p)^2', dialect: 'ath' } }))).toContain('depth changes');
     expect(rosseMorphNote(load({ morph: { target_shape: 1 }, q: { value: 3, raw: '3 + cos(p)^2', dialect: 'ath' } }))).toBeUndefined();
+    expect(rosseMorphNote(load({ text_import_version: 'ath-2026-09a-v4', morph: { target_shape: 1 }, R: { value: 150, raw: '150 - 2*cos(p)^2', dialect: 'ath' } }))).toBeUndefined();
+    expect(rosseMorphNote(load({ text_import_version: 'ath-2026-09a-v4', morph: { target_shape: 3 } }))).toContain('Superellipse');
     expect(rosseMorphNote(load({ morph: { target_shape: 3 } }))).toContain('Superellipse');
     expect(rosseMorphNote(load({ morph: { target_shape: 2 }, R: { value: 150, raw: '150 - 20*cos(p)^2', dialect: 'ath' } }))).toBeUndefined();
     expect(rosseMorphNote(hydrateDesignDocument({ formula: 'R-OSSE', morph: { target_shape: 3 } }))).toBeUndefined();
