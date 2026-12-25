@@ -58,7 +58,7 @@ def test_a_file_wg_follows_completely_gets_no_notes() -> None:
     (H + polar("A", " MapAngleRange = 0,90,19\n Distance = 2\n Inclination = 35\n")
      + polar("B", " MapAngleRange = 0,90,19\n Distance = 2\n Inclination = 60\n"),
      {"ABEC.Polars:A.Inclination": "60 degrees from ABEC.Polars:B"}),
-    (polar("H", " MapAngleRange = 0,90\n Distance = 2\n"), {"ABEC.Polars:H.MapAngleRange": "three numbers"}),
+    (polar("H", " MapAngleRange = 0,90\n Distance = 2\n"), {"ABEC.Polars:H.MapAngleRange": "a larger end"}),
     ("Slot.Length = -7\n", {"Slot.Length": "WG leaves it out"}),
     ("Throat.Ext.Length = 5+5\n", {"Throat.Ext.Length": "whole formula"}),
     ("GCurve.Type = 1\n", {"GCurve.Width": "ATH stops with an error"}),
@@ -72,6 +72,13 @@ def test_a_file_wg_follows_completely_gets_no_notes() -> None:
     (BOX % " EdgeRadius = 300\n", {"Mesh.Enclosure.EdgeRadius": "limits it"}),
     (BOX % " EdgeRadius = 5\n", {}),
     ("Morph = {\n TargetShape = 1\n}\n", {"Morph": "Morph.<name>"}),
+    ("Morph = {\n TargetShape = 3\n}\n", {"Morph": "is not used"}),
+    # Unused, so it says nothing about the horn's symmetry either.
+    ("GCurve = {\n Type = 1\n Width = 200\n AspectRatio = 0.5+0.1*sin(p)\n Rot = 20\n}\n", {"GCurve": "is not used"}),
+    ("GCURVE = {\n Type = 1\n Width = 200\n}\n", {"GCURVE": "GCurve.<name>"}),
+    ("ABEC.SimType = 2\nMesh.Enclosure = {\n Spacing = 25,25,25,25\n}\n", {"Mesh.Enclosure.Depth": "gives no Mesh.Enclosure.Depth"}),
+    ("ABEC.SimType = 2\nMesh.Enclosure = {\n}\n", {"Mesh.Enclosure.Depth": "gives no Mesh.Enclosure.Depth"}),
+    ("ABEC.SimType = 2\n" + BOX.replace("200", "0") % "", {"Mesh.Enclosure.Depth": "its Depth is 0"}),
 ])
 def test_each_setting_is_named_with_what_wg_does(text: str, expected: dict[str, str]) -> None:
     found = notes(OSSE + SWEEP + text)
@@ -144,10 +151,13 @@ def test_added_corner_profiles_are_named(segments: int, corner: int | None, diff
 
 @pytest.mark.parametrize(("angle", "extra", "differs"), [
     ("45+5*sin(p)", "", True), ("45+5*sin(p)^2", "", False), ("45+5*sin(p)", "Mesh.Quadrants = 1234\n", False),
+    ("45+5*sin(p)^2", "Mesh.AngularSegments = 48\n", False),
     ("45", "GCurve.Type = 1\nGCurve.Width = 200\nGCurve.AspectRatio = 0.5\nGCurve.Rot = 20\n", True),
 ])
 def test_a_lopsided_horn_without_quadrants_is_named(angle: str, extra: str, differs: bool) -> None:
-    assert ("Mesh.Quadrants" in notes(OSSE.replace("a = 45", f"a = {angle}") + SWEEP + extra)) is differs
+    for r0 in ("12.7", "18.005"):  # the second puts points on a rounding edge
+        text = OSSE.replace("a = 45", f"a = {angle}").replace("r0 = 12.7", f"r0 = {r0}")
+        assert ("Mesh.Quadrants" in notes(text + SWEEP + extra)) is differs
 
 
 def test_new_imports_get_aths_sharp_enclosure_edge_and_saved_ones_keep_theirs() -> None:

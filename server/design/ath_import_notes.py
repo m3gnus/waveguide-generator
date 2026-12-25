@@ -20,6 +20,8 @@ _PLAIN_NUMBER = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
 _FREQUENCY_KEYS = {"f1", "F1", "f2", "F2", "NumFrequencies", "SimType"}
 _FILE_NOTE = "ATH's own file, report and mesh program settings are not used: WG has its own exports and mesh."
 _LE_NOTE = "ATH's driver model (LE) is not used: WG solves with a plain driven source. Choose a driver in WG instead."
+#: Settings ATH reads only as ``Morph.<name>``/``GCurve.<name>``, never from a block.
+UNUSED_BLOCKS = ("Morph", "GCurve", "GCURVE")
 #: The end of a sweep the file leaves open: the editor's panel fills in 16 kHz, a request without it 20 kHz.
 _OPEN_END = "16,000 Hz (20,000 Hz from the command line)"
 #: Solver items WG has no use for. Anything else under ``ABEC.`` gets the general note.
@@ -125,7 +127,7 @@ def _polar_notes(blocks: Mapping[str, Any]) -> list[Note]:
     first = _items(blocks[names[0]])
     if "MapAngleRange" in first and _parse_range(first["MapAngleRange"]) is None:
         notes.append((f"{names[0]}.MapAngleRange", first["MapAngleRange"],
-                      f"{names[0]}.MapAngleRange needs three numbers with commas between them. "
+                      f"{names[0]}.MapAngleRange needs a start, a larger end and a number of points, with commas between them. "
                       "WG uses 0 to 180 degrees at 37 points."))
     tilts: list[tuple[str, str, float]] = []
     for name in names:
@@ -183,10 +185,11 @@ def geometry_notes(
     def value(key: str) -> float | None:
         return number(stated[key]) if key in stated else None
 
-    for name in ("Morph", "GCurve"):
+    for name in UNUSED_BLOCKS:
         if any(not key.startswith("_") for key in blocks.get(name, {})):
-            notes.append((name, "", f"The {name} = {{...}} block is not used, as in ATH. "
-                                    f"Write its settings as {name}.<name> = <value> to use them."))
+            used = "Morph" if name == "Morph" else "GCurve"
+            notes.append((name, "", f"The {name} = {{...}} block is not used. "
+                                    f"Write its settings as {used}.<name> = <value> to use them."))
 
     morphed = value("Morph.TargetShape") in (1, 2)
     guided = "GCurve.Type" in stated and value("GCurve.Type") != 0
@@ -229,7 +232,15 @@ def geometry_notes(
                       "ATH follows the formula in R-OSSE.tmax around the horn; WG uses its value at p = 0."))
 
     boxed = bool(mesher_config.get("enclosure"))
-    if (not boxed and mesher_config.get("simType") != 1
+    if not boxed and ("Mesh.Enclosure" in blocks or any(
+            key.startswith("Mesh.Enclosure.") and not key.startswith("Mesh.Enclosure._") for key in stated)):
+        # WG's own files switch the box off this way; ATH's default depth is the horn's length + 100 mm.
+        if "Mesh.Enclosure.Depth" in stated:
+            add("Mesh.Enclosure.Depth", "The enclosure is not built, because its Depth is 0. The horn is imported without a box.")
+        else:
+            add("Mesh.Enclosure.Depth", "The enclosure is not built, because the file gives no Mesh.Enclosure.Depth. "
+                                        "ATH would build one 100 mm deeper than the horn. Add a Depth to import the box.")
+    if (not boxed and mesher_config.get("simType") != 1 and value("Mesh.RearShape") in (None, 0)
             and (wall := value("Mesh.WallThickness")) is not None and wall <= 0):
         add("Mesh.WallThickness", f"Mesh.WallThickness = {stated['Mesh.WallThickness']}: WG builds an open horn with no "
                                   "outer wall. ATH would use a 0.1 mm wall.")
@@ -267,7 +278,7 @@ def _mesh_notes(
     add: Callable[[str, str], None], number: Callable[[str], float | None], uses_azimuth: Callable[[Any], bool],
 ) -> None:
     for key in ("Mesh.ZMapPoints", "Mesh.ZMap"):
-        if key in stated:
+        if key in stated and (key == "Mesh.ZMapPoints" or "Mesh.ZMapPoints" not in stated):
             add(key, f"WG places the mesh rows by {key}. ATH places them elsewhere or ignores the list. "
                      "The wall is the same but for its coarseness.")
     segments = number(stated.get("Mesh.AngularSegments", ""))
@@ -288,21 +299,16 @@ def _mesh_notes(
 def _is_lopsided(mesher_config: Mapping[str, Any]) -> bool:
     """Whether the whole horn differs from its first quarter, mirrored."""
 
-    import numpy as np
     from hornlab_mesher.config_builder import build_geometry_params
     from hornlab_mesher.profile_sampling import build_point_grid_arrays
+    from hornlab_mesher.symmetry import evaluate_point_grid_symmetry
 
     try:
         params = build_geometry_params(mesher_config)[0]
-        grid = np.asarray(build_point_grid_arrays({**params, "wallThickness": 0, "quadrants": "1234"})["inner_grid"])
+        # The shape decides, not the mesh: a fixed sampling keeps a fine file quick.
+        grid = build_point_grid_arrays({**params, "wallThickness": 0, "quadrants": "1234",
+                                        "angularSegments": 48, "lengthSegments": 12, "zMapPoints": None})["inner_grid"]
+        return not all(plane.accepted for plane in evaluate_point_grid_symmetry({"inner": grid}).values())
     except Exception:  # noqa: BLE001 - a horn that cannot be sampled is refused where it is built
         logger.info("the horn's symmetry could not be checked for the import report", exc_info=True)
         return False
-    whole = grid.reshape(-1, 3)
-    for mirror in ((-1, 1, 1), (1, -1, 1)):
-        image = (grid * mirror).reshape(-1, 3)
-        # Profile angles are symmetrical, so a symmetrical horn maps onto its own points.
-        order, mirrored = (np.lexsort(np.round(points, 3).T) for points in (whole, image))
-        if np.abs(whole[order] - image[mirrored]).max() > 0.01:
-            return True
-    return False

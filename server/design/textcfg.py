@@ -1666,6 +1666,7 @@ def _name_unused_settings(
 def _mesher_validation_text(
     flat: Mapping[str, str], blocks: Mapping[str, _RawBlock], comments: list[str],
     payload: Mapping[str, Any], ignored: list[IgnoredSetting], *, preserve_passthrough: bool = False,
+    fresh: bool = False,
 ) -> str:
     """Keep ATH profile precedence while parking WG's nongeometry extensions.
 
@@ -1673,6 +1674,8 @@ def _mesher_validation_text(
     and solve metadata that the mesher's stricter text reader does not read.
     Normalize only those already checked cases before its geometry validation.
     """
+    from .ath_import_notes import UNUSED_BLOCKS
+
     ignored_names = {item.key for item in ignored}
     # A fresh file reaches this point only after `_refuse_unsupported_ath_items`
     # refused azimuth-dependent no-op values; a saved one keeps its reading.
@@ -1723,6 +1726,8 @@ def _mesher_validation_text(
     for name, block in blocks.items():
         if preserve_passthrough and name in payload.get("extra_blocks", {}):
             continue
+        if fresh and name in UNUSED_BLOCKS:
+            continue  # WG builds without them and says so; the mesher's reader would use them
         if name == "CadLink" or name.startswith("WG.") or (inactive_enclosure and name == "Mesh.Enclosure"):
             continue
         if rollback_off and (name == "Rollback" or name.startswith("Rollback.")):
@@ -2044,7 +2049,7 @@ def _parse(text: str, *, migrate: bool = True, import_payload: PayloadImporter =
         try:
             validation_text = _mesher_validation_text(
                 flat, blocks, comments, payload, ignored_profile,
-                preserve_passthrough=uses_ath_v3_import(version),
+                preserve_passthrough=uses_ath_v3_import(version), fresh=version is None,
             )
             # Only a text WG saved (it carries WG's geometry stamp) is a
             # re-read; any unstamped text keeps every notice.
