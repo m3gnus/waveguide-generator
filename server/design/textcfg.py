@@ -1650,7 +1650,7 @@ def _name_unused_settings(
     changed: list[tuple[str, str, str]] = []
     if geometry is not None:
         flat, blocks, mesher_config = geometry
-        changed = geometry_notes(flat, {name: block.items for name, block in blocks.items()}, payload["formula"],
+        changed = geometry_notes(flat, {name: block.items for name, block in blocks.items()}, payload,
                                  mesher_config, number=_ath_number, uses_azimuth=_references_azimuth)
     named = {item.key for item in ignored}
     for key, value, note in (
@@ -1726,7 +1726,7 @@ def _mesher_validation_text(
     for name, block in blocks.items():
         if preserve_passthrough and name in payload.get("extra_blocks", {}):
             continue
-        if fresh and name in UNUSED_BLOCKS:
+        if fresh and name in UNUSED_BLOCKS and name in payload.get("extra_blocks", {}):
             continue  # WG builds without them and says so; the mesher's reader would use them
         if name == "CadLink" or name.startswith("WG.") or (inactive_enclosure and name == "Mesh.Enclosure"):
             continue

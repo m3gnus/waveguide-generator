@@ -168,11 +168,12 @@ def _polar_notes(blocks: Mapping[str, Any]) -> list[Note]:
 
 
 def geometry_notes(
-    flat: Mapping[str, str], blocks: Mapping[str, Mapping[str, str]], formula: str, mesher_config: Mapping[str, Any],
-    *, number: Callable[[str], float | None], uses_azimuth: Callable[[Any], bool],
+    flat: Mapping[str, str], blocks: Mapping[str, Mapping[str, str]], payload: Mapping[str, Any],
+    mesher_config: Mapping[str, Any], *, number: Callable[[str], float | None], uses_azimuth: Callable[[Any], bool],
 ) -> list[Note]:
     """Settings that give another horn, source or mesh than ATH's."""
 
+    formula = payload["formula"]
     stated = dict(flat)
     for block, prefix in (("MORPH", "Morph"), ("Mesh", "Mesh"), ("Mesh.Enclosure", "Mesh.Enclosure")):
         for key, value in blocks.get(block, {}).items():
@@ -187,9 +188,13 @@ def geometry_notes(
 
     for name in UNUSED_BLOCKS:
         if any(not key.startswith("_") for key in blocks.get(name, {})):
-            used = "Morph" if name == "Morph" else "GCurve"
-            notes.append((name, "", f"The {name} = {{...}} block is not used. "
-                                    f"Write its settings as {used}.<name> = <value> to use them."))
+            key = "Morph" if name == "Morph" else "GCurve"
+            if name in payload.get("extra_blocks", {}):
+                note = (f"The {name} = {{...}} block is not used. "
+                        f"Write its settings as {key}.<name> = <value> to use them.")
+            else:  # throat stretch reads the guiding curve from it
+                note = f"WG uses the {name} = {{...}} block. ATH reads only settings written as {key}.<name> = <value>."
+            notes.append((name, "", note))
 
     morphed = value("Morph.TargetShape") in (1, 2)
     guided = "GCurve.Type" in stated and value("GCurve.Type") != 0
@@ -231,16 +236,13 @@ def geometry_notes(
         notes.append(("R-OSSE.tmax", profile["tmax"],
                       "ATH follows the formula in R-OSSE.tmax around the horn; WG uses its value at p = 0."))
 
+    enclosure = payload.get("enclosure")
+    if enclosure is not None and not number(str(enclosure.get("depth") or "0")):
+        add("Mesh.Enclosure.Depth", "WG cannot build this horn yet: its enclosure has no Depth. Remove the enclosure from "
+                                    "the file, or give it a Mesh.Enclosure.Depth above 0.")
+        return notes
     boxed = bool(mesher_config.get("enclosure"))
-    if not boxed and ("Mesh.Enclosure" in blocks or any(
-            key.startswith("Mesh.Enclosure.") and not key.startswith("Mesh.Enclosure._") for key in stated)):
-        # WG's own files switch the box off this way; ATH's default depth is the horn's length + 100 mm.
-        if "Mesh.Enclosure.Depth" in stated:
-            add("Mesh.Enclosure.Depth", "The enclosure is not built, because its Depth is 0. The horn is imported without a box.")
-        else:
-            add("Mesh.Enclosure.Depth", "The enclosure is not built, because the file gives no Mesh.Enclosure.Depth. "
-                                        "ATH would build one 100 mm deeper than the horn. Add a Depth to import the box.")
-    if (not boxed and mesher_config.get("simType") != 1 and value("Mesh.RearShape") in (None, 0)
+    if (not boxed and mesher_config.get("simType") != 1 and value("Mesh.RearShape") in (None, 1)
             and (wall := value("Mesh.WallThickness")) is not None and wall <= 0):
         add("Mesh.WallThickness", f"Mesh.WallThickness = {stated['Mesh.WallThickness']}: WG builds an open horn with no "
                                   "outer wall. ATH would use a 0.1 mm wall.")

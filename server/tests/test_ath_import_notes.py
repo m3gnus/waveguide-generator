@@ -8,10 +8,13 @@ import io
 import pytest
 from pydantic import ValidationError
 
+from hornlab_mesher.config_builder import resolve_geometry
+
 from server.design.text_import import GEOMETRY_STAMP_LABEL
 from server.design.textcfg import TextConfigError, parse
 from server.design_io.api import open_design
 from server.jobs.models import SolveRequest
+from server.mesh.builder import _solver_mesher_config
 from server.preview.translate import design_to_mesher_config
 
 MESH = "Mesh.AngularSegments = 32\nMesh.LengthSegments = 20\n"
@@ -76,9 +79,6 @@ def test_a_file_wg_follows_completely_gets_no_notes() -> None:
     # Unused, so it says nothing about the horn's symmetry either.
     ("GCurve = {\n Type = 1\n Width = 200\n AspectRatio = 0.5+0.1*sin(p)\n Rot = 20\n}\n", {"GCurve": "is not used"}),
     ("GCURVE = {\n Type = 1\n Width = 200\n}\n", {"GCURVE": "GCurve.<name>"}),
-    ("ABEC.SimType = 2\nMesh.Enclosure = {\n Spacing = 25,25,25,25\n}\n", {"Mesh.Enclosure.Depth": "gives no Mesh.Enclosure.Depth"}),
-    ("ABEC.SimType = 2\nMesh.Enclosure = {\n}\n", {"Mesh.Enclosure.Depth": "gives no Mesh.Enclosure.Depth"}),
-    ("ABEC.SimType = 2\n" + BOX.replace("200", "0") % "", {"Mesh.Enclosure.Depth": "its Depth is 0"}),
 ])
 def test_each_setting_is_named_with_what_wg_does(text: str, expected: dict[str, str]) -> None:
     found = notes(OSSE + SWEEP + text)
@@ -115,6 +115,42 @@ def test_a_sweep_wg_refuses_is_named_and_is_refused(sweep: str, key: str, words:
     design = asyncio.run(open_design(text))["design"]
     with pytest.raises(ValidationError):
         SolveRequest.model_validate({"design": design, "options": {}})
+
+
+def built(text: str) -> tuple[float, float]:
+    mouth = resolve_geometry(_solver_mesher_config(parse(text).design)).geometry.inner_points[:, -1, :2]
+    return tuple(abs(mouth).max(axis=0))
+
+
+@pytest.mark.parametrize("enclosure", [
+    BOX.replace(" Depth = 200\n", "") % "", BOX.replace("200", "0") % "", "Mesh.Enclosure = {\n}\n",
+    "Mesh.Enclosure = {\n _Depth = 200\n}\n", "Mesh.Enclosure.Spacing = 25,25,25,25\n",
+    "Mesh.Enclosure = {\n Dim = 200,200,200,200\n}\n", "Mesh.Enclosure = {\n Depth =\n}\n",
+])
+@pytest.mark.parametrize("simtype", ["", "ABEC.SimType = 2\n"])
+def test_an_enclosure_without_a_depth_is_named_and_is_refused(simtype: str, enclosure: str) -> None:
+    text = OSSE + SWEEP + simtype + enclosure
+    assert notes(text).keys() == {"Mesh.Enclosure.Depth"}
+    with pytest.raises(Exception, match="depth"):
+        built(text)
+    built(OSSE + SWEEP + BOX % "")
+
+
+GUIDE = "%s = {\n Type = 1\n Width = 200\n AspectRatio = 0.5\n}\n"
+
+
+@pytest.mark.parametrize("name", ["GCurve", "GCURVE"])
+def test_a_guiding_curve_block_note_says_whether_wg_uses_it(name: str) -> None:
+    stretched = OSSE.replace(" q = 0.995\n", " q = 0.995\n s1 = 0.5\n s2 = 0.05\n") + SWEEP
+    for text, used in ((OSSE + SWEEP, False), (stretched, True)):
+        assert (built(text + GUIDE % name) != built(text)) is used
+        assert notes(text + GUIDE % name)[name].startswith("WG uses" if used else f"The {name}")
+
+
+@pytest.mark.parametrize(("rear", "named"), [("", True), ("Mesh.RearShape = 1\n", True), ("Mesh.RearShape = 3\n", False)])
+def test_a_zero_wall_is_named_where_wg_builds_an_open_horn(rear: str, named: bool) -> None:
+    text = OSSE + SWEEP + "ABEC.SimType = 2\nMesh.WallThickness = 0\n" + rear
+    assert ("Mesh.WallThickness" in notes(text)) is named
 
 
 def test_the_command_line_names_settings_that_share_a_note() -> None:
