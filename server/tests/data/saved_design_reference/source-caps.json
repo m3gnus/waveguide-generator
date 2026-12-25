@@ -1,0 +1,54 @@
+{
+  "osse-section-default": {
+    "angle_deg": 15.5,
+    "curv": 0
+  },
+  "osse-cad-lineage": {
+    "angle_deg": 15.5,
+    "curv": 0
+  },
+  "rosse-run-98": {
+    "angle_deg": 5.25,
+    "curv": 0
+  },
+  "rosse-assembly-front": {
+    "angle_deg": 15.5,
+    "curv": 0
+  },
+  "icw-default": {
+    "angle_deg": 15.5,
+    "curv": 0
+  },
+  "icw-enclosure-baffle": {
+    "angle_deg": 15.5,
+    "curv": 0
+  },
+  "icw-advanced": {
+    "angle_deg": 15.5,
+    "curv": 0
+  },
+  "ath-v3-osse-core": {
+    "angle_deg": 1.2,
+    "curv": 0
+  },
+  "ath-v3-osse-scale": {
+    "angle_deg": 10.0,
+    "curv": 0
+  },
+  "ath-v3-osse-tritonia": {
+    "angle_deg": 10.0,
+    "curv": 0
+  },
+  "ath-v3-rosse": {
+    "angle_deg": 10.0,
+    "curv": 0
+  },
+  "ath-v3-rosse-rotated": {
+    "angle_deg": 32.605836219897625,
+    "curv": 0
+  },
+  "ath-v3-rosse-extension": {
+    "angle_deg": 4.999999999999993,
+    "curv": 0
+  }
+}

@@ -103,6 +103,18 @@ def test_a_saved_design_keeps_its_configuration_and_wall(case: dict[str, Any]) -
             )
 
 
+@pytest.mark.parametrize("case", CASES, ids=lambda case: case["name"])
+def test_a_saved_design_keeps_its_automatic_source_cap(case: dict[str, Any]) -> None:
+    """Frozen from WG 7be8757ba with mesher 8e9cccf6, before new ATH imports took ATH's cap."""
+
+    name = case["name"]
+    expected = json.loads((DATA / "source-caps.json").read_text(encoding="utf-8"))[name]
+    for design in (saved_design(case), parse(serialize(saved_design(case))).design):
+        geometry = resolve_geometry(design_to_mesher_config(design)).geometry
+        assert geometry.source_auto_angle_deg == pytest.approx(expected["angle_deg"], rel=0, abs=1e-9)
+        assert geometry.source_curv == expected["curv"]
+
+
 def test_every_family_has_saved_designs() -> None:
     kinds = [(case["interpretation"], saved_design(case).formula) for case in CASES]
     for kind in ((None, "OSSE"), (None, "R-OSSE"), (None, "ICW"),
