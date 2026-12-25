@@ -17,6 +17,7 @@ from server.design.throat_stretch import mesher_supports_stretch
 from server.design_io.api import open_design
 from server.preview.translate import design_to_mesher_config
 from server.preview.errors import user_error_message
+from server.tests._ath_contract import stated_notes
 import re
 
 
@@ -82,7 +83,7 @@ def test_rosse_alias_selects_same_family_and_reaches_capability_gate(family, top
     parsed = parse(prefix + text)
     assert parsed.design.formula == "R-OSSE"
     assert family not in parsed.extra_blocks
-    assert parsed.ignored_settings == []
+    assert stated_notes(parsed) == []
     for key in ("s1", "s2"):
         assert getattr(parsed.design.root, key) == ({"s1": .5, "s2": .2}[key] if key in coefficients else None)
     got = _translate_or_pin_refusal(parsed.design)
@@ -148,7 +149,7 @@ def test_block_scale_matches_mesher_and_is_reported(family, placement, scale):
     parsed = parse(text)
     effective_scale = scale if top else 1
     assert (parsed.design.root.scale.constant_value() if parsed.design.root.scale else 1) == effective_scale
-    ignored = {item.key: item.value for item in parsed.ignored_settings}
+    ignored = {item.key: item.value for item in stated_notes(parsed)}
     assert ignored == ({f"{family}.Scale": block.split(" = ")[1]} if block else {})
     if block:
         assert "top level" in parsed.ignored_settings[0].note
@@ -190,7 +191,7 @@ def test_ignored_r_osse_block_keys_are_accepted_and_reported(family, extra, capl
     text = _profile(family, extra)
     parsed = parse(text)
     key, value = extra.split(" = ")
-    assert [(item.key, item.value) for item in parsed.ignored_settings] == [(f"{family}.{key}", value)]
+    assert [(item.key, item.value) for item in stated_notes(parsed)] == [(f"{family}.{key}", value)]
     assert serialize(parsed) == text
     assert parsed.design == parse(_profile(family)).design
     got = _translate_or_pin_refusal(parsed.design)
@@ -226,7 +227,7 @@ def test_r_osse_top_level_composition_refuses_even_with_ignored_block_copy(famil
 def test_ignored_block_rot_and_length_with_zero_top_rot(family, extra, caplog):
     text = _profile(family, extra) + "\nRot = 0"
     parsed = parse(text)
-    assert {item.key for item in parsed.ignored_settings} == {f"{family}.Rot", f"{family}.Length"}
+    assert {item.key for item in stated_notes(parsed)} == {f"{family}.Rot", f"{family}.Length"}
     got = _translate_or_pin_refusal(parsed.design)
     if got is not None:
         caplog.clear()
@@ -251,7 +252,7 @@ def test_ignored_block_rot_and_length_with_zero_top_rot(family, extra, caplog):
 def test_r_osse_consumed_block_keys_match_real_importer(extra, target):
     text = _profile("ROSSE", extra)
     parsed = parse(text)
-    assert parsed.ignored_settings == []
+    assert stated_notes(parsed) == []
     expected = parse_text_config(text)
     got = design_to_mesher_config(parsed.design)
     assert float(got["profile"][target]) == float(expected["profile"][target])

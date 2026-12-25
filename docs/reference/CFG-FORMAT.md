@@ -226,6 +226,15 @@ is, and a value that cannot be read as written is dropped rather than guessed
 at. `SweepPoints = list` is honoured only alongside a `Frequencies` list that
 parses, so a hand-edited file cannot leave WG in a mode that refuses to solve.
 
+### ATH settings a new import drops or reads differently
+
+A new ATH import names, under `ignoredSettings`, every setting that WG does not
+use (ATH's own exports, report, driver model and solver options) and every one
+that gives another horn, source, mesh, sweep or polar map than in ATH. The rules
+and the ATH behaviour behind them are in `server/design/ath_import_notes.py`. The
+notes change nothing in the design, and saved WG files get none. The interface
+lists them behind a count when there are more than two explanations.
+
 ### Keys WG accepts and discards
 
 Two settings are deliberately not portable, because they describe the machine

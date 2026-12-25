@@ -21,7 +21,7 @@ from server.design.textcfg import (
 )
 from server.design_io.api import open_design
 from server.preview.translate import design_to_mesher_config
-from server.tests._ath_contract import saved_v1
+from server.tests._ath_contract import saved_v1, stated_notes
 
 FIXTURES = Path(__file__).parent / "fixtures" / "ath_integrity"
 PROFILE_MERGE_SUPPORTED = callable(getattr(mesher_parser, "ath_profile_members", None))
@@ -165,7 +165,7 @@ def test_r_osse_arcterm_and_trunc_are_refused(name: str, key: str) -> None:
 def test_r_osse_rot_stays_ignored_with_an_accurate_note() -> None:
     parsed = parse(fixture("r_rot"))
     assert parsed.design == parse(fixture("r_base")).design
-    (item,) = parsed.ignored_settings
+    (item,) = [item for item in stated_notes(parsed) if item.key.startswith("R-OSSE")]
     assert item.key == "R-OSSE.Rot"
     assert "has no effect" in item.note
     assert "does not change the imported geometry" not in item.note
@@ -690,7 +690,7 @@ def test_every_gap_study_key_has_transport_or_a_named_refusal(family: str, base:
     if key == "Throat.Profile" and family == "OSSE":
         opened = parse(base + GAP_STUDY_KEYS[key])
         assert opened.design == parse(base).design
-        assert [item.key for item in opened.ignored_settings] == [key]
+        assert [item.key for item in stated_notes(opened)] == [key]
         assert "OSSE block" in opened.ignored_settings[0].note
         return
     if key == "Mesh.Enclosure.Dim":
@@ -767,13 +767,13 @@ def test_rollback_members_are_refused_unless_explicitly_disabled(switch: str) ->
 @pytest.mark.parametrize("key", ["Mesh.SubdomainSlices", "Mesh.InterfaceOffset"])
 def test_abec_interface_keys_import_and_are_named_in_the_report(key: str) -> None:
     parsed = parse(BASE + f"{key} = 5\n")
-    assert [item.key for item in parsed.ignored_settings] == [key]
+    assert [item.key for item in stated_notes(parsed)] == [key]
     assert "ABEC subdomain interfaces" in parsed.ignored_settings[0].note
 
 
 def test_unknown_morph_and_gcurve_keys_are_ignored_as_ath_ignores_them() -> None:
     parsed = parse(BASE + "Morph.Widht = 3\nGCurve.Widht = 3\n")
-    assert {item.key for item in parsed.ignored_settings} == {"Morph.Widht", "GCurve.Widht"}
+    assert {item.key for item in stated_notes(parsed)} == {"Morph.Widht", "GCurve.Widht"}
 
 
 def test_refusals_do_not_depend_on_throat_stretch() -> None:

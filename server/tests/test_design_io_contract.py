@@ -127,7 +127,7 @@ def test_both_endpoints_report_the_wg_solve_keys_the_solve_ignores() -> None:
 def test_a_design_without_machine_keys_reports_an_empty_list() -> None:
     """Present and empty, not absent: a client can read the key unconditionally."""
 
-    opened = asyncio.run(open_design("OSSE = {\nL = 120\na = 45\n}\n"))
+    opened = asyncio.run(open_design("; Parameter config\nOSSE = {\nL = 120\na = 45\n}\n"))
     assert opened["ignoredSettings"] == []
 
 

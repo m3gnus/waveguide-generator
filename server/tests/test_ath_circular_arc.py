@@ -7,6 +7,7 @@ from server.design.textcfg import TextConfigError, parse, serialize
 from server.exports.core import build_profiles
 from server.mesh.builder import _solver_mesher_config
 from server.preview.translate import design_to_mesher_config
+from server.tests._ath_contract import stated_notes
 
 
 BLOCK = """OSSE = {
@@ -35,9 +36,10 @@ def test_noop_arc_import_reports_keys_and_roundtrips_through_preview_solve_expor
     design = opened.design
     assert design == baseline
     prefix = "OSSE." if inside else ""
-    assert {item.key for item in opened.ignored_settings} == {
+    notes = [item for item in stated_notes(opened) if not item.key.startswith("Mesh.")]
+    assert {item.key for item in notes} == {
         prefix + key for key in ("Throat.Profile", "CircArc.Radius", "CircArc.TermAngle")}
-    assert all("OSSE block" in item.note for item in opened.ignored_settings)
+    assert all("OSSE block" in item.note for item in notes)
     # Exercise both lossless text and a rewrite after a nongeometry edit.
     payload = design.model_dump(mode="json")
     payload.setdefault("simulation", {})["f1"] = 200

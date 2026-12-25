@@ -10,6 +10,7 @@ from server.design.solve_block import solve_options_from_blocks
 from server.design.text_import import GEOMETRY_STAMP_LABEL, TEXT_IMPORT_VERSION
 from server.design.textcfg import parse, serialize
 from server.preview.translate import design_to_mesher_config
+from server.tests._ath_contract import stated_notes
 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "ath_import_defaults"
@@ -142,7 +143,7 @@ def test_solve_origin_accepts_design_root_and_keeps_base_without_polars() -> Non
 
 
 def test_unstated_polars_report_measurement_limits() -> None:
-    notes = parse(_text("osse_freestanding_polars_unstated")).ignored_settings
+    notes = stated_notes(parse(_text("osse_freestanding_polars_unstated")))
     assert [note.key for note in notes] == [
         "ABEC.Polars:SPL_H.Distance",
         "ABEC.Polars:SPL_H.NormAngle",
@@ -155,7 +156,7 @@ def test_unstated_polars_report_measurement_limits() -> None:
 
 
 def test_stated_distance_and_angle_need_no_notes() -> None:
-    assert parse(_text("osse_freestanding_polars_stated")).ignored_settings == []
+    assert stated_notes(parse(_text("osse_freestanding_polars_stated"))) == []
 
 
 @pytest.mark.parametrize(
@@ -167,7 +168,7 @@ def test_offset_report_matches_available_origin(simtype: int, offset: str, repor
         "ABEC.SimType = 2", f"ABEC.SimType = {simtype}"
     )
     text = text.replace("Offset = 50", f"Offset = {offset}")
-    notes = parse(text).ignored_settings
+    notes = stated_notes(parse(text))
     assert len(notes) == int(reported)
     if reported:
         assert notes[0].key == "ABEC.Polars:SPL_H.Offset"
@@ -179,8 +180,8 @@ def test_offset_report_matches_available_origin(simtype: int, offset: str, repor
 def test_notes_use_first_polar_block_in_case_insensitive_order() -> None:
     text = _text("osse_freestanding_polars_unstated")
     text += "ABEC.Polars:a = {\n Distance = 3\n NormAngle = 0\n Offset = 25\n}\n"
-    notes = parse(text).ignored_settings
-    assert [(note.key, note.value) for note in notes] == [("ABEC.Polars:a.Offset", "25")]
+    notes = stated_notes(parse(text))
+    assert [(note.key, note.value) for note in notes if note.key != "ABEC.Polars:SPL_H"] == [("ABEC.Polars:a.Offset", "25")]
 
 
 def test_offset_notes_scan_every_polar_block() -> None:
@@ -188,8 +189,8 @@ def test_offset_notes_scan_every_polar_block() -> None:
     text += "ABEC.Polars:SPL_V = {\n Offset = 50\n}\n"
     text += "ABEC.Polars:SPL_W = {\n Offset = 25\n}\n"
     text += "ABEC.Polars:SPL_Z = {\n Offset = 0\n}\n"
-    notes = parse(text).ignored_settings
-    assert [(note.key, note.value) for note in notes] == [
+    notes = stated_notes(parse(text))
+    assert [(note.key, note.value) for note in notes if note.key.endswith(".Offset")] == [
         ("ABEC.Polars:SPL_V.Offset", "50"),
         ("ABEC.Polars:SPL_W.Offset", "25"),
     ]
@@ -207,7 +208,7 @@ def test_offset_notes_use_effective_solve_origin(simtype: int, origin: str, offs
     parsed = parse(text)
     effective_origin = origin if origin != "unknown" else ("mouth" if simtype == 1 else "throat")
     assert build_request(parsed).request.options.polar_config.observation_origin == effective_origin
-    notes = parsed.ignored_settings
+    notes = stated_notes(parsed)
     assert len(notes) == int(effective_origin != "throat" or offset != "0")
     if notes:
         assert notes[0].key == "ABEC.Polars:SPL_H.Offset"
@@ -217,7 +218,7 @@ def test_offset_notes_use_effective_solve_origin(simtype: int, origin: str, offs
 
 def test_notes_use_baffle_default_when_simtype_is_omitted() -> None:
     text = _text("osse_no_simtype") + "ABEC.Polars:SPL_H = {\n Offset = 0\n}\n"
-    notes = parse(text).ignored_settings
+    notes = stated_notes(parse(text))
     assert len(notes) == 3
     assert "mouth" in notes[-1].note
 
@@ -270,7 +271,7 @@ def test_v2_defaults_compose_without_changing_native_or_saved_v1(stamp, wall, or
             assert float(config['mesh'][key]) == value * wall / 5
         options = solve_options_from_blocks(design.root.extra_blocks, design=design)
         assert options.polar_config.observation_origin == origin
-    assert len(parsed.ignored_settings) == (2 if stamp is None else 0)
+    assert len(stated_notes(parsed)) == (2 if stamp is None else 0)
 
 
 def test_saved_v1_omitted_simtype_and_polar_origin_are_not_upgraded():

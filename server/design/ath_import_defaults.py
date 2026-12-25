@@ -11,6 +11,9 @@ def apply_ath_import_defaults(payload: dict[str, Any]) -> list[tuple[str, str, s
     # baffle. An empty Mesh.Enclosure block has no members and does not.
     if simulation.get("sim_type") is None and not payload.get("enclosure"):
         simulation["sim_type"] = "infinite-baffle"
+    if payload.get("enclosure") and payload["enclosure"].get("edge_radius") is None:
+        # ATH's box has sharp edges unless EdgeRadius is given; WG's default is 18 mm.
+        payload["enclosure"]["edge_radius"] = "0"
 
     blocks = payload.get("extra_blocks", {})
     polars = sorted(

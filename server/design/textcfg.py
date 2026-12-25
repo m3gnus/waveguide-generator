@@ -1639,6 +1639,30 @@ def _apply_ath_lf_sources(
     payload["assembly"] = {"woofers": woofers, "signal_groups": groups}
 
 
+def _name_unused_settings(
+    ignored: list[IgnoredSetting], dropped: list[tuple[str, str, str]], payload: Mapping[str, Any],
+    geometry: tuple[Mapping[str, str], Mapping[str, _RawBlock], Mapping[str, Any]] | None = None,
+) -> None:
+    """Add what a new import drops or reads differently from ATH, each setting once."""
+
+    from .ath_import_notes import dropped_item_notes, geometry_notes, solver_notes
+
+    changed: list[tuple[str, str, str]] = []
+    if geometry is not None:
+        flat, blocks, mesher_config = geometry
+        changed = geometry_notes(flat, {name: block.items for name, block in blocks.items()}, payload["formula"],
+                                 mesher_config, number=_ath_number, uses_azimuth=_references_azimuth)
+    named = {item.key for item in ignored}
+    for key, value, note in (
+        *changed,
+        *solver_notes(payload.get("simulation", {}), payload.get("extra_blocks", {}), _ath_number),
+        *dropped_item_notes(dropped, _ath_number),
+    ):
+        if key not in named:
+            named.add(key)
+            ignored.append(IgnoredSetting(key=key, value=value, note=note))
+
+
 def _mesher_validation_text(
     flat: Mapping[str, str], blocks: Mapping[str, _RawBlock], comments: list[str],
     payload: Mapping[str, Any], ignored: list[IgnoredSetting], *, preserve_passthrough: bool = False,
@@ -1916,9 +1940,10 @@ def _parse(text: str, *, migrate: bool = True, import_payload: PayloadImporter =
     if dialect == "ath" and version is None and "Throat.Ext.Ctrl" in flat:
         # The mesher owns ATH interpretation and certification. Only fresh,
         # previously refused inputs can enter the native controls construction.
-        from hornlab_mesher.config_parser import ConfigError, parse_text_config
+        from hornlab_mesher.config_parser import ConfigError, collect_ignored_ath_items, parse_text_config
         try:
-            controls_config = parse_text_config(text)
+            with collect_ignored_ath_items() as dropped:
+                controls_config = parse_text_config(text)
         except (ConfigError, ValueError) as exc:
             raise TextConfigError(ath_import_failure(exc, setting="Throat.Ext.Ctrl")) from exc
         flat = dict(flat)
@@ -1940,6 +1965,7 @@ def _parse(text: str, *, migrate: bool = True, import_payload: PayloadImporter =
     )
     if controls_config is not None:
         from .native import controls_import_payload
+        _name_unused_settings(ignored_profile, dropped, payload)
         payload.update(controls_import_payload(controls_config))
         try:
             design = DesignConfig.model_validate(payload)
@@ -1948,6 +1974,7 @@ def _parse(text: str, *, migrate: bool = True, import_payload: PayloadImporter =
         return ParsedDesign(
             design=design, dialect=dialect, comments=comments, cadlink=cadlink,
             source_text=None, _initial_fingerprint=_semantic_fingerprint(design),
+            ignored_profile=ignored_profile,
             migrations=[MigrationApplication(
                 "ath-exact-throat-controls",
                 "Imported the six throat coordinates as native exact controls. "
@@ -2013,7 +2040,7 @@ def _parse(text: str, *, migrate: bool = True, import_payload: PayloadImporter =
             or mesh_payload.get("ath_roundover") is not None or mesh_payload.get("ath_rear_shape") == 3):
         # The mesher owns the bounded combinations and their named diagnostics.
         # This is config validation only; no surfaces or mesh jobs are built.
-        from hornlab_mesher.config_parser import ConfigError, parse_text_config
+        from hornlab_mesher.config_parser import ConfigError, collect_ignored_ath_items, parse_text_config
         try:
             validation_text = _mesher_validation_text(
                 flat, blocks, comments, payload, ignored_profile,
@@ -2021,7 +2048,7 @@ def _parse(text: str, *, migrate: bool = True, import_payload: PayloadImporter =
             )
             # Only a text WG saved (it carries WG's geometry stamp) is a
             # re-read; any unstamped text keeps every notice.
-            with _saved_design_reread(version is not None):
+            with _saved_design_reread(version is not None), collect_ignored_ath_items() as dropped:
                 mesher_config = parse_text_config(validation_text)
             if uses_ath_v3_import(import_version):
                 from hornlab_mesher.text_import import ATH_AXIAL_RULE_KEY
@@ -2060,6 +2087,7 @@ def _parse(text: str, *, migrate: bool = True, import_payload: PayloadImporter =
                 fresh_axial_source = True
             _apply_ath_lf_sources(payload, _ath_enclosure_items(flat, blocks),
                                   flat.get("Mesh.Quadrants"), mesher_config, ignored_profile)
+            _name_unused_settings(ignored_profile, dropped, payload, (flat, blocks, mesher_config))
     try:
         design = DesignConfig.model_validate(payload)
     except ValidationError as exc:
