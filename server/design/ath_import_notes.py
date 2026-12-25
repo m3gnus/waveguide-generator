@@ -85,32 +85,35 @@ def _sweep_notes(simulation: Mapping[str, Any], number: Callable[[str], float | 
     stated = {key: simulation.get(key) for key in ("f1", "f2", "num_frequencies")}
     if all(value is None for value in stated.values()):
         return [("ABEC.f1", "",
-                 f"The file gives no frequency range. WG solves {default_sweep_start_hz():g} to {_OPEN_END} at 32 points; "
+                 f"The file gives no frequency range (ABEC.f1, f2). WG solves {default_sweep_start_hz():g} to {_OPEN_END} at 32 points; "
                  "ATH would use 800 to 12,000 Hz at 20.")]
     notes: list[Note] = []
     values = {key: None if value is None else number(str(value)) for key, value in stated.items()}
-    start = f"{default_sweep_start_hz():g} Hz"
-    if stated["f1"] is None:
-        notes.append(("ABEC.f1", "", f"ABEC.f1 is left out. WG starts at {start}; ATH would use 800 Hz."))
-    elif values["f1"] is None:
-        notes.append(("ABEC.f1", str(stated["f1"]), f"ABEC.f1 = {stated['f1']} cannot be read. WG starts at {start}."))
-    if stated["f2"] is None:
-        notes.append(("ABEC.f2", "", f"ABEC.f2 is left out. WG ends at {_OPEN_END}; ATH would use 12,000 Hz."))
-    elif values["f2"] is None:
-        notes.append(("ABEC.f2", str(stated["f2"]), f"ABEC.f2 = {stated['f2']} cannot be read. WG ends at 20,000 Hz."))
+    for key, left_out in (
+        ("f1", f"WG starts at {default_sweep_start_hz():g} Hz; ATH would use 800 Hz."),
+        ("f2", f"WG ends at {_OPEN_END}; ATH would use 12,000 Hz."),
+        ("num_frequencies", "WG solves 32 points; ATH would use 20."),
+    ):
+        name = "ABEC.NumFrequencies" if key == "num_frequencies" else f"ABEC.{key}"
+        if stated[key] is None:
+            notes.append((name, "", f"{name} is left out. {left_out}"))
+        elif values[key] is None:
+            notes.append((name, str(stated[key]), f"{name} = {stated[key]} cannot be read. "
+                                                  "Enter a number before you solve."))
     low, high = values["f1"], values["f2"]
-    if (low is not None and low <= 0) or (low is not None and high is not None and high <= low):
-        notes.append(("ABEC.f1", str(stated["f1"]), "WG cannot use this frequency range. "
-                                                    "Set the start and end of the sweep before you solve."))
+    if stated["f1"] is None:
+        low = default_sweep_start_hz()
+    if stated["f2"] is None:
+        high = 16_000.0
+    if low is not None and (low <= 0 or (high is not None and high <= low)):
+        key = "f1" if stated["f2"] is None or low <= 0 else "f2"
+        notes.append((f"ABEC.{key}", str(stated[key]),
+                      "WG cannot use this frequency range. Set the start and end of the sweep before you solve."))
     count = values["num_frequencies"]
-    if count is None:
-        what = "is left out" if stated["num_frequencies"] is None else f"= {stated['num_frequencies']} cannot be read"
-        ath = "; ATH would use 20" if stated["num_frequencies"] is None else ""
-        notes.append(("ABEC.NumFrequencies", str(stated["num_frequencies"] or ""),
-                      f"ABEC.NumFrequencies {what}. WG solves 32 points{ath}."))
-    elif (points := max(1, min(401, int(round(count))))) != count:
+    if count is not None and not (count.is_integer() and 1 <= count <= 401):
         notes.append(("ABEC.NumFrequencies", str(stated["num_frequencies"]),
-                      f"ABEC.NumFrequencies = {stated['num_frequencies']} becomes {points} points in WG."))
+                      f"ABEC.NumFrequencies = {stated['num_frequencies']} cannot be used: WG needs a whole number "
+                      "from 1 to 401. Change it before you solve."))
     return notes
 
 
@@ -226,7 +229,7 @@ def geometry_notes(
                       "ATH follows the formula in R-OSSE.tmax around the horn; WG uses its value at p = 0."))
 
     boxed = bool(mesher_config.get("enclosure"))
-    if (not boxed and mesher_config.get("mode") != "infinite-baffle"
+    if (not boxed and mesher_config.get("simType") != 1
             and (wall := value("Mesh.WallThickness")) is not None and wall <= 0):
         add("Mesh.WallThickness", f"Mesh.WallThickness = {stated['Mesh.WallThickness']}: WG builds an open horn with no "
                                   "outer wall. ATH would use a 0.1 mm wall.")

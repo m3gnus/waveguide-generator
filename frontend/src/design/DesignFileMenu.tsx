@@ -95,8 +95,20 @@ function nameList(names: readonly string[] | undefined): string {
   return ` (${shown}${more})`;
 }
 
-function noteText(items: readonly { note: string }[]): string {
-  return [...new Set(items.map(item => item.note.trim()).filter(Boolean))].join(' ');
+/**
+ * One line per explanation. Settings that share one are listed together, and
+ * named in front unless the sentence already names them.
+ */
+function ignoredLines(report: ImportReport): { count: number; lines: string[] } {
+  const groups = new Map<string, string[]>();
+  for (const { key, note } of report.ignoredSettings ?? []) {
+    const text = note.trim();
+    if (text) groups.set(text, [...groups.get(text) ?? [], key]);
+  }
+  return {
+    count: [...groups.values()].reduce((count, keys) => count + keys.length, 0),
+    lines: [...groups].map(([note, keys]) => keys.every(key => note.includes(key)) ? note : `${keys.join(', ')}: ${note}`),
+  };
 }
 
 /**
@@ -110,7 +122,7 @@ function noteText(items: readonly { note: string }[]): string {
 export function reportText(report: ImportReport): string {
   const { blockCount, keyCount, blocksPreserved, keysPreserved } = report.passthrough;
   const summary = `${report.dialect.toUpperCase()} · migrations: ${report.migrationsApplied.length || 'none'} · passthrough: ${blockCount} blocks${nameList(blocksPreserved)}, ${keyCount} keys preserved${nameList(keysPreserved)}`;
-  const notes = noteText([...report.migrationsApplied, ...report.ignoredSettings ?? []]);
+  const notes = [...report.migrationsApplied.map(({ note }) => note.trim()), ...ignoredLines(report).lines].filter(Boolean).join(' ');
   return notes ? `${summary} · ${notes}` : summary;
 }
 
@@ -119,26 +131,18 @@ export function reportText(report: ImportReport): string {
  * Keep the technical parse inventory behind Developer details.
  */
 export function openedMessage(filename: string, report: ImportReport, developer: boolean): string {
-  const listed = developer ? 0 : openedNotes(report).reduce((count, { keys }) => count + keys.length, 0);
+  const { count, lines } = ignoredLines(report);
   const details = developer ? reportText(report)
-    : listed ? `${listed} settings are not used, or differ from ATH.`
-      : noteText(report.ignoredSettings ?? []);
+    : lines.length > NOTES_IN_LINE ? `${count} settings are not used, or differ from ATH.` : lines.join(' ');
   return `Opened ${filename}${details ? ` · ${details}` : ''}`;
 }
 
 const NOTES_IN_LINE = 2;
 
-/**
- * The notes to list behind the status line, or none when they fit in it.
- * Settings that share one explanation are listed together.
- */
-export function openedNotes(report: ImportReport): { keys: string[]; note: string }[] {
-  const groups = new Map<string, string[]>();
-  for (const { key, note } of report.ignoredSettings ?? []) {
-    const text = note.trim();
-    if (text) groups.set(text, [...groups.get(text) ?? [], key]);
-  }
-  return groups.size > NOTES_IN_LINE ? [...groups].map(([note, keys]) => ({ keys, note })) : [];
+/** The notes to list behind the status line, or none when they fit in it. */
+export function openedNotes(report: ImportReport): string[] {
+  const { lines } = ignoredLines(report);
+  return lines.length > NOTES_IN_LINE ? lines : [];
 }
 
 /**
@@ -223,7 +227,7 @@ export function DesignFileMenu() {
   const [moveRunsOpen, setMoveRunsOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const nameDraft = useDesignNameDraft(designName, () => setRenaming(false));
-  const [message, setMessage] = useState<string | { text: string; notes: ReturnType<typeof openedNotes> } | null>(null);
+  const [message, setMessage] = useState<string | { text: string; notes: string[] } | null>(null);
   const loadNotice = useDesignStore((state) => state.loadNotice);
   const { outcome: sendOutcome, requestId: sentRequest } = useCadSendOutcome();
   /** What a send from this menu left out, said only with that send's outcome. */
@@ -707,7 +711,7 @@ export function DesignFileMenu() {
         {typeof message === 'string' ? message : message.text}
         {typeof message !== 'string' && message.notes.length > 0 && <details className="section-note" onClick={event => event.stopPropagation()}>
           <summary>Show them</summary>
-          {message.notes.map(({ keys, note }) => <p key={note}><b>{keys.join(', ')}</b>: {note}</p>)}
+          {message.notes.map(line => <p key={line}>{line}</p>)}
         </details>}
       </div>}
       {loadNotice && <div key={loadNotice} data-outcome="design-import">

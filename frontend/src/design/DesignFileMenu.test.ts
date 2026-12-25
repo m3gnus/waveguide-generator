@@ -87,13 +87,11 @@ describe('opened-file report line', () => {
     };
     // Two explanations still fit in the line, each once.
     expect(openedNotes(report)).toEqual([]);
-    expect(openedMessage('a.cfg', report, false)).toBe(`Opened a.cfg · ${files} ABEC.Abscissa = 2 is not used.`);
+    expect(openedMessage('a.cfg', report, false)).toBe(`Opened a.cfg · Output.STL, MeshCmd: ${files} ABEC.Abscissa = 2 is not used.`);
     report.ignoredSettings.push({ key: 'Slot.Length', value: '-7', note: 'WG leaves it out.' });
     expect(openedMessage('a.cfg', report, false)).toBe('Opened a.cfg · 4 settings are not used, or differ from ATH.');
     expect(openedNotes(report)).toEqual([
-      { keys: ['Output.STL', 'MeshCmd'], note: files },
-      { keys: ['ABEC.Abscissa'], note: 'ABEC.Abscissa = 2 is not used.' },
-      { keys: ['Slot.Length'], note: 'WG leaves it out.' },
+      `Output.STL, MeshCmd: ${files}`, 'ABEC.Abscissa = 2 is not used.', 'Slot.Length: WG leaves it out.',
     ]);
     expect(openedMessage('a.cfg', report, true)).toContain('WG leaves it out.');
   });

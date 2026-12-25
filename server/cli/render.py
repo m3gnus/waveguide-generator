@@ -47,10 +47,12 @@ def render_human(payload: dict[str, Any], stream: TextIO) -> None:
     )
 
     # One line per stated-but-unread setting, carrying the note rather than the
-    # key alone: the key on its own does not say what happened to it.
+    # key alone: the key on its own does not say what happened to it. Notes that
+    # several settings share do not name them, so the key goes in front.
     for ignored in payload.get("ignoredSettings") or []:
         if isinstance(ignored, dict) and ignored.get("note"):
-            _line(stream, "Ignored", str(ignored["note"]))
+            key, note = str(ignored.get("key") or ""), str(ignored["note"])
+            _line(stream, "Ignored", note if key in note else f"{key}: {note}")
 
     frequencies = payload.get("frequencies")
     if isinstance(frequencies, dict):

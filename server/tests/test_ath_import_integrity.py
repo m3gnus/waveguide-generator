@@ -165,7 +165,8 @@ def test_r_osse_arcterm_and_trunc_are_refused(name: str, key: str) -> None:
 def test_r_osse_rot_stays_ignored_with_an_accurate_note() -> None:
     parsed = parse(fixture("r_rot"))
     assert parsed.design == parse(fixture("r_base")).design
-    (item,) = [item for item in stated_notes(parsed) if item.key.startswith("R-OSSE")]
+    item, *others = stated_notes(parsed)
+    assert {other.key for other in others} == {"Mesh.ZMapPoints", "GridExport:s1"}
     assert item.key == "R-OSSE.Rot"
     assert "has no effect" in item.note
     assert "does not change the imported geometry" not in item.note
@@ -691,7 +692,7 @@ def test_every_gap_study_key_has_transport_or_a_named_refusal(family: str, base:
         opened = parse(base + GAP_STUDY_KEYS[key])
         assert opened.design == parse(base).design
         assert [item.key for item in stated_notes(opened)] == [key]
-        assert "OSSE block" in opened.ignored_settings[0].note
+        assert "OSSE block" in stated_notes(opened)[0].note
         return
     if key == "Mesh.Enclosure.Dim":
         # Dim is read through the design mesher's contract (test_ath_lfsource.py):
@@ -768,7 +769,7 @@ def test_rollback_members_are_refused_unless_explicitly_disabled(switch: str) ->
 def test_abec_interface_keys_import_and_are_named_in_the_report(key: str) -> None:
     parsed = parse(BASE + f"{key} = 5\n")
     assert [item.key for item in stated_notes(parsed)] == [key]
-    assert "ABEC subdomain interfaces" in parsed.ignored_settings[0].note
+    assert "ABEC subdomain interfaces" in stated_notes(parsed)[0].note
 
 
 def test_unknown_morph_and_gcurve_keys_are_ignored_as_ath_ignores_them() -> None:

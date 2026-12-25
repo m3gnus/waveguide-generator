@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
+import io
+
 import pytest
+from pydantic import ValidationError
 
 from server.design.text_import import GEOMETRY_STAMP_LABEL
 from server.design.textcfg import TextConfigError, parse
+from server.design_io.api import open_design
+from server.jobs.models import SolveRequest
 from server.preview.translate import design_to_mesher_config
 
 MESH = "Mesh.AngularSegments = 32\nMesh.LengthSegments = 20\n"
@@ -60,6 +66,7 @@ def test_a_file_wg_follows_completely_gets_no_notes() -> None:
     (SUPERFORMULA + "GCurve.SF = 1,1,4,4,4,4,9\n", {"GCurve.SF": "first six"}),
     (SUPERFORMULA + "GCurve.SF = 1,1,4,4,4,4\n", {}),
     ("ABEC.SimType = 2\nMesh.WallThickness = 0\n", {"Mesh.WallThickness": "0.1 mm wall"}),
+    ("ABEC.SimType = 1\nMesh.WallThickness = 0\n", {}),
     ("Mesh.VerticalOffset = 20\n", {"Mesh.VerticalOffset": "at 0"}),
     ("Mesh.ZMapPoints = 0.4,0.2,0.7,0.6\n", {"Mesh.ZMapPoints": "wall is the same"}),
     (BOX % " EdgeRadius = 300\n", {"Mesh.Enclosure.EdgeRadius": "limits it"}),
@@ -74,19 +81,45 @@ def test_each_setting_is_named_with_what_wg_does(text: str, expected: dict[str, 
 
 
 @pytest.mark.parametrize(("sweep", "expected"), [
-    ("", {"ABEC.f1": "WG solves 50 to 16,000 Hz (20,000 Hz from the command line) "
+    ("", {"ABEC.f1": "(ABEC.f1, f2). WG solves 50 to 16,000 Hz (20,000 Hz from the command line) "
                     "at 32 points; ATH would use 800 to 12,000 Hz at 20."}),
-    (SWEEP.replace("40", "17.5"), {"ABEC.NumFrequencies": "becomes 18 points"}),
-    (SWEEP.replace("ABEC.f1 = 100", "ABEC.f1 = low"), {"ABEC.f1": "cannot be read. WG starts at 50 Hz."}),
+    (SWEEP.replace("ABEC.f1 = 100\n", ""), {"ABEC.f1": "WG starts at 50 Hz; ATH would use 800 Hz."}),
+    (SWEEP.replace("ABEC.NumFrequencies = 40\n", ""), {"ABEC.NumFrequencies": "WG solves 32 points; ATH would use 20."}),
     (SWEEP.replace("ABEC.f2 = 20000\n", ""), {"ABEC.f2": "is left out. WG ends at 16,000 Hz (20,000 Hz "
                                                          "from the command line); ATH would use 12,000 Hz."}),
-    (SWEEP.replace("ABEC.f1 = 100", "ABEC.f1 = 30000"), {"ABEC.f1": "cannot use this frequency range"}),
 ])
 def test_the_frequency_range_wg_solves_instead_is_named(sweep: str, expected: dict[str, str]) -> None:
     found = notes(OSSE + sweep)
     assert found.keys() == expected.keys()
     for key, words in expected.items():
         assert words in found[key]
+
+
+@pytest.mark.parametrize(("sweep", "key", "words"), [
+    (SWEEP.replace("40", "17.5"), "ABEC.NumFrequencies", "whole number from 1 to 401"),
+    (SWEEP.replace("40", "1000"), "ABEC.NumFrequencies", "whole number from 1 to 401"),
+    (SWEEP.replace("ABEC.f1 = 100", "ABEC.f1 = low"), "ABEC.f1", "Enter a number before you solve"),
+    (SWEEP.replace("= 100", "= 30000"), "ABEC.f2", "cannot use this frequency range"),
+    ("ABEC.f2 = 20\nABEC.NumFrequencies = 40\n", "ABEC.f2", "cannot use this frequency range"),
+])
+def test_a_sweep_wg_refuses_is_named_and_is_refused(sweep: str, key: str, words: str) -> None:
+    text = OSSE + sweep
+    assert words in notes(text)[key]
+    design = asyncio.run(open_design(text))["design"]
+    with pytest.raises(ValidationError):
+        SolveRequest.model_validate({"design": design, "options": {}})
+
+
+def test_the_command_line_names_settings_that_share_a_note() -> None:
+    from server.cli.render import render_human
+
+    ignored = [{"key": key, "value": "1", "note": note} for key, note in
+               notes(OSSE + SWEEP + "Output.STL = 1\nOutput.MSH = 1\nSlot.Length = -7\n").items()]
+    out = io.StringIO()
+    render_human({"file": "a.cfg", "settingsSource": "file", "ignoredSettings": ignored,
+                  "engine": {"requested": "auto"}}, out)
+    assert "Output.STL: ATH's own" in out.getvalue() and "Output.MSH: ATH's own" in out.getvalue()
+    assert "Slot.Length: ATH applies" not in out.getvalue()
 
 
 def test_values_ath_reads_only_in_part_are_named() -> None:

@@ -152,7 +152,7 @@ def test_block_scale_matches_mesher_and_is_reported(family, placement, scale):
     ignored = {item.key: item.value for item in stated_notes(parsed)}
     assert ignored == ({f"{family}.Scale": block.split(" = ")[1]} if block else {})
     if block:
-        assert "top level" in parsed.ignored_settings[0].note
+        assert "top level" in stated_notes(parsed)[0].note
     got = _translate_or_pin_refusal(parsed.design)
     if got is not None:
         expected = _ath_oracle(
