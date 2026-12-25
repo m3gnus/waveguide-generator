@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "repository": "https://github.com/m3gnus/wglink.git",
-  "commit": "21adad6eccef2899bc0db3014ec2aabc1fb18739",
+  "commit": "3a672af96faaefff0525ed2cd8720db9252b5e86",
   "license": "AGPL-3.0-or-later",
   "addinVersion": "0.3.4",
-  "note": "Judges the throat disc at High accuracy (Design.areaProperties) instead of face.area, Fusion's low-accuracy reading, in Insert's tag check and Send's throat-source match, so a large horn's correct body is no longer refused for a throat face 1.5 % short. Keeps the mirrored ring fit points of 5125f05. Shared protocol bytes unchanged from 986f177. Add-in 0.3.4."
+  "note": "Names an unsaved Fusion document by Fusion's creation ID, so two unsaved documents no longer share unsent solve settings and request history. Keeps the unsent solve settings of every open Fusion session, sets a damaged settings file aside once, recognizes a rebuilt split throat only when its visible faces cover the hidden painted face, and frees an export name whose reservation failed. Keeps the High-accuracy throat check of 21adad6. Shared protocol bytes unchanged from 986f177. Add-in 0.3.4."
 }

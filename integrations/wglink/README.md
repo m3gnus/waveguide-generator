@@ -114,6 +114,11 @@ The pinned source judges the throat disc at High accuracy rather than by Fusion'
 `face.area`, so Insert no longer refuses a large horn's correct body for a throat face that reads
 a percent or two short.
 
+The pinned source names an unsaved Fusion document by Fusion's creation ID, so unsaved documents no
+longer share unsent solve settings and request history, and it keeps the unsent settings of every
+open Fusion session. It recognizes a rebuilt split throat only when the visible faces cover the
+hidden painted face.
+
 The current pin is the full commit in [`source.json`](source.json); its `note`
 says what that revision adds. The vendored shared protocol has its own source
 commit and SHA-256 in

@@ -300,3 +300,16 @@ Insert of that design was refused; at High accuracy it read 1063.30 and the Send
 keep `face.area`. The vendored shared protocol names the same commit; its bytes and SHA-256 are
 unchanged from `986f177`, as are the shared fixtures. The paired endpoint oracle keeps its WG
 capture, add-in capture identity and fixture digests.
+
+WGLink `3a672af96faaefff0525ed2cd8720db9252b5e86` (add-in 0.3.4) then became the package pin.
+An unsaved Fusion document is now named by `Document.creationId`: Fusion gives every unsaved
+document's root component the same token, so unsaved documents shared their unsent solve settings and
+request history. Settings and history kept under the old name are no longer matched to a document.
+Two open Fusion sessions keep each other's unsent settings, and a damaged settings file is set aside
+once. Settings that differ only in number type no longer count as proof that a Solve was sent. An
+export that fails while reserving its name frees that name. Send recognizes a rebuilt split throat
+only when its visible faces cover the hidden painted face. Seven checks in live Fusion 2705.1.30 on
+Windows passed for the unsaved documents; the first save of a new document was not measured there.
+The vendored shared protocol names the same commit; its bytes and SHA-256 are unchanged from
+`986f177`, as are the shared fixtures. The paired endpoint oracle keeps its WG capture, add-in
+capture identity and fixture digests.
