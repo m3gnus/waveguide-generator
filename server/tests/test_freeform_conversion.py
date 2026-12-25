@@ -158,14 +158,19 @@ def test_program_faults_are_not_presented_as_user_refusals(client,monkeypatch,er
         assert public_error_message(raised.value) is None
 
 
-@pytest.mark.parametrize('name',['osse_scale.cfg','osse_no_simtype.cfg','osse_baffle_polars_unstated.cfg'])
-def test_three_existing_ath_corpus_designs_report_maximum(name,record_property):
+# A new import's cap follows the first wall step, as in ATH, and not a0 = 10 deg.
+# The angle is ((OSSE radius at 0.013083 L) - r0) / that length; ATH V2026-09a's
+# own cap for the mesher's osse reference puts the first of 20 rows there too.
+@pytest.mark.parametrize('name,cap_angle',[('osse_scale.cfg',13.2101),('osse_no_simtype.cfg',13.2101),
+                                           ('osse_baffle_polars_unstated.cfg',12.6926)])
+def test_three_existing_ath_corpus_designs_report_maximum(name,cap_angle,record_property):
     source = parse((Path(__file__).parent/'fixtures/ath_import_defaults'/name).read_text()).design
     result = convert_design(source,'ath-corpus')
     maximum = assert_honest(result)
     record_property('max_deviation_mm',maximum)
     print(f'{name}: {result.verdict}, max deviation {maximum:.8f} mm')
-    assert result.report.source_cap_angle_before_deg == pytest.approx(10)
+    assert result.report.source_cap_angle_before_deg == pytest.approx(cap_angle,abs=1e-3)
+    assert result.report.source_cap_angle_after_deg == pytest.approx(10)
 
 
 def test_comparison_core_reuses_generated_geometry_and_detects_off_axis_changes():
