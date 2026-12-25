@@ -2,7 +2,7 @@ import { buildGeometryExport } from '../api/designIo';
 import { designForFamily } from '../stores/design';
 import { activityStore } from '../shell/activity';
 import { describe, expect, it, vi } from 'vitest';
-import { exportProfileArtifacts, openedMessage, reportText } from './DesignFileMenu';
+import { exportProfileArtifacts, openedMessage, openedNotes, reportText } from './DesignFileMenu';
 import type { GeometryExportFile, ImportReport } from '../api/designIo';
 
 describe('profile artifact export', () => {
@@ -73,6 +73,29 @@ describe('opened-file report line', () => {
     expect(openedMessage('a.cfg', report, true)).toContain('Mesh.SubdomainSlices is not applied.');
     expect(openedMessage('a.cfg', base, false)).toBe('Opened a.cfg');
     expect(openedMessage('a.cfg', { ...base, ignoredSettings: [{ key: 'empty', value: '', note: '  ' }] }, false)).toBe('Opened a.cfg');
+  });
+
+  it('counts many notes in the line and lists them grouped by explanation', () => {
+    const files = "ATH's own file settings are not used.";
+    const report = {
+      ...base,
+      ignoredSettings: [
+        { key: 'Output.STL', value: '1', note: files },
+        { key: 'ABEC.Abscissa', value: '2', note: 'ABEC.Abscissa = 2 is not used.' },
+        { key: 'MeshCmd', value: 'x', note: files },
+      ],
+    };
+    // Two explanations still fit in the line, each once.
+    expect(openedNotes(report)).toEqual([]);
+    expect(openedMessage('a.cfg', report, false)).toBe(`Opened a.cfg · ${files} ABEC.Abscissa = 2 is not used.`);
+    report.ignoredSettings.push({ key: 'Slot.Length', value: '-7', note: 'WG leaves it out.' });
+    expect(openedMessage('a.cfg', report, false)).toBe('Opened a.cfg · 4 settings are not used, or differ from ATH.');
+    expect(openedNotes(report)).toEqual([
+      { keys: ['Output.STL', 'MeshCmd'], note: files },
+      { keys: ['ABEC.Abscissa'], note: 'ABEC.Abscissa = 2 is not used.' },
+      { keys: ['Slot.Length'], note: 'WG leaves it out.' },
+    ]);
+    expect(openedMessage('a.cfg', report, true)).toContain('WG leaves it out.');
   });
 
   it('says what a migration did, not which identifier it has', () => {

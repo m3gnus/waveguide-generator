@@ -96,7 +96,7 @@ function nameList(names: readonly string[] | undefined): string {
 }
 
 function noteText(items: readonly { note: string }[]): string {
-  return items.map(item => item.note.trim()).filter(Boolean).join(' ');
+  return [...new Set(items.map(item => item.note.trim()).filter(Boolean))].join(' ');
 }
 
 /**
@@ -119,8 +119,26 @@ export function reportText(report: ImportReport): string {
  * Keep the technical parse inventory behind Developer details.
  */
 export function openedMessage(filename: string, report: ImportReport, developer: boolean): string {
-  const details = developer ? reportText(report) : noteText(report.ignoredSettings ?? []);
+  const listed = developer ? 0 : openedNotes(report).reduce((count, { keys }) => count + keys.length, 0);
+  const details = developer ? reportText(report)
+    : listed ? `${listed} settings are not used, or differ from ATH.`
+      : noteText(report.ignoredSettings ?? []);
   return `Opened ${filename}${details ? ` · ${details}` : ''}`;
+}
+
+const NOTES_IN_LINE = 2;
+
+/**
+ * The notes to list behind the status line, or none when they fit in it.
+ * Settings that share one explanation are listed together.
+ */
+export function openedNotes(report: ImportReport): { keys: string[]; note: string }[] {
+  const groups = new Map<string, string[]>();
+  for (const { key, note } of report.ignoredSettings ?? []) {
+    const text = note.trim();
+    if (text) groups.set(text, [...groups.get(text) ?? [], key]);
+  }
+  return groups.size > NOTES_IN_LINE ? [...groups].map(([note, keys]) => ({ keys, note })) : [];
 }
 
 /**
@@ -205,7 +223,7 @@ export function DesignFileMenu() {
   const [moveRunsOpen, setMoveRunsOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const nameDraft = useDesignNameDraft(designName, () => setRenaming(false));
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | { text: string; notes: ReturnType<typeof openedNotes> } | null>(null);
   const loadNotice = useDesignStore((state) => state.loadNotice);
   const { outcome: sendOutcome, requestId: sentRequest } = useCadSendOutcome();
   /** What a send from this menu left out, said only with that send's outcome. */
@@ -345,7 +363,10 @@ export function DesignFileMenu() {
 
   function applyOpenedDesign(opened: Awaited<ReturnType<typeof openDesignText>>, filename: string) {
     const applied = applyOpenedDocument(opened, filename);
-    setMessage(openedMessage(filename, opened, showDeveloperDetails));
+    setMessage({
+      text: openedMessage(filename, opened, showDeveloperDetails),
+      notes: showDeveloperDetails ? [] : openedNotes(opened),
+    });
     if (applied.adoptionCandidate) setAdoptionCandidate(applied.adoptionCandidate);
   }
 
@@ -682,7 +703,13 @@ export function DesignFileMenu() {
       onClick={() => { setMessage(null); useDesignStore.setState({ loadNotice: null }); setAdoptionCandidate(null); showCadSendOutcome(null); }}
     >
       {/* Both, when both exist: a menu message never hides a send's outcome. */}
-      {message && message !== sendOutcome?.text && <div>{message}</div>}
+      {message && message !== sendOutcome?.text && <div>
+        {typeof message === 'string' ? message : message.text}
+        {typeof message !== 'string' && message.notes.length > 0 && <details className="section-note" onClick={event => event.stopPropagation()}>
+          <summary>Show them</summary>
+          {message.notes.map(({ keys, note }) => <p key={note}><b>{keys.join(', ')}</b>: {note}</p>)}
+        </details>}
+      </div>}
       {loadNotice && <div key={loadNotice} data-outcome="design-import">
         {loadNotice.split('\n\n')[0].split('\n').map(line => <p key={line}>{line}</p>)}
         {loadNotice.includes('\n\n') && <details className="section-note" onClick={event => event.stopPropagation()}>

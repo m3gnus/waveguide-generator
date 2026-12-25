@@ -186,6 +186,33 @@ it('shows the OSSE.Rot remedy on a normal open without changing the imported des
   expect(JSON.stringify(opened)).toBe(responseBytes);
 });
 
+it('puts many import notes behind a count that opens without closing the message', async () => {
+  const opened = {
+    ...openedResponse(150),
+    ignoredSettings: [
+      { key: 'Output.STL', value: '1', note: 'Exports are not used.' },
+      { key: 'Output.MSH', value: '1', note: 'Exports are not used.' },
+      { key: 'Slot.Length', value: '-7', note: 'WG leaves it out.' },
+      { key: 'ABEC.f1', value: '', note: 'The file gives no frequency range.' },
+    ],
+  };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url === '/api/design/open' ? opened : { items: [] })));
+  act(() => root.render(<DesignFileMenu/>));
+  await chooseLocalDesign({ name: 'horn.cfg', text: async () => 'OSSE = {\n}\n' });
+
+  const status = () => container.querySelector('[role="status"]')!;
+  expect(status().textContent).toContain('Opened horn.cfg · 4 settings are not used, or differ from ATH.');
+  const details = status().querySelector('details')!;
+  expect(details.open).toBe(false);
+  expect([...details.querySelectorAll('p')].map(line => line.textContent)).toEqual([
+    'Output.STL, Output.MSH: Exports are not used.',
+    'Slot.Length: WG leaves it out.',
+    'ABEC.f1: The file gives no frequency range.',
+  ]);
+  act(() => details.querySelector('summary')!.click());
+  expect(status().querySelector('details')).not.toBeNull();
+});
+
 describe('design file export menu', () => {
   it.each(['file', 'cad'] as const)('refuses parked parametric exports while %s B is shown', input => {
     useDocumentStore.getState().setDesignName('Parked A');
